@@ -1,8 +1,10 @@
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,8 +45,10 @@ class StopHookTests(unittest.TestCase):
         dart.write_text(FAKE_DART)
         dart.chmod(0o755)
         self.log = base / 'dart.log'
-        self.env = {**os.environ, 'PATH': str(tools) + os.pathsep + os.environ['PATH'], 'FK_DART_LOG': str(self.log)}
-        self.env.pop('FLUTTER_KNOWLEDGE_STOP_HOOK', None)
+        self.env = {**os.environ, 'PATH': str(tools) + os.pathsep + os.environ['PATH'], 'FK_DART_LOG': str(self.log),
+                    'TMPDIR': str(base), 'FLUTTER_KNOWLEDGE_HOT_RELOAD': '0'}
+        for switch in ('FLUTTER_KNOWLEDGE_STOP_HOOK', 'FLUTTER_KNOWLEDGE_CONVENTION_SCAN'):
+            self.env.pop(switch, None)
 
     def write(self, relative, text):
         path = self.project / relative
@@ -52,7 +56,7 @@ class StopHookTests(unittest.TestCase):
         path.write_text(text)
 
     def git(self, *args):
-        subprocess.run(['git', '-C', str(self.project), *args], check=True, capture_output=True)
+        return subprocess.run(['git', '-C', str(self.project), *args], check=True, capture_output=True, text=True).stdout
 
     def run_hook(self, payload=None, env=None):
         payload = {'cwd': str(self.project / 'lib'), 'stop_hook_active': False} if payload is None else payload
@@ -112,24 +116,297 @@ class StopHookTests(unittest.TestCase):
         self.log.unlink()
         self.assertEqual(self.run_hook(), (None, []))
 
-    def test_missing_dart_or_malformed_input_never_fails_the_turn(self):
-        self.change_files()
-        output, calls = self.run_hook(env={'PATH': os.path.dirname(NODE)})
-        self.assertIsNone(output)
+    CARD = 'lib/feature/home/presentation/home_screen/ui/widgets/home_card.dart'
+
+    def adopt_conventions(self):
+        self.write('flutter-knowledge.yaml', 'version: 1\n')
+        self.write('lib/core/theme/app_tokens.dart', 'class AppTokens {}\n')
+        self.write(self.CARD, 'class HomeCard {\n  Widget _buildOld() => const AppText();\n\n  int count = 0;\n}\n')
+        self.commit('adopt')
+
+    def test_added_lines_that_break_a_convention_block_once_and_older_lines_do_not(self):
+        self.adopt_conventions()
+        self.write(self.CARD, 'class HomeCard {\n  Widget _buildOld() => const AppText();\n\n  int count = 1;\n'
+                              '  Widget _buildNew() => Container(color: Color(0xFF112233));\n}\n')
+        output, _ = self.run_hook()
+        self.assertEqual(output['decision'], 'block')
+        self.assertIn(f'{self.CARD}:5 widget_method', output['reason'])
+        self.assertIn(f'{self.CARD}:5 token', output['reason'])
+        self.assertNotIn(f'{self.CARD}:2 ', output['reason'])
+        self.assertNotIn('Dart analysis found', output['reason'])
+        again, _ = self.run_hook({'cwd': str(self.project), 'stop_hook_active': True})
+        self.assertIsNone(again)
+
+    MOVED = 'lib/feature/trips/presentation/trips_screen/ui/widgets/home_card.dart'
+
+    def check_move(self, *command):
+        self.adopt_conventions()
+        (self.project / self.MOVED).parent.mkdir(parents=True)
+        subprocess.run([*command, self.CARD, self.MOVED], cwd=self.project, check=True, capture_output=True)
+        before = self.git('status', '--porcelain')
+        self.assertIsNone(self.run_hook()[0])
+        self.assertEqual(self.git('status', '--porcelain'), before)
+        self.write(self.MOVED, 'class HomeCard {\n  Widget _buildOld() => const AppText();\n\n  int count = 0;\n'
+                               '  Widget _buildNew() => const AppText();\n}\n')
+        reason = self.run_hook()[0]['reason']
+        self.assertIn(f'{self.MOVED}:5 widget_method', reason)
+        self.assertNotIn(f'{self.MOVED}:2 ', reason)
+
+    def test_a_file_moved_with_git_keeps_its_older_lines_old(self):
+        self.check_move('git', 'mv')
+
+    def test_a_file_moved_without_git_keeps_its_older_lines_old(self):
+        self.check_move('mv')
+
+    def test_a_renamed_folder_keeps_its_older_lines_old(self):
+        self.adopt_conventions()
+        (self.project / 'lib/feature/home').rename(self.project / 'lib/feature/trips')
+        self.assertIsNone(self.run_hook()[0])
+
+    def test_indenting_older_code_does_not_make_it_new(self):
+        self.adopt_conventions()
+        self.write(self.CARD, 'class HomeCard {\n      Widget _buildOld() => const AppText();\n\n  int count = 1;\n}\n')
+        self.assertIsNone(self.run_hook()[0])
+
+    FORM = 'lib/feature/home/presentation/home_screen/ui/widgets/home_form.dart'
+
+    def commit(self, message):
+        self.git('add', '.')
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', message)
+
+    def test_reformatting_older_code_does_not_make_it_new(self):
+        self.adopt_conventions()
+        self.write(self.FORM, 'class HomeForm {\n  final field = AppTextField(controller: name, hint: hint);\n}\n')
+        self.commit('older form')
+        self.write(self.FORM, 'class HomeForm {\n  final field = AppTextField(\n    controller: name,\n    hint: hint,\n  );\n}\n')
+        self.assertIsNone(self.run_hook()[0])
+        self.write(self.FORM, 'class HomeForm {\n  final field = AppTextField(\n    controller: name,\n    hint: hint,\n  );\n'
+                              '  final other = AppTextField(controller: phone);\n}\n')
+        reason = self.run_hook()[0]['reason']
+        self.assertIn(f'{self.FORM}:6 text_input_action', reason)
+        self.assertNotIn(f'{self.FORM}:2 ', reason)
+
+    def test_dropping_an_argument_a_convention_needs_is_reported(self):
+        self.adopt_conventions()
+        self.write(self.FORM, 'class HomeForm {\n  final field = AppTextField(\n    controller: name,\n'
+                              '    textInputAction: TextInputAction.done,\n  );\n}\n')
+        self.commit('form')
+        self.write(self.FORM, 'class HomeForm {\n  final field = AppTextField(\n    controller: name,\n  );\n}\n')
+        self.assertIn(f'{self.FORM}:2 text_input_action', self.run_hook()[0]['reason'])
+
+    def test_a_merge_in_progress_does_not_report_the_other_branch(self):
+        self.adopt_conventions()
+        self.git('checkout', '-qb', 'other')
+        self.write(self.FORM, 'class HomeForm {\n  final field = AppTextField(controller: name);\n}\n')
+        self.commit('other branch')
+        self.git('checkout', '-q', '-')
+        self.git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'merge', '-q', '--no-commit', '--no-ff', 'other')
+        self.assertIsNone(self.run_hook()[0])
+        self.write(self.CARD, 'class HomeCard {\n  Widget _buildOld() => const AppText();\n  Widget _buildNew() => const AppText();\n}\n')
+        reason = self.run_hook()[0]['reason']
+        self.assertIn(f'{self.CARD}:3 widget_method', reason)
+        self.assertNotIn(self.FORM, reason)
+
+    def test_moving_a_file_under_stricter_rules_keeps_its_older_lines_old(self):
+        self.adopt_conventions()
+        self.write('lib/widgets/home_form.dart', 'class HomeForm {\n  final color = Color(0xFF112233);\n}\n')
+        self.commit('older layout')
+        (self.project / 'lib/widgets/home_form.dart').rename(self.project / self.FORM)
+        self.assertIsNone(self.run_hook()[0])
+
+    def test_a_project_without_commits_is_checked_whole(self):
+        shutil.rmtree(self.project / '.git')
+        self.git('init', '-q')
+        self.write('flutter-knowledge.yaml', 'version: 1\n')
+        self.write(self.CARD, 'class HomeCard {\n  Widget _buildNew() => const AppText();\n}\n')
+        self.assertIn(f'{self.CARD}:2 widget_method', self.run_hook()[0]['reason'])
+
+    def test_new_files_are_checked_whole_and_reported_with_analysis_issues(self):
+        self.adopt_conventions()
+        path = 'lib/feature/home/presentation/home_screen/logic/home_cubit.dart'
+        self.write(path, 'class HomeCubit extends Cubit<HomeState> {\n  void load() {\n    throw StateError(message);\n  }\n}\n')
+        output, _ = self.run_hook(env={'FK_ANALYZE': self.issue('ERROR', path, "Undefined name 'message'."), 'FK_ANALYZE_EXIT': '3'})
+        self.assertIn(f'{path}:3 error_boundary', output['reason'])
+        self.assertIn("Undefined name 'message'.", output['reason'])
+
+    def test_conventions_need_the_project_config_and_ignore_clean_or_test_code(self):
+        self.write(self.CARD, 'class HomeCard {\n  Widget _buildNew() => const AppText();\n}\n')
+        self.assertIsNone(self.run_hook()[0])
+        self.write('flutter-knowledge.yaml', 'version: 1\n')
+        self.assertIn('widget_method', self.run_hook()[0]['reason'])
+        self.write(self.CARD, 'class HomeCard {\n  int count = 0;\n  void trace() => debugPrint(count);\n}\n')
+        self.write('test/home_test.dart', 'Widget _buildApp() => const App();\nvoid main() => print(1);\n')
+        self.assertIsNone(self.run_hook()[0])
+
+    def path_with(self, *tools):
+        folder = Path(tempfile.mkdtemp(dir=self.temp.name))
+        for tool in tools:
+            (folder / tool).symlink_to(shutil.which(tool, path=self.env['PATH']))
+        return str(folder)
+
+    def test_a_missing_tool_or_malformed_input_never_fails_the_turn(self):
+        self.adopt_conventions()
+        self.write(self.FORM, 'class HomeForm {\n  Widget _buildNew() => const AppText();\n}\n')
+        error = {'FK_ANALYZE': self.issue('ERROR', self.FORM, 'Broken.')}
+        self.assertEqual(self.run_hook(env={'PATH': self.path_with()}), (None, []))
+        reason = self.run_hook(env={'PATH': self.path_with('git', 'python3'), **error})[0]['reason']
+        self.assertIn('widget_method', reason)
+        self.assertNotIn('Broken.', reason)
+        only_dart = self.path_with('git', 'dart')
+        (Path(only_dart) / 'env').symlink_to('/usr/bin/env')
+        dart = Path(only_dart) / 'dart'
+        dart.unlink()
+        dart.write_text(FAKE_DART.replace('#!/usr/bin/env python3', '#!' + shutil.which('python3')))
+        dart.chmod(0o755)
+        reason = self.run_hook(env={'PATH': only_dart, **error})[0]['reason']
+        self.assertIn('Broken.', reason)
+        self.assertNotIn('widget_method', reason)
         result = subprocess.run([NODE, str(SCRIPT)], input='{broken', text=True, capture_output=True,
                                 env=self.env, cwd=self.project, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_every_enforced_convention_reaches_the_agent(self):
+        self.adopt_conventions()
+        logic = 'lib/feature/home/presentation/home_screen/logic/'
+        samples = {
+            'widget_method': (self.FORM, 'class HomeForm {\n  Widget _buildNew() => const AppText();\n}\n'),
+            'builder_filter': (self.FORM, 'final view = BlocBuilder<XCubit, XState>(builder: (context, state) => const XRow());\n'),
+            'text_input_action': (self.FORM, 'final field = AppTextField(controller: name);\n'),
+            'screenutil_import': (self.FORM, "import 'package:flutter_screenutil/flutter_screenutil.dart';\n"),
+            'static_constructor': ('lib/core/helpers/x_strings.dart', "class XStrings {\n  XStrings._();\n  static const String a = 'a';\n}\n"),
+            'untyped_locator': ('lib/feature/home/home_injection.dart', 'void registerHome() => sl.registerFactory<XCubit>(() => XCubit(sl()));\n'),
+            'token': (self.FORM, 'final padding = EdgeInsets.all(16);\n'),
+            'print': (self.FORM, 'void show() => print(name);\n'),
+            'error_boundary': (logic + 'home_cubit.dart', 'void load() {\n  throw StateError(message);\n}\n'),
+            'failure_code_branch': (logic + 'home_cubit.dart', 'bool get missing => failure.statusCode == 404;\n'),
+            'state_identity_equality': (logic + 'home_state.dart', 'class HomeState {\n  int get hashCode => identityHashCode(this);\n}\n'),
+        }
+        sys.path.insert(0, str(PLUGIN / 'skills/flutter-review/scripts'))
+        self.addCleanup(sys.path.pop, 0)
+        from conventions import NEW_CODE_RULES
+        self.assertLessEqual(NEW_CODE_RULES, set(samples))
+        for rule, (path, source) in samples.items():
+            with self.subTest(rule=rule):
+                self.write(path, source)
+                output, _ = self.run_hook()
+                self.assertIsNotNone(output)
+                self.assertRegex(output['reason'], re.escape(path) + r':\d+ ' + rule + ':')
+                (self.project / path).unlink()
+
+    def test_an_app_in_a_subfolder_with_unusual_file_names_reports_the_new_line(self):
+        app = self.project / 'apps/my app'
+        folder = 'lib/feature/home/presentation/home_screen/ui/widgets/'
+        names = ['home_form.dart', 'home form.dart', 'نموذج.dart']
+        older = 'class HomeForm {\n  final one = AppTextField(controller: one);\n\n  int count = 0;\n}\n'
+        self.write('apps/my app/pubspec.yaml', 'name: app\n')
+        self.write('apps/my app/flutter-knowledge.yaml', 'version: 1\n')
+        for name in names:
+            self.write(f'apps/my app/{folder}{name}', older)
+        self.write('apps/my app/lib/widgets/older_card.dart', 'class OlderCard {\n  Widget _buildOld() => const AppText();\n}\n')
+        self.commit('nested app')
+        (app / 'lib/widgets/older_card.dart').rename(app / folder / 'older_card.dart')
+        self.write(f'apps/my app/{folder}a\nb.dart', older)
+        for name in names:
+            self.write(f'apps/my app/{folder}{name}', older.replace('int count = 0;', 'final two = AppTextField(controller: two);'))
+        reason = self.run_hook({'cwd': str(app)})[0]['reason']
+        for name in names:
+            self.assertIn(f'- {folder}{name}:4 text_input_action', reason)
+            self.assertNotIn(f'{folder}{name}:2 ', reason)
+        self.assertNotIn('older_card.dart', reason)
+
+    def test_a_convention_is_raised_once_per_session(self):
+        self.adopt_conventions()
+        first = {'cwd': str(self.project), 'session_id': 'first'}
+        one = 'class HomeForm {\n  final one = AppTextField(controller: one);\n}\n'
+        two = 'class HomeForm {\n  final two = AppTextField(controller: two);\n  final one = AppTextField(controller: one);\n}\n'
+        self.write(self.FORM, one)
+        self.assertIn(f'{self.FORM}:2 text_input_action', self.run_hook(first)[0]['reason'])
+        self.assertIsNone(self.run_hook(first)[0])
+        self.write(self.FORM, '\n' + one)
+        self.assertIsNone(self.run_hook(first)[0])
+        self.assertIsNotNone(self.run_hook({**first, 'session_id': 'second'})[0])
+        self.write(self.FORM, two)
+        reason = self.run_hook(first)[0]['reason']
+        self.assertIn(f'{self.FORM}:2 text_input_action', reason)
+        self.assertIn(f'{self.FORM}:3 text_input_action', reason)
+        self.write(self.FORM, 'class HomeForm {}\n')
+        self.assertIsNone(self.run_hook(first)[0])
+        self.write(self.FORM, one)
+        self.assertIsNotNone(self.run_hook(first)[0])
+
+    def test_without_a_session_id_a_convention_is_raised_every_time(self):
+        self.adopt_conventions()
+        self.write(self.FORM, 'class HomeForm {\n  final one = AppTextField(controller: one);\n}\n')
+        for _ in range(2):
+            self.assertIsNotNone(self.run_hook()[0])
+
+    def test_analysis_errors_come_back_until_they_are_fixed(self):
+        self.change_files()
+        env = {'FK_ANALYZE': self.issue('ERROR', 'lib/main.dart', 'Broken.')}
+        for _ in range(2):
+            self.assertIn('Broken.', self.run_hook({'cwd': str(self.project), 'session_id': 'first'}, env=env)[0]['reason'])
+
+    def test_the_convention_scan_has_its_own_switch(self):
+        self.adopt_conventions()
+        self.write(self.FORM, 'class HomeForm {\n  Widget _buildNew() => const AppText();\n}\n')
+        env = {'FLUTTER_KNOWLEDGE_CONVENTION_SCAN': '0', 'FK_ANALYZE': self.issue('ERROR', self.FORM, 'Broken.')}
+        reason = self.run_hook(env=env)[0]['reason']
+        self.assertIn('Broken.', reason)
+        self.assertNotIn('widget_method', reason)
+
+    def test_thousands_of_findings_still_reach_the_agent(self):
+        self.adopt_conventions()
+        self.write(self.FORM, 'class HomeForm {\n' + ''.join(f'  Widget _build{index}() => const AppText();\n' for index in range(6000)) + '}\n')
+        self.assertIn('break 6000 flutter-knowledge', self.run_hook()[0]['reason'])
+
+    def test_a_file_that_is_not_utf8_does_not_hide_the_others(self):
+        self.adopt_conventions()
+        self.write(self.FORM, 'class HomeForm {\n  Widget _buildNew() => const AppText();\n}\n')
+        (self.project / 'lib/old.dart').write_bytes(b'// caf\xe9\nfinal a = 1;\n')
+        self.assertIn('widget_method', self.run_hook()[0]['reason'])
+
+    def test_changing_one_argument_to_a_literal_is_reported(self):
+        self.adopt_conventions()
+        older = 'final padding = EdgeInsets.symmetric(\n  horizontal: tokens.space.lg,\n  vertical: tokens.space.md,\n);\n'
+        self.write(self.FORM, older)
+        self.commit('padding')
+        self.write(self.FORM, older.replace('vertical: tokens.space.md', 'vertical: 12'))
+        self.assertIn(f'{self.FORM}:1 token', self.run_hook()[0]['reason'])
+
+    def test_the_field_that_lost_its_argument_is_the_one_reported(self):
+        self.adopt_conventions()
+        older = ('class HomeForm {\n  final one = AppTextField(\n    controller: one,\n    hint: hint,\n  );\n'
+                 '  final two = AppTextField(\n    controller: two,\n    textInputAction: TextInputAction.done,\n  );\n}\n')
+        self.write(self.FORM, older)
+        self.commit('form')
+        self.write(self.FORM, older.replace('    textInputAction: TextInputAction.done,\n', ''))
+        reason = self.run_hook()[0]['reason']
+        self.assertIn(f'{self.FORM}:6 text_input_action', reason)
+        self.assertNotIn(f'{self.FORM}:2 ', reason)
+
+    def test_a_break_copied_to_another_file_is_reported_there(self):
+        self.adopt_conventions()
+        older = 'class HomeForm {\n  final one = AppTextField(controller: one);\n}\n'
+        self.write(self.FORM, older)
+        self.write(self.CARD, 'class HomeCard {}\n')
+        self.commit('older form')
+        self.write(self.FORM, older + '\n')
+        self.write(self.CARD, older.replace('HomeForm', 'HomeCard'))
+        reason = self.run_hook()[0]['reason']
+        self.assertIn(f'{self.CARD}:2 text_input_action', reason)
+        self.assertNotIn(self.FORM, reason)
 
     def test_claude_code_and_codex_register_the_same_stop_hook(self):
         hooks = {
             'Claude Code': json.loads((PLUGIN / 'hooks/hooks.json').read_text())['hooks'],
             'Codex': json.loads((PLUGIN / '.codex-plugin/plugin.json').read_text())['hooks'],
         }
+        time_limit = int(re.search(r'TIME_LIMIT = (\d+)', SCRIPT.read_text())[1]) / 1000
         for harness, events in hooks.items():
             with self.subTest(harness=harness):
-                commands = [hook['command'] for group in events['Stop'] for hook in group['hooks']]
-                self.assertEqual(len(commands), 1)
-                argv = shlex.split(commands[0].replace('${CLAUDE_PLUGIN_ROOT}', str(PLUGIN)).replace('${PLUGIN_ROOT}', str(PLUGIN)))
+                [hook] = [hook for group in events['Stop'] for hook in group['hooks']]
+                self.assertLess(time_limit, hook['timeout'])
+                argv = shlex.split(hook['command'].replace('${CLAUDE_PLUGIN_ROOT}', str(PLUGIN)).replace('${PLUGIN_ROOT}', str(PLUGIN)))
                 self.assertEqual(argv[0], 'node')
                 self.assertEqual(Path(argv[1]).resolve(), SCRIPT.resolve())
 

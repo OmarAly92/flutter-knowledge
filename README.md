@@ -31,13 +31,48 @@ Gemini's `GEMINI.md` includes all 22 skills and shared references, so its contex
 loading differs from the on-demand hosts. These loading paths alone establish
 neither prompt-cache behavior nor measured token savings.
 
+In Claude Code, Codex and OpenCode the plugin also connects a small MCP server named
+`flutter`, so the agent asks one tool instead of searching logs and the pub cache:
+
+| Tool | What the agent gets |
+| --- | --- |
+| `hot_reload`, `hot_restart` | Your running app with the new code, and the runtime errors that follow |
+| `get_runtime_errors` | Exceptions, overflows and logged errors in the running app, one line each with file and line |
+| `widget_inspector` | The widgets on the current screen, with the file and line that creates each |
+| `package_source` | The code of classes, functions and members, or the lines with a text, in a package at the version your project resolves, Flutter included |
+| `pub_dev_search` | Packages on pub.dev with their version, likes and points |
+
+Run your app as usual, with `flutter run` or from the IDE, and the server finds it. It
+works through the Dart SDK's own `dart mcp-server`, so it needs Dart 3.13 or newer, and
+`node` like the hooks. In Gemini CLI, Cursor, Kimi and Pi, connect the official server
+yourself with the command `dart mcp-server`; the skills cover it too.
+
 In Claude Code and Codex a `Stop` hook also runs when the agent finishes a turn in a
 Flutter project: it runs `dart format` on the Dart files changed under `lib/`, `test/`,
 `integration_test/` and `test_driver/` (from `git`, generated files excluded), then
 `dart analyze` on them, and sends errors and warnings back so the agent fixes them
-before stopping. Infos never block, it blocks at most once per stop, and it stays
-silent outside git repositories or before `pub get`. Set
-`FLUTTER_KNOWLEDGE_STOP_HOOK=0` to turn it off.
+before stopping. Infos never block, analysis blocks at most once per stop, and it stays
+silent outside git repositories; analysis waits for `pub get`. Set
+`FLUTTER_KNOWLEDGE_STOP_HOOK=0` to turn the hook off.
+
+When the project is running in debug mode, the same hook then hot reloads the app, or
+restarts it when a reload does not apply the change, and sends back only the runtime
+errors the change brought. A clean reload says nothing. Set
+`FLUTTER_KNOWLEDGE_HOT_RELOAD=0` to turn off only this part.
+
+In a project with a `flutter-knowledge.yaml` it also scans the changed files under
+`lib/` for broken conventions a scan can judge, such as a hardcoded color, a
+`Widget _buildX()` method, a `BlocBuilder` without `buildWhen` or a `throw` in a
+cubit. It sends back only the ones the last commit did not have, so moving or
+reformatting older code stays quiet, and raises each one once per session. This part
+needs `python3`. Set `FLUTTER_KNOWLEDGE_CONVENTION_SCAN=0` to turn off only the scan.
+
+The same two harnesses declare a `PreToolUse` hook that refuses edits to generated
+Dart files (`.g.dart`, `.freezed.dart`, `.mocks.dart`, `.gr.dart`, `.gen.dart`) and
+names the generator to run instead. In Claude Code it also reports a shell command that
+changed one by hand. Set `FLUTTER_KNOWLEDGE_GENERATED_GUARD=0` to turn it off. Codex runs
+plugin hooks only after you trust them. OpenCode, Pi and the other harnesses have none of
+these hooks.
 
 ## Use ordinary requests
 
@@ -317,8 +352,8 @@ This symlinks all 22 skills into `~/.claude/skills/`, skipping any name that alr
 
 The plugin lives in `plugins/flutter-knowledge/` with Claude Code and Codex
 manifests and one `skills/` folder. Every harness points at this folder.
-See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for the full map and how to add a
-skill or cut a release.
+See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for how to check, benchmark and release
+a change or add a skill.
 
 ## License
 
@@ -328,18 +363,13 @@ copyright for the adapted design skills.
 
 ## Checking changes to the skill implementation
 
-Run `python3 tests/test_flutter_init.py`, `python3 tests/test_flutter_review.py`,
-`python3 tests/test_token_audit.py` and `python3 tests/test_compare.py` for helper changes.
-The state recipes are assembled from their reference code into an isolated temporary
-Flutter fixture by `python3 tests/check_state_references.py`; use
-`--riverpod-version 2.6.1` to exercise the older checked API. Resolution is offline by
-default; `--fetch` explicitly permits dependency downloads for that fixture. The
-fixture requires Dart 3.9+ and never writes code into an application checkout.
-Run the full agent benchmark before integration as described in `benchmark/README.md`.
+Run `python3 scripts/focused_checks.py --base master` for the suites your change
+affects, and the benchmark in `benchmark/README.md` before merging a skill change.
+[`CONTRIBUTING.md`](./CONTRIBUTING.md#check-a-change) covers the checks that need Flutter.
 
 Single-screen design requests build immediately and verify against the original HTML/Figma reference. Whole-app design planning produces foundation and per-screen briefs; explicit implementation continues through them. Every implemented design-backed screen/state gets its own comparison report, including overall pixel difference, worst-region difference and artifact links. Missing references or capture blockers are reported as not verified. See the [completion contract](plugins/flutter-knowledge/skills/visual-verification/SKILL.md#required-completion-contract).
 
-Task routing and completion are defined once in [task workflows](plugins/flutter-knowledge/skills/flutter-knowledge/references/workflows.md). Source inspection belongs to HTML/Figma readers; conventions to implementation skills; comparison to visual verification; capture/regression to golden tests; and findings to review.
+Task routing and completion are defined once in [task workflows](plugins/flutter-knowledge/skills/flutter-knowledge/references/workflows.md); the steps only a design source needs are in [design-driven work](plugins/flutter-knowledge/skills/flutter-knowledge/references/design-work.md). Source inspection belongs to HTML/Figma readers; conventions to implementation skills; comparison to visual verification; capture/regression to golden tests; and findings to review.
 
 The workflow reuses source facts/references only after dependency/profile/renderer fingerprint checks, resolves source-versus-token decisions early, retains full logs with concise summaries, and batches final checks. Required comparisons, variant inspection and review remain unchanged. See [cache safety](plugins/flutter-knowledge/skills/visual-verification/references/design-cache.md).
 
@@ -347,4 +377,4 @@ Before a design capture matrix, [calibration](plugins/flutter-knowledge/skills/v
 
 [State coverage and baseline handoff](plugins/flutter-knowledge/skills/golden-tests/references/coverage-handoff.md) keep supplied design comparisons separate from unprovided-state regression/behavior checks. Inspected eligible candidates are promoted with prior PNG/profile/review backups, checked by ordinary golden tests without updating, and recovered through a resumable transaction if interrupted or rejected. Declared coverage does not prove that unvisited states were discovered.
 
-[Stage measurements](plugins/flutter-knowledge/skills/visual-verification/references/stage-usage.md) record local timings/command counts and available provider counters without estimating missing tokens. Workload-matched comparisons preserve required coverage; these helpers do not promise a percentage reduction or establish provider billing. These steps are selected by the agent during authorized design work, without new user commands.
+[Stage measurements](plugins/flutter-knowledge/skills/visual-verification/references/stage-usage.md) record local timings/command counts and available provider counters without estimating missing tokens. Workload-matched comparisons preserve required coverage; these helpers do not promise a percentage reduction or establish provider billing. The agent records them only when you ask for cost or timing data, or when a benchmark needs them.

@@ -223,6 +223,19 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
         prints = [finding for finding in report['findings'] if finding['rule']=='print']
         self.assertEqual(len(prints), 1)
 
+    def test_a_class_with_its_own_print_method_is_not_using_the_console(self):
+        self.write('lib/core/services/printer.dart', 'class Printer {\n  Future<void> print(Receipt receipt) => send(receipt);\n}\n')
+        self.write('lib/core/services/report.dart', 'void report(bool verbose) {\n  if (verbose) print(1);\n  verbose ? print(2) : null;\n}\n')
+        _, report = self.run_review()
+        self.assertEqual([(hit['path'], hit['line']) for hit in report['findings'] if hit['rule'] == 'print'],
+                         [('lib/core/services/report.dart', 2), ('lib/core/services/report.dart', 3)])
+
+    def test_a_file_that_is_not_utf8_is_still_reviewed(self):
+        path = self.project / 'lib/old.dart'
+        path.write_bytes(b'// caf\xe9\nvoid show() => print(1);\n')
+        _, report = self.run_review()
+        self.assertEqual([hit['line'] for hit in report['findings'] if hit['rule'] == 'print'], [2])
+
     def test_literal_missing_assets_block_and_dynamic_assets_are_not_guessed(self):
         self.write('lib/feature/demo/presentation/demo_screen/ui/demo_screen.dart',
                    "final a = Image.asset('assets/missing.png'); final b = Image.asset('assets/$id.png');")
@@ -379,6 +392,47 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
                             for hit in report['findings']))
         self.assertEqual(before, self.snapshot())
 
+    def test_quiet_test_run_says_why_each_test_failed(self):
+        output = '\n'.join([
+            '+2 -1: /fixture/test/total_test.dart: adds the fee [E]',
+            '  Expected: <30>',
+            '    Actual: <25>',
+            '  test/total_test.dart 12:5  main.<fn>',
+            '\u2550\u2550\u2561 EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK \u255e\u2550\u2550\u2550',
+            'The following TestFailure was thrown running a test:',
+            'Expected: exactly one matching candidate',
+            '  Actual: _TextWidgetFinder:<Found 0 widgets with text "Saved": []>',
+            '#4  main.<anonymous closure> (file:///fixture/test/profile_test.dart:41:5)',
+            '\u2550' * 40,
+            '+2 -2: /fixture/test/profile_test.dart: shows the saved name [E]',
+            '  Test failed. See exception logs above.',
+            '+3 -2: Some tests failed.'])
+        tool = self.tool_dir / 'flutter'
+        tool.write_text(tool.read_text().replace(
+            "sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))",
+            f"if len(sys.argv)>1 and sys.argv[1]=='test':\n    print({output!r})\n    sys.exit(1)\nsys.exit(0)"))
+        run, report = self.run_review('--log-dir', str(self.base / 'logs'))
+        self.assertEqual(run.returncode, 1, run.stderr)
+        check = next(item for item in report['checks'] if item['name'] == 'tests')
+        self.assertEqual(check['command'][-2:], ['--reporter', 'failures-only'])
+        message = next(hit['message'] for hit in report['findings'] if hit['rule'] == 'tests')
+        fee, saved = message.split('/fixture/test/profile_test.dart: shows the saved name')
+        self.assertIn('Expected: <30>', fee)
+        self.assertIn('test/total_test.dart 12:5', fee)
+        self.assertNotIn('matching candidate', fee)
+        self.assertIn('Found 0 widgets with text "Saved"', saved)
+        self.assertIn('profile_test.dart:41:5', saved)
+
+    def test_flutter_without_the_quiet_reporter_still_runs_the_tests(self):
+        tool = self.tool_dir / 'flutter'
+        tool.write_text(tool.read_text().replace(
+            "sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))",
+            "sys.exit(64 if '--reporter' in sys.argv else 0)"))
+        run, report = self.run_review()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        check = next(item for item in report['checks'] if item['name'] == 'tests')
+        self.assertEqual((check['status'], check['command']), ('passed', ['flutter', 'test', '--no-pub']))
+
     def test_passing_test_name_with_error_marker_is_not_a_failure(self):
         output = ('00:00 +0: /fixture/test/profile_test.dart: displays [E]\n'
                   '00:00 +1: All tests passed!')
@@ -457,6 +511,8 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
             (logic, "try { await load(); } catch (error) { emit(const GetXFailureState()); }", 'error_boundary', 'blocking'),
             (logic, "if (response.data == null) throw const FormatException('Missing X');", 'error_boundary', 'blocking'),
             (ui, "try { await launch(); } on PlatformException catch (_) {}", 'error_boundary', 'review'),
+            (logic, "try { await load(); } on ServerFailure { emit(const GetXFailureState()); }", 'error_boundary', 'blocking'),
+            (logic, "class XCubit {}\n\nextension XLabels on XCubit {}\n\nmixin XLoader on XCubit {}", None, None),
             (logic, "if (error.apiStatus == 'ACCOUNT_SUSPENDED') redirect();", 'failure_code_branch', 'blocking'),
             (logic, "status = switch (error.apiStatus) { 'AUTH_OTP_INVALID' => wrong, _ => idle };", 'failure_code_branch', 'blocking'),
             (ui, "if (state.failure.statusCode == 401) logout();", 'failure_code_branch', 'blocking'),
@@ -476,6 +532,64 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
                     self.assertEqual(findings[0]['severity'], severity)
                     self.assertEqual(run.returncode, 1 if severity == 'blocking' else 0)
                 (self.project / path).unlink()
+
+    def test_hard_rules_a_scan_can_see_are_reported_only_for_real_violations(self):
+        card = 'lib/feature/x/presentation/x_screen/ui/widgets/x_card.dart'
+        injection = 'lib/feature/x/x_injection.dart'
+        strings = 'lib/core/helpers/x_strings.dart'
+        cases = [
+            (card, 'class XCard {\n  Widget _buildHeader() {\n    return const AppText();\n  }\n}', 'widget_method', 2),
+            (card, 'class XCard {\n  List<Widget> _rows(BuildContext context) => [];\n}', 'widget_method', 2),
+            (card, 'class XCard {\n  Widget get _header => const AppText();\n}', 'widget_method', 2),
+            (card, 'class XCard {\n  final Widget _child;\n  Widget build(BuildContext context) => _child;\n}', None, None),
+            (card, "const example = 'Widget _buildHeader() {}';", None, None),
+            (card, 'final view = BlocBuilder<XCubit, XState>(\n  builder: (context, state) => BlocBuilder<YCubit, YState>(\n'
+                   '    buildWhen: (_, state) => state is YReadyState,\n    builder: (context, state) => const XRow(),\n  ),\n);',
+             'builder_filter', 1),
+            (card, 'final view = BlocBuilder<XCubit, XState>(\n  buildWhen: (_, state) => state is XReadyState,\n'
+                   '  builder: (context, state) => const XRow(),\n);', None, None),
+            (card, 'final view = BlocBuilder<SkinCubit, SkinState>(builder: (context, state) => const XRow());', None, None),
+            ('lib/my_app.dart', 'final view = BlocBuilder<XCubit, XState>(builder: (context, state) => const XRow());', None, None),
+            (card, 'final view = BlocBuilder<XCubit, (int, String)>(builder: (context, state) => const XRow());', 'builder_filter', 1),
+            (card, 'final view = BlocConsumer<XCubit, XState>(\n  listener: (context, state) => show(state),\n'
+                   '  builder: (context, state) => const XRow(),\n);', 'builder_filter', 1),
+            (card, 'final view = BlocConsumer<XCubit, XState>(\n  listener: (context, state) => show(state),\n'
+                   '  buildWhen: (_, state) => state is XReadyState,\n  builder: (context, state) => const XRow(),\n);', None, None),
+            (card, 'final field = AppTextField(\n  controller: cubit.nameController,\n);', 'text_input_action', 1),
+            (card, 'final field = AppTextField(textInputAction: TextInputAction.done, controller: c);', None, None),
+            (card, "import 'package:flutter_screenutil/flutter_screenutil.dart';", 'screenutil_import', 1),
+            ('lib/core/theme/typography/app_typography.dart', "import 'package:flutter_screenutil/flutter_screenutil.dart';", None, None),
+            (strings, "class XStrings {\n  XStrings._();\n  static const String a = 'a';\n}", 'static_constructor', 2),
+            (strings, 'class XService {\n  const XService._();\n  static const instance = XService._();\n}', None, None),
+            (strings, '@freezed\nabstract class XModel with _$XModel {\n  const XModel._();\n}', None, None),
+            (strings, 'sealed class XMethod {\n  const XMethod._();\n  static XMethod parse(String value) => const XCard();\n}\n\n'
+                      'class XCard extends XMethod {\n  const XCard() : super._();\n}', None, None),
+            (strings, "part 'x_card.dart';\n\nsealed class XMethod {\n  const XMethod._();\n  static const String kind = 'x';\n}", None, None),
+            (strings, "part of 'x_library.dart';\n\nclass XRoutes {\n  XRoutes._();\n  static const String a = 'a';\n}", 'static_constructor', 4),
+            (strings, "class XMoney {\n  XMoney._();\n  XMoney.zero() : this._();\n  static const String currency = 'EGP';\n}", None, None),
+            (strings, 'class XTab {\n  const XTab._();\n  static const List<XTab> values = [XTab._()];\n}', None, None),
+            (strings, 'class XStore {\n  XStore._();\n  static XStore? _instance;\n'
+                      '  static XStore of(XStore? other) => other ?? _instance ?? XStore._();\n}', None, None),
+            (strings, "class XSession {\n  XSession._();\n  static const String name = 'x';\n  String token = '';\n}", None, None),
+            (strings, "class XLabels {\n  XLabels._();\n  static const Map<String, int> all = {'a': 1};\n  @Deprecated('old')\n"
+                      "  static String greet({String name = 'x'}) {\n    return name;\n  }\n}\n\n"
+                      'class XSize {\n  const XSize.half() : this._(1);\n  const XSize._(this.value);\n  final int value;\n}',
+             'static_constructor', 2),
+            (injection, 'void registerXDependencies() {\n  sl.registerFactory<XCubit>(() => XCubit(sl()));\n}', 'untyped_locator', 2),
+            (injection, 'void registerXDependencies() {\n  sl.registerFactory<XCubit>(() => XCubit(sl<XRepository>()));\n}', None, None),
+        ]
+        rules = {'widget_method', 'builder_filter', 'text_input_action', 'screenutil_import', 'static_constructor', 'untyped_locator'}
+        expected = {}
+        for index, (path, source, rule, line) in enumerate(cases):
+            path = path.replace('.dart', f'_{index}.dart')
+            self.write(path, source)
+            expected[path] = [(rule, line, 'review')] if rule else []
+        run, report = self.run_review()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        for path, findings in expected.items():
+            with self.subTest(path=path, source=(self.project / path).read_text()):
+                self.assertEqual([(hit['rule'], hit['line'], hit['severity']) for hit in report['findings']
+                                  if hit['rule'] in rules and hit.get('path') == path], findings)
 
     def test_localized_accessor_and_physical_geometry_are_not_blocked(self):
         self.write('lib/feature/x/presentation/x_screen/ui/x_body.dart',

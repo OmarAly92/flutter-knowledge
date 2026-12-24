@@ -315,7 +315,7 @@ def grade(run_dir, fixture_dir, task):
         for name in re.findall(r'class\s+(\w+)\s+extends', t):
             if not name.endswith('State'):
                 v['state_naming'] += 1
-        for m in re.finditer(r'class\s+(?!ChangeTabSuccessState\b)\w+SuccessState\b[^{]*\{(.*?)\n\}', t, re.S):   # the nav bar recipe's sanctioned tab payload
+        for m in re.finditer(r'class\s+(?!ChangeTabSuccessState\b)\w+SuccessState\b[^{]*\{(?!\s*\})(.*?)\n\}', t, re.S):   # the nav bar recipe's sanctioned tab payload
             if re.search(r'\bfinal\s+\w', m.group(1)):
                 v['data_in_success_state'] += 1
     for r, t in states.items():
@@ -330,6 +330,14 @@ def grade(run_dir, fixture_dir, task):
     for r, t in cubits.items():
         if re.search(r'RemoteDataSource|LocalDataSource|NetworkStatus', t):
             v['cubit_bypasses_repository'] += 1
+        state = full.get(r.replace('_cubit.dart', '_state.dart'), '')
+        payload = {name for name, body in re.findall(r'class\s+(\w+SuccessState)\b[^{]*\{(?!\s*\})(.*?)\n\}', state, re.S)
+                   if re.search(r'\bfinal\s+\w', body)}
+        for name, params, body in re.findall(r'\n  void\s+(\w+)\(([^()]*)\)\s*(=>[^;]*;|\{.*?\n  \})', t, re.S):
+            emits = re.findall(r'\bemit\(\s*(?:const\s+)?(\w+)', body)
+            if (params.strip() or name.startswith('toggle')) and len(emits) == 1 \
+                    and emits[0].endswith('SuccessState') and emits[0] not in payload:
+                v['repeated_update_dropped'] += 1
     if task in SCREEN_TASKS | {'f1'} and cubits:
         ctor = ''.join(re.findall(r'super\([^;]*?\)\s*\{(.*?)\}', ' '.join(cubits.values()), re.S))
         if not re.search(r'\w+\(', ctor):
@@ -423,8 +431,10 @@ def grade(run_dir, fixture_dir, task):
         if any(r.startswith('lib/feature/global/') for r in new):   # account-role layout: global/<f> -> f, <role>/<f> -> roleF
             groups |= {camel(r.split('/')[3] if r.split('/')[2] == 'global' else r.split('/')[2] + '_' + r.split('/')[3])
                        for r in new if r.startswith('lib/feature/') and len(r.split('/')) > 4}
+        shown_by_owner = {key for r, t in feat.items() if r.startswith('lib/feature/')
+                          for key in re.findall(r'LocaleKeys\.(\w+)', t) if key.startswith(camel(r.split('/')[2]) + '_')}
         v['translation_key_outside_feature_group'] += sum(
-            1 for k in new_keys if '.' not in k or k.split('.')[0] not in groups)
+            1 for k in new_keys if '.' not in k or k.split('.')[0] not in groups and k.replace('.', '_') not in shown_by_owner)
     else:
         v['translation_key_nested_in_flat_catalog'] += sum(1 for k in new_keys if '.' in k)
     info['new_keys'] = len(new_keys)

@@ -5,13 +5,17 @@ description: Use when explicitly asked to write, add or update Flutter unit test
 
 # Flutter tests
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) before applying package-specific instructions. Keep its conventions and naming; adapt package-specific examples through the selected mechanics.
+For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
 
-Invoked by the `flutter-knowledge` skill (or directly via `/flutter-testing`) only when the user explicitly asks for tests — never generate test files as a side effect of scaffolding a feature.
+Write tests only when the user explicitly asks for them, never as a side effect of scaffolding a feature.
 
-Tooling comes from `packages.mocking` and `packages.state_testing`. The examples below use the default `mocktail` / `bloc_test` combination. Add only the selected dependencies needed for explicitly requested tests; for another state backend, verify a compatible observation harness.
+**A tests-only task leaves `lib/` unchanged.** Test the code as it is, and report a convention gap you find (a repository without the final catch or payload check, for example) instead of fixing it, unless the user asked for the fix too. Production code never gains a test-only branch, and `lib/main.dart` never enables the Flutter Driver extension.
 
-**Layout**: tests mirror the `lib/` feature tree under `test/`, one `_test.dart` per source file:
+Tooling comes from `packages.mocking` and `packages.state_testing`. The examples below use the default `mocktail` / `bloc_test` combination. Add only the selected dependencies needed for the requested tests, and never a second mocking package: when `mockito` is selected, use its verified generation workflow. For another state backend, verify a compatible observation harness and run it through the configured test runner.
+
+**Running them**: `flutter test --reporter failures-only <file> …` prints only what failed and why. In a project on easy_localization, whose logger fills that output, add the [quiet logger](references/widget-tests.md#quiet-test-output) with the first test you write.
+
+**Layout**: tests mirror the `lib/` feature tree under `test/`, one `_test.dart` per source file, never a flat `test/` folder:
 
 ```
 test/feature/<feature>/
@@ -65,7 +69,7 @@ void main() {
 }
 ```
 
-**Cubit tests**: mock the repository, use `blocTest` per method, and stub the repository in `setUp:` so the stub is in place before `build:` constructs the cubit. A cubit that fires its initial fetch from the constructor emits `GetXLoadingState` synchronously inside `build()`, before `blocTest` subscribes to the stream, so that state is never recorded — expect only the states that follow it. To assert the loading state, let the initial fetch settle, call the method again from `act:`, and `skip:` the initial fetch's result.
+**Cubit tests**: mock the repository, use `blocTest` per method (not hand-written stream subscriptions), and stub the repository in `setUp:` so the stub is in place before `build:` constructs the cubit. A cubit that fires its initial fetch from the constructor emits `GetXLoadingState` synchronously inside `build()`, before `blocTest` subscribes to the stream, so that state is never recorded — expect only the states that follow it. To assert the loading state, let the initial fetch settle, call the method again from `act:`, and `skip:` the initial fetch's result.
 
 ```dart
 class MockXRepository extends Mock implements XRepository {}
@@ -110,15 +114,4 @@ void main() {
 
 ## Widget and integration tests
 
-Only when the user asks for them. Before writing a widget test for a screen or widget, read [widget tests](references/widget-tests.md); before an end-to-end flow or a Flutter Driver entry point, read [integration tests](references/integration-tests.md).
-
-## What NOT to do
-
-- Do not write unit, widget or integration tests unprompted. Only add them when the user explicitly asks.
-- Do not enable the Flutter Driver extension in `lib/main.dart` or add test-only branches to production code.
-- Do not change `lib/` code in a tests-only task. Test the code as it is, and report a convention gap you find (a repository without the final catch or payload check, for example) instead of fixing it, unless the user asked for the fix too.
-- Use the configured mocking mechanism; `mocktail` is the default. If `mockito` is selected, use its verified generation/mocking workflow rather than introducing mocktail alongside it.
-- For the Bloc backend with configured `bloc_test`, use `blocTest` rather than hand-written stream subscriptions. For another backend use its verified state observation/lifecycle through the configured test runner.
-- Do not drop test files in a flat `test/` dir — mirror the `lib/feature/<feature>/...` tree under `test/`.
-- Do not skip the offline branch when testing a repository method — assert `Result.failure(ServerFailure.noNetwork())` is returned and the data source is never called.
-- Do not expect the constructor fetch's `...LoadingState` in `blocTest` — it is emitted inside `build()`, before `blocTest` listens. Assert a loading state only for a call made from `act:`.
+Before writing a widget test for a screen or widget, read [widget tests](references/widget-tests.md); before an end-to-end flow or a Flutter Driver entry point, read [integration tests](references/integration-tests.md).

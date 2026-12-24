@@ -170,6 +170,13 @@ def main():
         code, out, err = audit(tmp, 'lib/wrapper_gaps.dart')
         check(code == 1 and len(out.splitlines()) == 2, 'literal wrapper gaps are flagged; token gaps are not', out + err)
 
+        write(tmp, 'lib/zero_spacing.dart', 'EdgeInsets.fromLTRB(tokens.space.lg, 0, tokens.space.lg, 0);\n'
+                                            'EdgeInsetsDirectional.fromSTEB(tokens.space.lg, 0.0, 0, 0);\nVerticalSpace(0);\n'
+                                            'EdgeInsets.zero;\nBorderRadius.circular(0);\nDuration(milliseconds: 0);\nSizedBox(height: 0);\n')
+        code, out, err = audit(tmp, 'lib/zero_spacing.dart')
+        check([line.split(':')[1] for line in out.splitlines()] == ['1', '2', '3'],
+              'a literal 0 is flagged in padding and gaps, and nowhere else', out + err)
+
         code, out, err = audit(tmp)
         check(code == 2, f'exit 2 with no path (got {code})', out + err)
 

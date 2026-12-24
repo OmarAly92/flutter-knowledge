@@ -23,7 +23,7 @@ Read the existing breakpoint source before adding comparisons. Keep breakpoints 
 
 ## Fix a layout error
 
-Constraints go down, sizes go up. Read the first layout exception in the log, or `get_runtime_errors` when the [Dart MCP server](../flutter-knowledge/references/dart-mcp.md) is connected; "RenderBox was not laid out" and the errors after it are consequences, not the cause. Find the widget it names in the source, or with `widget_inspector` when the tree is built dynamically.
+Constraints go down, sizes go up. Read the first layout exception with [`get_runtime_errors`](../flutter-knowledge/references/dart-mcp.md), which also names the widget's file and line, or in the log without it; "RenderBox was not laid out" and the errors after it are consequences, not the cause.
 
 | Error | Cause | Fix that keeps the conventions |
 | --- | --- | --- |
@@ -32,7 +32,7 @@ Constraints go down, sizes go up. Read the first layout exception in the log, or
 | A RenderFlex overflowed by N pixels | Children of a `Row`/`Column` need more than the parent gives | Let the text-bearing child flex (`Expanded`/`Flexible` around `AppText`, using the wrapper's max-lines/overflow parameters where it has them), wrap instead of row when content can grow, or make the Body scrollable. Never fix it with a smaller literal size or by clipping. |
 | Incorrect use of ParentDataWidget | `Expanded`/`Flexible` not directly inside a `Row`/`Column`/`Flex`, or `Positioned` not directly inside a `Stack` | Move it to be the direct child, or remove the wrapper between them. |
 
-Reload (`hot_reload` when connected), confirm the error is gone and the stripes or red screen are gone, then check the smallest supported width and large text as below. The fix stays in the widget that owns the layout; do not add a scaffold or scroll view to a Body that already has one.
+Call `hot_reload` (or have the user reload) and confirm that the error, the stripes or the red screen are gone, then check the smallest supported width and large text as below. The fix stays in the widget that owns the layout; do not add a scaffold or scroll view to a Body that already has one.
 
 ## Check the changed behavior
 

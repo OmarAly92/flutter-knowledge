@@ -119,23 +119,39 @@ def dependency_changes(project, pubspec, changes):
     return hits
 
 
+FAILED_TEST = re.compile(r'^(?:\d+:\d+\s+)?[^:]*-[1-9]\d*[^:]*:\s+(.+?)\s+\[E\]$')
+TEST_PROGRESS = re.compile(r'^(?:\d+:\d+\s+)?\+\d+[^:]*:\s')
+QUIET_TESTS = ['--reporter', 'failures-only']
+
+
 def flutter_test_failures(lines):
-    failures = []
+    failures, current, caught, inside = {}, None, [], False
     for line in lines:
-        match = re.match(r'^\d+:\d+\s+[^:]*-[1-9]\d*[^:]*:\s+(.+?)\s+\[E\]$', line)
-        if match and match.group(1) not in failures:
-            failures.append(match.group(1))
+        match = FAILED_TEST.match(line)
+        if match:
+            current = failures.setdefault(match.group(1), [])
+            current += caught
+            caught = []
+        elif 'EXCEPTION CAUGHT BY' in line:
+            current, caught, inside = None, [], True
+        elif inside:
+            inside = line.strip('\u2550') != ''
+            caught += [line] if inside else []
+        elif TEST_PROGRESS.match(line) or line == 'Failing tests:':
+            current = None
+        elif current is not None:
+            current.append(line)
     if failures and 'Failing tests:' in lines:
         for line in lines[lines.index('Failing tests:') + 1:]:
             case = line.strip()
-            if re.search(r'\.dart:\s', case) and case not in failures:
-                failures.append(case)
+            if re.search(r'\.dart:\s', case):
+                failures.setdefault(case, [])
     return failures
 
 
 def output_lines(output):
     clean = re.sub(r'\x1b\[[0-9;]*m', '', output).replace('\r', '\n')
-    return [line for line in clean.splitlines() if line.strip()]
+    return [line.rstrip() for line in clean.splitlines() if line.strip()]
 
 
 ANALYZER_ISSUE = re.compile(r'^\s*(?:error|warning|info) \u2022 (.+) \u2022 (\S+):\d+:\d+ \u2022 ([a-z0-9_]+)\s*$')
@@ -177,7 +193,12 @@ def concise_output(output):
     lines = output_lines(output)
     failures = flutter_test_failures(lines)
     if failures:
-        return 'Failing tests:\n' + '\n'.join('  ' + case for case in failures)
+        summary = 'Failing tests:'
+        for case, reason in failures.items():
+            summary += '\n  ' + case
+            if len(summary) < 4000:
+                summary += ''.join('\n    ' + line.strip()[:200] for line in reason[:8])
+        return summary
     if 'Failing tests:' in lines:
         selected = lines[lines.index('Failing tests:'):]
     else:
@@ -208,6 +229,9 @@ def retain_output(name, output, report, check, complete=True):
 def run_check(name, command, project, report):
     try:
         completed = capture(command, project)
+        if completed.returncode == 64 and command[-2:] == QUIET_TESTS:
+            command = command[:-2]
+            completed = capture(command, project)
     except subprocess.TimeoutExpired as error:
         check = {'name': name, 'status': 'error', 'command': command}
         report['checks'].append(check)
@@ -264,7 +288,7 @@ def run_tools(project, scope, config, skip_tests, report, pubspec):
         return
     runner = config['packages']['test_runner']
     if runner == 'flutter_test':
-        command = ['flutter', 'test', '--no-pub']
+        command = ['flutter', 'test', '--no-pub', *QUIET_TESTS]
     else:
         raise ConfigError(f'No verified review command for test_runner: {runner}')
     run_check('tests', command, project, report)

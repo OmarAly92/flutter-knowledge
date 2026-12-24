@@ -24,7 +24,7 @@ This reference identifies what core setup must connect. Apply only the responsib
 | Localization | Default AppLocales/en/ar resources (shared strings in a `common` group)/generated LocaleKeys; matching natural translations and actual generator. Other selected backends use their own resources/accessors without parallel infrastructure. |
 | Main wrappers | AppText; AppScaffold/GlobalAppbar; AppContainer; ordinary/sliver spaces; PrimaryButton/SecondaryButton/AppIconButton/AppInkWell; AppTextField; showAppSheet/AppBottomSheet/ThemeSheet; AppLoader/AppErrorWidget and snackbar helper. One widget class per file except the shared spacing family; tokenized defaults, meaningful disabled/loading states, localized semantics, grow/scroll with text. |
 
-GlobalAppbar is a conventional wrapper but is absent from the reviewed reference app. When required, create a minimal tokenized PreferredSizeWidget instead of pretending it was copied from that reference.
+When the core scope requires GlobalAppbar, create a minimal tokenized PreferredSizeWidget.
 
 ## Cache storage
 
@@ -69,7 +69,7 @@ Perform these steps directly in `lib/main.dart`, keeping target-specific policy 
 8. Root owns skin/network state and selective rebuilding; configured typography initialization wraps MaterialApp when needed.
 9. MaterialApp gets AppTheme.of(owner.skin), localization delegates/locales/current locale, router and keys, preserving the target entry screen. When `pubspec.yaml` declares `material_ui`, the delegates are the configured runtime's list followed by `...GlobalMaterialLocalizations.delegates` from `material_ui` (`[...context.localizationDelegates, ...GlobalMaterialLocalizations.delegates]` on the default stack): easy_localization and `flutter_localizations` supply the SDK Material types, which `material_ui` widgets do not read, so Arabic fails with "No MaterialLocalizations found". Do not import `flutter_localizations` for Material/Cupertino strings in that case.
 
-The reviewed fixture's core DI only registered AssetBundle/SkinRegistry; that is not a complete production registration graph. Verify every requested core dependency can resolve.
+Verify every requested core dependency can resolve; a DI file that registers only AssetBundle and SkinRegistry is not a complete production graph.
 
 ## Completion of existing projects
 

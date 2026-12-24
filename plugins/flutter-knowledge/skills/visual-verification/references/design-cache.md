@@ -51,7 +51,7 @@ python3 "<visual-verification-directory>/scripts/design_cache.py" check \
   --inputs-manifest <inputs.json> --cache <cache.json>
 ```
 
-A `hit` with `facts_reusable: true` lets the agent read the cached state facts instead of dumping/reextracting a large source. A `miss` requires new extraction; do not relabel old facts as current. No check rewrites/deletes the old cache. Exit0 means validated input reuse,1 miss,2 recording/input error. Read the individual facts/reference reuse fields; exit0 is not a design pass.
+A `hit` with `facts_reusable: true` lets the agent read the cached state facts instead of dumping/reextracting a large source. A `miss` requires new extraction; do not relabel old facts as current. No check rewrites/deletes the old cache. Exit 0 means validated input reuse, 1 a miss, 2 a recording or input error. Read the individual facts/reference reuse fields; exit 0 is not a design pass.
 
 ## Reference provenance
 

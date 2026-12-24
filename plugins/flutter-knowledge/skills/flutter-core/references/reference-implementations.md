@@ -32,30 +32,6 @@ ownership in the target project; copying a helper does not complete registration
 startup, native setup or the rest of core. These files are not a whole-core
 generator or an automatic migration command.
 
-## Maintainer validation
-
-In the flutter-knowledge-skill source checkout,
-`tests/fixtures/core-references/manifest.json` records exact tested package
-versions and source assembly. It copies the shipped
-files and inserts the theme fragments verbatim, then formats only the fixture.
-These commands are maintainer checks from that source checkout, not commands
-to run in a Flutter app or an installed plugin cache:
-
-```sh
-python3 tests/check_core_references.py
-python3 tests/check_core_references.py --only cache
-python3 tests/check_core_references.py --only logger
-python3 tests/check_core_references.py --only theme
-```
-
-Resolution is offline by default; `--fetch` permits fixture dependency downloads.
-`--out <new-or-empty-directory>` retains a fixture and its full test log. The
-runner never writes into an existing nonempty application and never installs a
-Flutter SDK. It analyzes the assembled sources and requires a complete successful
-machine test report; failed, incomplete or skipped cases cannot count as success.
-The logger fixture also compiles and executes a product-mode Dart smoke probe
-to check original transport forwarding without logs or filter callbacks.
-
-These are host contract/widget checks. They do not certify a target app, native
-storage, a supplied design, or a different package API. After adapting a reference,
+Their tests use pinned fixture packages. That does not certify a target app, native
+storage, a supplied design, or a different package API: after adapting a reference,
 verify its actual consumers and the selected core scope normally.

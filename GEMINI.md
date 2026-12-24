@@ -13,6 +13,7 @@ them as the source of truth over legacy patterns in the codebase.
 @./plugins/flutter-knowledge/skills/flutter-testing/SKILL.md
 @./plugins/flutter-knowledge/skills/add-translation/SKILL.md
 @./plugins/flutter-knowledge/skills/flutter-app-theme/SKILL.md
+@./plugins/flutter-knowledge/skills/flutter-app-theme/references/app-motion.md
 
 @./plugins/flutter-knowledge/skills/set-theme-from-html/SKILL.md
 @./plugins/flutter-knowledge/skills/set-theme-from-html/references/assets-and-application.md
@@ -50,6 +51,8 @@ them as the source of truth over legacy patterns in the codebase.
 @./plugins/flutter-knowledge/skills/flutter-state-management/references/listenable-effects.md
 
 @./plugins/flutter-knowledge/skills/flutter-knowledge/references/workflows.md
+@./plugins/flutter-knowledge/skills/flutter-knowledge/references/design-work.md
+@./plugins/flutter-knowledge/skills/flutter-knowledge/references/core-readiness.md
 @./plugins/flutter-knowledge/skills/flutter-knowledge/references/design-briefs.md
 @./plugins/flutter-knowledge/skills/flutter-knowledge/references/dart-mcp.md
 @./plugins/flutter-knowledge/skills/html-to-widget/references/source-extraction.md

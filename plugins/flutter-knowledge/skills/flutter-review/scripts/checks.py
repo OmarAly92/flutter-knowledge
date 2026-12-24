@@ -5,7 +5,7 @@ from pathlib import Path, PurePosixPath
 SKILLS = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SKILLS / 'flutter-init/scripts'))
 sys.path.insert(0, str(SKILLS / 'flutter-app-theme/scripts'))
-from dart_source import authored_dart, scan_dart
+from dart_source import authored_dart, read_source, scan_dart
 from token_audit import audit_text
 
 
@@ -23,8 +23,8 @@ def has_tokens(project):
         return True
     for path in (project / 'lib').rglob('*.dart'):
         if authored_dart(path):
-            code, _ = scan_dart(path.read_text(encoding='utf-8'))
-            if re.search(r'\bclass\s+AppTokens\b', code):
+            text = read_source(path)
+            if 'AppTokens' in text and re.search(r'\bclass\s+AppTokens\b', scan_dart(text)[0]):
                 return True
     return False
 
@@ -33,7 +33,9 @@ def print_findings(relative, code):
     if relative.startswith('test/'):
         return []
     hits = []
-    for match in re.finditer(r'(?<![\w.])(?:print|debugPrint)\s*\(', code):
+    own_print = re.search(r'^[ \t]*(?!(?:return|await|else|do|yield)\b)(?:[\w<][\w<>?,.\[\]]*[ \t]+)+print[ \t]*\(', code, re.MULTILINE)
+    names = 'debugPrint' if own_print else 'print|debugPrint'
+    for match in re.finditer(r'(?<![\w.])(?:' + names + r')\s*\(', code):
         rule = 'debug_print' if match[0].startswith('debug') else 'print'
         severity = 'review' if rule == 'debug_print' else 'blocking'
         hits.append(finding(rule, severity, 'Use the configured logger in production code.', relative,
@@ -126,7 +128,7 @@ def duplicate_widgets(project, scope):
     owners = {}
     for path in (project / 'lib').rglob('*.dart'):
         if authored_dart(path):
-            code, _ = scan_dart(path.read_text(encoding='utf-8'))
+            code, _ = scan_dart(read_source(path))
             for name in re.findall(r'\bclass\s+(\w+)\s+extends\s+\w*Widget\b', code):
                 owners.setdefault(name, []).append(path.relative_to(project).as_posix())
     return [finding('duplicate_widget', 'review', f'Review duplicate widget {name}: ' + ', '.join(paths))
@@ -138,7 +140,7 @@ def inspect_scope(project, scope, pubspec):
     assets = declared_assets(pubspec)
     hits = []
     for relative in scope:
-        text = (project / relative).read_text(encoding='utf-8')
+        text = read_source(project / relative)
         code, strings = scan_dart(text)
         hits.extend(print_findings(relative, code))
         hits.extend(token_findings(relative, text, tokens))

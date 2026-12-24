@@ -15,6 +15,7 @@ import { fileURLToPath } from 'url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const skillsDir = path.resolve(__dirname, '../../plugins/flutter-knowledge/skills');
 const flutterSkillPath = path.join(skillsDir, 'flutter-knowledge', 'SKILL.md');
+const mcpServerPath = path.resolve(__dirname, '../../plugins/flutter-knowledge/mcp/server.mjs');
 
 function isFlutterProject(startDir) {
   let dir = startDir;
@@ -43,6 +44,10 @@ export const FlutterKnowledgePlugin = async (ctx) => {
       config.skills.paths = config.skills.paths || [];
       if (!config.skills.paths.includes(skillsDir)) {
         config.skills.paths.push(skillsDir);
+      }
+      if (isFlutterProject(projectDir)) {
+        config.mcp = config.mcp || {};
+        config.mcp.flutter ??= { type: 'local', command: ['node', mcpServerPath] };
       }
     },
 

@@ -5,9 +5,9 @@ description: Use for Flutter theme files, tokens, skins, ThemeData, typography, 
 
 # App theme (`lib/core/theme`)
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) before applying package-specific instructions. Keep its conventions and naming; adapt package-specific examples through the selected mechanics.
+For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
 
-Invoked by the `flutter-knowledge` skill (or directly via `/flutter-app-theme`). The theme layer holds every visual value the app shares — colors, spacing, radii, text styles, shadows, motion, shapes — and the `ThemeData` that hands them to Material. **Feature code never invents a visual value — it picks a token. When none fits, "When a value becomes a token" decides between the nearest step and a new token; a new one is added to the theme layer with a `///` doc comment saying what it is for and `Example:` naming a real place in the UI, and then picked.**
+The theme layer holds every visual value the app shares — colors, spacing, radii, text styles, shadows, motion, shapes — and the `ThemeData` that hands them to Material. **Feature and core-widget code never invents a visual value — it picks a token. When none fits, "When a value becomes a token" decides between the nearest step and a new token; a new one is added to the theme layer with a `///` doc comment saying what it is for and `Example:` naming a real place in the UI, and then picked.**
 
 **Follow the project first.** Before adding anything, read the theme files for the part you are touching and mirror them (names, which tokens exist, which helpers exist). If the project documents its theme (`lib/core/theme/README.md`, `lib/core/theme/skin/README.md`, `assets/skins/README.md`, `docs/design/*.md`), read the relevant doc first — it is that project's own reference. The shapes below are the default when you build a part from scratch, and the yardstick when the project's version is incomplete.
 
@@ -103,7 +103,7 @@ Match a design's values by value — a name in the design is only a hint: a colo
 | A one-off shadow | may stay inline; its color comes from the skin |
 | The user decided the design's values are the source of truth | add every value |
 
-A new token is named for its role or its place on the scale — `space.formGap`, `space.huge`, `text.fieldLabel`, a slot `success`, not `green` — and carries its `///` doc comment unless the project's instructions prohibit comments; record the explanation in the design mapping instead.
+A new token is named for its role or its place on the scale — `space.formGap`, `space.huge`, `text.fieldLabel`, a slot `success`, not `green` — and carries a `///` doc comment. Where the project's instructions prohibit comments, write none of the `///` comments this skill asks for; the explanation goes in the theme README or the design mapping, whichever the project has.
 
 ## Early design decision
 
@@ -192,7 +192,7 @@ Color get primaryGlow => primary.withValues(alpha: 0.25);
 
 Every slot has a `///` doc comment saying what it colors plus `Example:` naming a real place in the app's UI — that is what makes "which color goes here?" answerable without the design file. Derived defaults are tuned for a light palette; a dark skin overrides the ones that do not hold.
 
-**Slots are colors.** A slot returns a `Color` (occasionally a `Gradient` for a fixed design gradient). Sizes, blur values and shadow lists live in `AppSpacing`/`AppRadius`/`AppElevation`, not on `AppSkin`.
+**Slots are colors.** A slot returns a `Color` (occasionally a `Gradient` for a fixed design gradient), never a palette. Sizes, blur values and shadow lists live in `AppSpacing`/`AppRadius`/`AppElevation`, not on `AppSkin`.
 
 **Naming:**
 - A role and its tints: `x` (the color), `xLight` (a soft tint used as a background behind `x` content), `xDark` (a readable shade for text on `xLight`), `xHover` (pressed/hover shade).
@@ -241,7 +241,7 @@ class LightSkin extends AppSkin {
 
 - **`SkinRegistry`** holds `static const builtIns = <AppSkin>[LightSkin(), DarkSkin()]` plus every skin its `SkinSource`s load (an `AssetSkinSource` reads every valid `assets/skins/*.json`). It is a lazy singleton registered in core DI, and `await sl<SkinRegistry>().load()` runs in `main()` before `runApp`. A file that breaks a rule is skipped and logged, never half-applied; a duplicate id is skipped.
 - **`SkinCubit(SkinRegistry registry)`** holds the active `AppSkin skin` and exposes `skins`. `select(skin)` persists the skin's `id` and its `themeMode` (through `CacheHelper`) and emits `SkinChangedState(skin)`. On launch it restores the saved id; if that skin is gone, it falls back to the registry's built-in of the saved mode (`registry.builtInFor(mode)`).
-- `SkinCubit` is provided once, at the app root in `my_app.dart` (not in `app_router.dart`). Feature code switches with `context.selectSkin(skin)` (the `SkinSwitcherContext` extension) or opens the project's skin picker, which lists `cubit.skins`. Never read or write the theme cache keys outside `SkinCubit`, and never provide a second `SkinCubit`.
+- `SkinCubit` is provided once, at the app root in `my_app.dart` (not in `app_router.dart`). Feature code switches with `context.selectSkin(skin)` (the `SkinSwitcherContext` extension) or opens the project's skin picker, which lists `cubit.skins`; skins are a list, so never hardcode a light/dark toggle. Never read or write the theme cache keys outside `SkinCubit`, and never provide a second `SkinCubit`.
 - `MaterialApp` takes **only** `theme: AppTheme.of(skin)` — no `darkTheme`, no `themeMode`; the chosen skin already decides light or dark.
 - During the theme cross-fade the `ColorScheme` lerps while `AppTokens.skin` snaps at the midpoint. UI that must show the choice on the tap frame (a selected row in the picker) reads `context.read<SkinCubit>().skin` inside a `BlocBuilder<SkinCubit, SkinState>`, not `context.tokens.skin`.
 
@@ -286,7 +286,7 @@ TextStyle get overline =>
     _textStyle(11, FontWeightHelper.medium, height: 1.3, tracking: 0.08);
 ```
 
-The generator is the only place `flutter_screenutil` scales type, the only place a font fallback is attached (so Arabic still renders in a Latin display or mono family), and where tracking in `em` becomes `letterSpacing`:
+The generator is the only place `flutter_screenutil` scales type (`.spMin`; there is no `.r` or `.w` anywhere), the only place a font fallback is attached (so Arabic still renders in a Latin display or mono family), and where tracking in `em` becomes `letterSpacing`:
 
 ```dart
 static TextStyle _textStyle(
@@ -320,84 +320,7 @@ The app-wide default family and its fallback are set once, in `AppTheme` (`fontF
 
 `AppMotion` (`lib/core/theme/motion/app_motion.dart`) is an `@immutable` class with `static const standard` and one getter per token. Every animation picks its timing from it: **no `Duration(milliseconds: …)`, `Curves.x` or `Cubic(…)` for an animation outside `lib/core/theme/`.**
 
-The tokens, by kind. This is the shape and naming to mirror; the numbers are one app's design, not defaults to copy (see "Adding a token" for where values come from):
-
-```dart
-@immutable
-class AppMotion {
-  const AppMotion();
-
-  static const standard = AppMotion();
-
-  /// Micro interactions: press states, border and color flips on chips
-  /// and inputs. Example: a filter chip's border darkening on tap.
-  Duration get fast => const Duration(milliseconds: 120);
-
-  /// Standard transitions: fades, background shifts, tab label color.
-  Duration get base => const Duration(milliseconds: 180);
-
-  /// Entrances of content blocks. Example: a card appearing in a list.
-  Duration get slow => const Duration(milliseconds: 260);
-
-  /// Big springy morphs. Example: the segmented thumb sliding between filters.
-  Duration get emphasis => const Duration(milliseconds: 450);
-
-  /// One full sweep of the loading shimmer across a placeholder card.
-  Duration get shimmerLoop => const Duration(milliseconds: 1400);
-
-  /// The default deceleration curve — fast start, gentle stop. Pairs with
-  /// [fast]/[base] for most transitions.
-  Curve get easeOut => const Cubic(0.22, 0.61, 0.36, 1);
-
-  /// The symmetric curve for looping animations. Pairs with [shimmerLoop].
-  Curve get easeInOut => const Cubic(0.65, 0, 0.35, 1);
-
-  /// The overshoot curve giving entrances a playful bounce. Pairs with
-  /// [slow]/[emphasis] for pops, sheets, and the segmented thumb.
-  Curve get spring => const Cubic(0.34, 1.4, 0.64, 1);
-
-  /// How far a fade-up entrance starts below its resting spot.
-  double get fadeUpOffset => 10;
-
-  /// The starting scale of a pop entrance. Example: an empty-state illustration scaling in.
-  double get popScale => 0.94;
-
-  /// The delay before a single element's entrance starts.
-  Duration get entranceLeadIn => const Duration(milliseconds: 60);
-
-  /// The delay before the first item of a staggered group starts.
-  Duration get staggerBase => const Duration(milliseconds: 120);
-
-  /// The gap between consecutive items of a staggered group.
-  Duration get staggerStep => const Duration(milliseconds: 40);
-
-  /// The entrance delay for item [index] of a staggered group. Pass
-  /// `leadIn: false` for a list the user is already looking at.
-  Duration staggerAt(int index, {bool leadIn = true}) =>
-      (leadIn ? staggerBase : Duration.zero) + staggerStep * index;
-
-  /// The gap between beats of a decorative reveal — slower than a list stagger.
-  Duration get revealStep => const Duration(milliseconds: 180);
-
-  /// The delay for beat [index] of a decorative reveal.
-  Duration revealAt(int index) => revealStep * index;
-
-  /// Small components reacting to touch: chips, buttons, the segmented
-  /// thumb. Example: a list card's press morph.
-  Motion get pressSpring => const MaterialSpringMotion.expressiveSpatialFast();
-
-  /// Large surfaces entering. Example: a bottom sheet springing up.
-  Motion get surfaceSpring =>
-      const MaterialSpringMotion.expressiveSpatialDefault();
-
-  /// Exits and dismissals. Example: a sheet flung closed.
-  Motion get exitSpring => const MaterialSpringMotion.standardSpatialFast();
-
-  /// Non-spatial changes: color, opacity, elevation.
-  Motion get effectsSpring =>
-      const MaterialSpringMotion.standardEffectsDefault();
-}
-```
+The tokens, by kind: durations `fast`, `base`, `slow`, `emphasis`, `shimmerLoop`; curves `easeOut`, `easeInOut`, `spring`; entrance values `fadeUpOffset`, `popScale`, `entranceLeadIn`; delays `staggerBase`, `staggerStep`, `staggerAt(index, leadIn:)`, `revealStep`, `revealAt(index)`; springs `pressSpring`, `surfaceSpring`, `exitSpring`, `effectsSpring`. Read the project's own `app_motion.dart` for its values. When the project has none, or lacks the token you need, mirror the shape, names and `///` comments in the [AppMotion reference](references/app-motion.md).
 
 Using it:
 
@@ -423,7 +346,7 @@ An `AnimationController` created in `initState`, or a cubit driving a `PageContr
 - Durations that are not animations — timeouts, debounce, polling, `Future.delayed`, how long a snackbar stays up — are not motion tokens; they stay at the call site or in the class that owns them.
 - Route transitions are set once, in `ThemeData.pageTransitionsTheme` (for example `FadeForwardsPageTransitionsBuilder` on Android, while iOS keeps its platform back-swipe) — not per route. A `PageView` uses `physics: const SpringPagePhysics()` when the project has it.
 
-**Adding a token:** reuse a role token (`fast`, `base`, `slow`, `emphasis`, the curves, the stagger helpers) whenever it fits; add a new getter only for a genuinely new timing, curve or distance. Name it for what it is for (`shimmerLoop`, `slideUpOffset`), not after one screen, and give it a `///` comment saying what it is for, what it pairs with, and `Example:` naming the real place. Values come from the project's design: an HTML prototype's CSS motion tokens and `@keyframes` (extract through [HTML source extraction](../html-to-widget/references/source-extraction.md)), a motion doc such as `docs/design/motion.md`, or the user. Only when the project has no design source, use the numbers in the reference set above. If the project has a `lib/core/theme/` layer without `app_motion.dart`, create it in this shape with only the tokens this change needs, add the `motion` group to `AppTokens` (see "Adding a token group"), and do not sweep existing inline durations into it unless the user asks. If the project has a test over the tokens, update it in the same change.
+**Adding a token:** reuse a role token (`fast`, `base`, `slow`, `emphasis`, the curves, the stagger helpers) whenever it fits; add a new getter only for a genuinely new timing, curve or distance. Name it for what it is for (`shimmerLoop`, `slideUpOffset`), not after one screen, and give it a `///` comment saying what it is for, what it pairs with, and `Example:` naming the real place. Values come from the project's design: an HTML prototype's CSS motion tokens and `@keyframes` (extract through [HTML source extraction](../html-to-widget/references/source-extraction.md)), a motion doc such as `docs/design/motion.md`, or the user. Only when the project has no design source, use the numbers in the [reference set](references/app-motion.md). If the project has a `lib/core/theme/` layer without `app_motion.dart`, create it in this shape with only the tokens this change needs, add the `motion` group to `AppTokens` (see "Adding a token group"), and do not sweep existing inline durations into it unless the user asks. If the project has a test over the tokens, update it in the same change.
 
 ## Shapes — `tokens.shape`
 
@@ -471,21 +394,3 @@ If the project has a test that asserts the `ColorScheme` mapping for every skin,
 1. Create `app_<group>.dart`: an `@immutable` class with a `const` constructor and `static const standard = …()` (or a skin-dependent constructor like `AppElevation(skin)`).
 2. Add a `final` field to `AppTokens`, and set it in `light`, `dark`, `AppTokens.of`, `copyWith` and `lerp` (invariant groups pass `this.<group>` through; skin-dependent ones snap with the skin at the midpoint).
 3. Extend the project's token test, then document the group in `lib/core/theme/README.md` if it has one.
-
-## What NOT to do
-
-- Do not write `Color(0x…)`, `Colors.x` (other than `Colors.transparent`), a literal radius or spacing, an inline `TextStyle(...)`, or an animation `Duration`/`Curves`/`Cubic` in feature or core-widget code — read or add a token.
-- Do not read `context.tokens` in `initState`, `dispose`, a `late final` initializer, a constructor or a cubit — use `AppMotion.standard` / `AppShapes.standard` there, and only there.
-- Do not cache `ThemeData` (`static final theme = AppTheme.light`), and do not override `Theme(data: …)` in a subtree.
-- Do not read `Theme.of(context).colorScheme` or `Theme.of(context).textTheme` in the app's own widgets — use `context.tokens`, and reach package widgets through the app's wrappers.
-- Do not use `.spMin` / `.r` / `.w` outside `AppTypography`.
-- Do not put sizes, blur values, shadow lists or palettes on `AppSkin` — slots are colors.
-- Do not branch on dark/light in a widget to pick a color — override the slot in the skin.
-- Do not add a slot, style or token without a `///` doc comment saying what it is for.
-- Do not add a base slot when a derived default would do, implement a new base slot in only one skin, or add one without updating every JSON skin file.
-- Do not pass `darkTheme` or `themeMode` to `MaterialApp`, provide `SkinCubit` anywhere but the app root, or touch the theme cache keys outside `SkinCubit`.
-- Do not hardcode a light/dark toggle — skins are a list; switch with `SkinCubit.select` / `context.selectSkin`, and add a skin as a JSON file.
-- Do not leave a `ColorScheme` role to `fromSeed`, and do not map `shadow`/`scrim`.
-- Do not change a style's `fontSize` with `.copyWith`, or type a font family as a string — pick or add an `AppTypography` getter and use `AppFonts`.
-- Do not compute stagger delays by hand — use `staggerAt` / `revealAt`.
-- Do not build a second `ThemeData`, a per-route transition, or a polygon shape in feature code.

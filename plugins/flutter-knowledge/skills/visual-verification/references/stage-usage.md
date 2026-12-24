@@ -1,8 +1,8 @@
 # Stage measurement
 
-Record source inspection, calibration, implementation, verification, baseline handoff and final review separately. This is internal evidence bookkeeping; the user still asks for the screen or update in ordinary language. Reuse the task's source facts, selected conventions and harness. Read concise failures and artifact paths rather than complete passing logs or embedded resource payloads.
+Use this only when the user asks for cost or timing data, or a benchmark needs it. Record source inspection, calibration, implementation, verification, baseline handoff and final review separately. Reuse the task's source facts, selected conventions and harness. Read concise failures and artifact paths rather than complete passing logs or embedded resource payloads.
 
-The verification runner records actual local elapsed time, capture/comparison command attempts and row counts in `results.json.metrics`. These additions do not change comparison settings, statuses or the existing manifest. Local execution does not expose agent tokens: `provider_tokens` remains null. Use available provider counters instead of estimating tokens from elapsed time, characters, files or tool calls.
+The verification runner records actual local elapsed time, capture/comparison command attempts and row counts in `results.json.metrics`. These additions do not change comparison settings, statuses or the existing manifest. Local execution does not expose agent tokens: `provider_tokens` remains null. Use available provider counters instead of estimating tokens from elapsed time, characters, files or tool calls, and never ask the user to supply token counts.
 
 Use `scripts/stage_usage.py` for immutable stage records and comparisons:
 

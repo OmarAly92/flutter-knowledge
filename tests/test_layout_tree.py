@@ -1,26 +1,31 @@
 import json
 import os
+import re
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
+
+from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests/fixtures/layout-tree'
 SCRIPT = ROOT / 'plugins/flutter-knowledge/skills/html-to-widget/scripts/layout-tree.js'
+CAPTURE = ROOT / 'plugins/flutter-knowledge/skills/visual-verification/SKILL.md'
+CHROME = os.environ.get('CHROME_EXECUTABLE') or next((str(path) for path in (
+    Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
+    Path(shutil.which('google-chrome') or '/missing'),
+    Path(shutil.which('chromium') or '/missing'),
+) if path.is_file()), None)
 
 
 class LayoutTreeBrowserTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         node = shutil.which('node')
-        chrome = os.environ.get('CHROME_EXECUTABLE') or next((str(path) for path in (
-            Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
-            Path(shutil.which('google-chrome') or '/missing'),
-            Path(shutil.which('chromium') or '/missing'),
-        ) if path.is_file()), None)
-        if not node or not chrome:
+        if not node or not CHROME:
             raise unittest.SkipTest('Requires installed Node and Chrome; no browser is downloaded')
         env = dict(os.environ)
         if shutil.which('npm'):
@@ -29,7 +34,7 @@ class LayoutTreeBrowserTests(unittest.TestCase):
         dependency = subprocess.run([node, '-e', "require('playwright')"], env=env, capture_output=True, text=True)
         if dependency.returncode:
             raise unittest.SkipTest('Requires installed Playwright Node package; no package is installed')
-        result = subprocess.run([node, str(FIXTURES / 'browser.cjs'), chrome,
+        result = subprocess.run([node, str(FIXTURES / 'browser.cjs'), CHROME,
                                  str(FIXTURES / 'composition.html'), str(SCRIPT)],
                                 env=env, capture_output=True, text=True, timeout=60)
         if result.returncode:
@@ -101,6 +106,25 @@ class LayoutTreeBrowserTests(unittest.TestCase):
         unresolved = {item['selector']: item for item in self.composition()['unresolvedDecorations']}
         self.assertEqual(unresolved['#unresolved-decoration::after']['geometry'], 'unresolved')
         self.assertEqual(unresolved['#unresolved-decoration::after']['relation'], 'outside')
+
+
+@unittest.skipUnless(CHROME, 'Requires installed Chrome; no browser is downloaded')
+class ReferenceCaptureTests(unittest.TestCase):
+    def test_the_documented_command_photographs_the_full_width(self):
+        blocks = re.findall(r'```bash\n(.*?)```', CAPTURE.read_text(encoding='utf-8'), re.S)
+        command = next(block for block in blocks if '--screenshot=' in block)
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / 'page.html'
+            page.write_text('<!doctype html><meta name="viewport" content="width=device-width">'
+                            '<body style="margin:0"><div style="height:100px;border-right:20px solid #f00">')
+            command = command.replace('<reference.png>', 'reference.png')
+            command = re.sub(r'<(?:absolute-)?prototype(?:-path)?>', str(page), command)
+            subprocess.run(['bash', '-c', command], cwd=folder, env={**os.environ, 'CHROME': CHROME},
+                           check=True, capture_output=True, timeout=60)
+            with Image.open(Path(folder) / 'reference.png') as image:
+                self.assertEqual(image.size, (750, 1624))
+                right_edge = image.convert('RGB').getpixel((749, 50))
+        self.assertEqual(right_edge, (255, 0, 0), 'the picture must reach the right edge of the page')
 
 
 if __name__ == '__main__':

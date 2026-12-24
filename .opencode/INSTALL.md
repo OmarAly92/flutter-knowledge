@@ -19,6 +19,9 @@ native `skill` tool can discover `flutter-knowledge` and every skill it maps to.
 
 Verify by asking OpenCode to list its skills.
 
+In a Flutter project the plugin also connects its MCP server as `flutter`, with tools for the
+app you are running and for package sources. It needs `node` and Dart 3.13 or newer.
+
 ## Usage
 
 Use OpenCode's native `skill` tool:

@@ -26,9 +26,8 @@ function loadSkillBody(): string {
 /**
  * Flutter Knowledge extension for Pi.
  *
- * Registers plugins/flutter-knowledge/skills/ so Pi discovers the flutter-knowledge
- * and add-translation SKILL.md files via description-based triggers, AND
- * force-injects the flutter-knowledge conventions into the system prompt
+ * Registers plugins/flutter-knowledge/skills/ so Pi discovers its SKILL.md
+ * files via description-based triggers, AND force-injects the flutter-knowledge conventions into the system prompt
  * whenever the workspace has a pubspec.yaml — so the conventions apply even
  * if the model doesn't decide to invoke the skill on its own.
  */

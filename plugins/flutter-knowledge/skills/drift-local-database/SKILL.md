@@ -5,11 +5,11 @@ description: Use for Flutter local persistence, SQLite tables, DAOs, migrations,
 
 # Local database (drift)
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) before applying package-specific instructions. Keep its conventions and naming; adapt package-specific examples through the selected mechanics.
+For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
 
-Invoked by the `flutter-knowledge` skill (or directly via `/drift-local-database`) whenever a feature needs local persistence — these are the validated conventions; do not invent this layer from memory.
+These are the validated conventions for local persistence; follow them rather than inventing this layer from memory.
 
-Uses `drift` + `drift_flutter`, with `drift_dev` + `build_runner` in `dev_dependencies` — this pair is the one sanctioned codegen exception to the "no freezed/json_serializable/build_runner" rule, and only when a feature actually needs local storage. The layering is **DAO → LocalDataSource → Repository → Cubit**, one direction only — each layer knows just the one below it, and drift types (`XEntity`, `XsCompanion`, table classes) never cross past the LocalDataSource.
+Uses `drift` + `drift_flutter`, with `drift_dev` + `build_runner` in `dev_dependencies` — this pair is the one sanctioned codegen exception to the "no freezed/json_serializable/build_runner" rule, and only when a feature actually needs local storage. The layering is **DAO → LocalDataSource → Repository → Cubit**, one direction only — each layer knows just the one below it, and drift types (`XEntity`, `XsCompanion`, table classes) never cross past the LocalDataSource: no `drift` import in a repository or presentation code.
 
 ```
 lib/
@@ -32,11 +32,11 @@ lib/
         repository/<feature>_repository.dart
 ```
 
-The folder/file name under `tables/` is the **table's** name, not the feature's — they happen to match for a feature with exactly one table (`budget` feature → `tables/budget/`), but a feature backed by more than one table gets one sibling subfolder per table, each named for that table, not all nested under one feature-named folder.
+The folder and file name under `tables/` is the **table's** name, not the feature's. They match for a feature with exactly one table (`budget` feature → `tables/budget/`); a feature backed by more than one table gets one sibling subfolder per table, each named for that table, not all nested under one feature-named folder.
 
 ## Database
 
-One `AppDatabase` class in `lib/core/data/database/app_database.dart`, built with `drift_flutter`'s `driftDatabase(name: ...)`, plus an `AppDatabase.forTesting(super.executor)` constructor used only in tests (with an in-memory executor). Registered once as a lazy singleton in `registerCoreDependencies` (`lib/core/di/injection.dart`). Features never open their own database.
+One `AppDatabase` class in `lib/core/data/database/app_database.dart`, built with `drift_flutter`'s `driftDatabase(name: ...)`, plus an `AppDatabase.forTesting(super.executor)` constructor used only in tests (with an in-memory executor). Registered once as a lazy singleton in `registerCoreDependencies` (`lib/core/di/injection.dart`). Features and data sources never open their own database.
 
 ```dart
 @DriftDatabase(tables: [Budgets], daos: [BudgetDao])
@@ -56,7 +56,7 @@ class AppDatabase extends _$AppDatabase {
 
 ## Tables and DAOs
 
-**Tables and DAOs live in `lib/core/data/database/tables/<tableName>/`** — `<tableName>_table.dart` + `<tableName>_dao.dart` — NEVER inside `lib/feature/<feature>/data/`. The folder/file name is the **table's** name, not the feature's; a feature with more than one table gets one subfolder per table. Both get listed in `AppDatabase`'s `@DriftDatabase(tables: [...], daos: [...])`, then run `build_runner`. The row class is named `<X>Entity` via `@DataClassName('XEntity')` on the table — `XModel` stays reserved for the feature's own model.
+**Tables and DAOs live in `lib/core/data/database/tables/<tableName>/`** — `<tableName>_table.dart` + `<tableName>_dao.dart` — never anywhere in `lib/feature/`. Both get listed in `AppDatabase`'s `@DriftDatabase(tables: [...], daos: [...])`, then run `build_runner`. The row class is named `<X>Entity` via `@DataClassName('XEntity')` on the table — `XModel` stays reserved for the feature's own model.
 
 **Why core, not the feature**: `AppDatabase` is one shared drift-generated class — its `@DriftDatabase` annotation must list every table/DAO up front, and its single `schemaVersion`/`MigrationStrategy` reason about all of them together. That means `app_database.dart` has to import each table — if a table lived inside `lib/feature/<feature>/...`, a `core` file would end up depending on a `feature`, which inverts the one dependency direction this codebase never allows (`feature` → `core`, never the reverse). Keeping tables/DAOs in `core/data/database/tables/<tableName>/` keeps every import core→core or feature→core, and doubles as the one place to read the app's whole SQLite schema when writing a migration.
 
@@ -100,7 +100,7 @@ class BudgetDao extends DatabaseAccessor<AppDatabase> with _$BudgetDaoMixin {
 
 ## Local data source
 
-Same shape as remote — abstract class + `*Imp`, named `XLocalDataSource` / `XLocalDataSourceImp`, in `data/data_source/<feature>_local_data_source.dart` — but constructed with the **DAO**, not `AppDatabase` directly. Its only job is translation: `XEntity` → `XModel` via `factory XModel.fromDB(XEntity e)` on reads, params → `XsCompanion` on writes. Do NOT catch here — `LocalFailure` already comes from the DAO.
+Same shape as remote — abstract class + `*Imp`, named `XLocalDataSource` / `XLocalDataSourceImp`, in `data/data_source/<feature>_local_data_source.dart` — but constructed with the **DAO**, not `AppDatabase` directly. Its only job is translation: `XEntity` → `XModel` via `factory XModel.fromDB(XEntity e)` on reads, params → `XsCompanion` on writes. Don't catch here; `LocalFailure` already comes from the DAO.
 
 ```dart
 abstract class BudgetLocalDataSource {
@@ -168,7 +168,7 @@ Use `XsCompanion.insert(...)` for adds (required columns are named params, match
 ## Model and params
 
 - **Model**: same `Equatable`, all-nullable-fields shape as an API model, but member order is fields → constructor → `fromDB` → `props` — a local-only model has no `fromJson`/`toJson`; reads come from `fromDB`, writes go through a Params class instead of `Model.toJson()`.
-- **Params**: one class per write method, same as the API convention — `AddXParams` (no `id`; it's autoincrement) and `UpdateXParams` (`id` required). Unlike API params, local params do NOT implement `toJson()` — the local data source reads their fields directly to build the `Companion`. Their fields are properly required/nullable (required for what the write genuinely needs, nullable only for what's optional) rather than blanket-nullable like a model — these are built by trusted in-app callers, not parsed from external JSON.
+- **Params**: one class per write method, same as the API convention — `AddXParams` (no `id`; it's autoincrement) and `UpdateXParams` (`id` required). Unlike API params, local params don't implement `toJson()` — the local data source reads their fields directly to build the `Companion`. Their fields are properly required/nullable (required for what the write genuinely needs, nullable only for what's optional) rather than blanket-nullable like a model — these are built by trusted in-app callers, not parsed from external JSON.
 
 **Why the model stays in the feature (not next to `Entity` in core)**: `XEntity` is drift's row shape — an implementation detail of the storage engine (SQL column types, drift codegen, `Companion`s). `XModel` is the domain contract the Repository/Cubit/UI actually consume, and it looks the same whether the feature is remote, local, or hybrid. The LocalDataSource is the one seam that converts between them (`fromDB`), so nothing above it — Repository, Cubit, UI — ever needs to know drift exists.
 
@@ -236,14 +236,3 @@ FutureResult<GlobalResponse<List<XModel>>> getX(XParams params) async {
 
 - Caching methods are named `cacheX(...)` and upsert (insert-or-replace) so re-fetching a page never duplicates rows.
 - Plain remote-only features keep the existing shape: offline → `Result.failure(ServerFailure.noNetwork())`. Only use the hybrid pattern when the feature is actually meant to work offline.
-
-## What NOT to do
-
-- Do not put a drift `Table` or `@DriftAccessor` class inside `lib/feature/...`. Tables and DAOs live in `lib/core/data/database/tables/<tableName>/`, named for the table, not the feature.
-- Do not name a `@DataClassName` row class anything other than `<X>Entity`, and do not reuse `XModel` for it.
-- Do not skip `.handleLocalFailure()` on a DAO method (`Future` or `Stream`) — it's how drift/sqlite exceptions become `LocalFailure`.
-- Do not let `XCompanion`/`XEntity` leak past the local data source — no `drift` import in a repository or presentation code; map to `XModel`/params one layer down.
-- Do not give a local write Params class `toJson()` or blanket-nullable fields like an API model — its fields should be required/nullable based on what the write actually needs.
-- Do not reflexively paginate every local list read — only add page/limit handling for lists that can grow unbounded (e.g. transactions); a small bounded list (e.g. budgets) can return whole.
-- Do not use the hybrid offline-fallback pattern for ordinary remote features — offline still returns `ServerFailure.noNetwork()` unless the feature is explicitly meant to work offline. And in hybrid repositories, do not skip caching the remote response into local on success.
-- Do not open a database inside a feature or data source, and do not add `drift`/`drift_flutter`/`drift_dev`/`build_runner` for a feature that doesn't need local storage. One `AppDatabase` in `lib/core/data/database/`, registered in `registerCoreDependencies`.

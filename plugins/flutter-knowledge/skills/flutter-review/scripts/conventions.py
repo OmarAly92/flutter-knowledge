@@ -3,7 +3,8 @@ import re
 from pathlib import Path
 
 from checks import finding
-from dart_source import scan_dart
+from dart_source import read_source, scan_dart
+from token_audit import arguments, closing
 
 
 FEATURE_ROOT_ENTRIES = ('data', 'presentation')
@@ -59,65 +60,133 @@ def feature_placement(parts, relative, code):
     return []
 
 
-def source_findings(project, scope):
-    hits = []
-    role_layout = (project / 'lib/feature/global').is_dir()
-    for relative in scope:
-        if not relative.startswith('lib/'):
+NEW_CODE_RULES = frozenset({
+    'widget_method', 'builder_filter', 'text_input_action', 'screenutil_import', 'static_constructor', 'untyped_locator',
+})
+
+
+def named_arguments(code, open_at):
+    return {name for name, _ in arguments(code[open_at + 1:closing(code, open_at)]) if name}
+
+
+def only_static_members(body, name):
+    depth, member, static = 0, '', False
+    for char in body:
+        depth += (char in '([{') - (char in ')]}')
+        if depth:
             continue
-        text = (project / relative).read_text(encoding='utf-8')
-        code, strings = scan_dart(text)
-        hits.extend(placement_findings(relative, code, role_layout))
-        if relative.endswith('_state.dart'):
-            for getter in re.finditer(r'\bget\s+(?:props|hashCode)\s*(?:=>[^;]+;|\{[^}]*\})', code):
-                for match in re.finditer(r'\bidentityHashCode\s*\(\s*this\s*\)', getter.group()):
-                    hits.append(finding('state_identity_equality', 'blocking',
-                                        'State equality must compare fields, not the state instance. Keep payload-free success variants value-equal and use operation-state transitions for repeated updates.',
-                                        relative, code.count('\n', 0, getter.start() + match.start()) + 1))
-        patterns = [
-            ('directional_layout', r'\b(?:EdgeInsets|Alignment|Positioned|BorderRadius)\.(?:only|fromLTRB)\s*\([^;]*?\b(?:left|right|topLeft|topRight)\s*:', 'Check whether this physical coordinate should be directional; measured geometry/artwork may be intentional.'),
-            ('success_payload', r'\bclass\s+\w+SuccessState\b[^{}]*\{[^{}]*\b(?:final|late|var)\s+\w+', 'Inspect this success-state field; response data belongs on the owner, with payload-free success states.'),
-        ]
-        if '/presentation/' in relative:
-            patterns.extend([
-                ('screen_provider', r'\b(?:BlocProvider|ChangeNotifierProvider|ProviderScope)(?:\s*<[^;{}]+?>)?\s*\(', 'Check provisioning ownership; screens consume route-owned state. Sharing an existing owner with .value is distinct.'),
-                ('builder_effect', r'\bbuilder\s*:[^;]*\b(?:Navigator\s*\.|showDialog\s*\(|showModalBottomSheet\s*\(|showSnackBar\s*\()', 'Possible effect inside a render builder; verify callback nesting and move render-triggered effects to the Screen listener.'),
-            ])
-        for rule, pattern, message in patterns:
-            for match in re.finditer(pattern, code):
-                if rule == 'screen_provider' and not re.search(r'\bclass\s+\w+Screen\b', code):
-                    continue
-                if rule == 'success_payload' and re.match(r'class\s+ChangeTabSuccessState\b', match.group()):
-                    continue
-                hits.append(finding(rule, 'review', message, relative, code.count('\n', 0, match.start()) + 1))
-        if '/presentation/' in relative:
-            severity = 'blocking' if '/logic/' in relative else 'review'
-            for match in re.finditer(r'\bcatch\s*\(|\bthrow\b', code):
-                hits.append(finding('error_boundary', severity,
-                                    'Presentation code does not catch or throw; the repository checks the payload and returns every error as a Failure through Result.',
-                                    relative, code.count('\n', 0, match.start()) + 1))
-            for match in re.finditer(r'\b(?:apiStatus|statusCode)\s*[!=]=|==\s*[\w?.!]*\b(?:apiStatus|statusCode)\b|\bswitch\s*\([^()]*\b(?:apiStatus|statusCode)\s*\)', code):
-                hits.append(finding('failure_code_branch', 'blocking',
-                                    'Branch on a named Failure getter from core/data/error_handling/failure_extensions.dart instead of comparing apiStatus or statusCode.',
-                                    relative, code.count('\n', 0, match.start()) + 1))
-        for match in re.finditer(r'\bclass\s+(\w+)\s+extends\s+(Cubit|Bloc|Notifier|AutoDisposeNotifier|ChangeNotifier)\b', code):
-            name, base = match.groups()
-            expected_file = re.sub(r'(?<!^)(?=[A-Z])', '_', name).lower() + '.dart'
-            if not name.endswith('Cubit') or Path(relative).name != expected_file or base == 'Bloc':
-                hits.append(finding('state_naming', 'review', 'Keep XCubit and x_cubit.dart naming for state owners; configured Bloc mechanics use Cubit, never event-based Bloc.', relative, code.count('\n', 0, match.start()) + 1))
-            if 'await ' in code:
-                hits.append(finding('async_lifecycle', 'review', 'Inspect every post-await update for disposal and stale-request protection; text scanning cannot prove control flow.', relative, code.count('\n', 0, match.start()) + 1))
-        if re.search(r'\bclass\s+\w+Screen\b', code) and re.search(r'\bWidget\s+build\s*\(', code):
-            if not re.search(r'\b\w+Body\s*\(', code):
-                hits.append(finding('screen_body', 'review', 'Confirm a separate content-only ScreenBody; aliases or helper composition require manual inspection.', relative))
-        if re.search(r'\b(?:TextEditingController|ScrollController|AnimationController|TabController)\s*\(', code):
-            hits.append(finding('controller_lifecycle', 'review', 'Confirm controller ownership, prefill and cleanup; controllers must not be recreated in build.', relative))
-        for literal in strings:
-            if not literal.text.strip():
+        member += char
+        if char in ';}':
+            member = re.sub(r'^\s*(?:@[\w.]+\)?\s*)*', '', member)
+            if member.startswith('static'):
+                static = True
+            elif not re.fullmatch(r'(?:const\s+)?' + name + r'\._\)\s*;|;', member):
+                return False
+            member = ''
+    return static
+
+
+def static_only_constructors(code):
+    split_library = re.search(r'^[ \t]*part\b', code, re.MULTILINE)
+    for match in re.finditer(r'^[ \t]*(?:const[ \t]+)?(\w+)\._\(\s*\)\s*;', code, re.MULTILINE):
+        name = match[1]
+        declaration = re.search(r'((?:\b(?:abstract|base|final|interface|mixin|sealed)\s+)*)\bclass\s+' + name + r'\b([^{;]*)\{', code)
+        if not declaration or re.search(r'\b(?:extends|with|implements)\b', declaration[2]) or split_library and declaration[1]:
+            continue
+        body = code[declaration.end():closing(code, declaration.end() - 1)]
+        mentions = re.findall(r'\b' + name + r'\b(?!\s*\.\s*(?!_\b)\w)', code)
+        if len(mentions) == 2 and only_static_members(body, name):
+            yield match.start(), name
+
+
+def hard_rule_findings(relative, code, strings):
+    hits = []
+
+    def add(rule, message, start):
+        hits.append(finding(rule, 'review', message, relative, code.count('\n', 0, start) + 1))
+
+    for match in re.finditer(r'^[ \t]*(?:static[ \t]+)?(?:Widget|PreferredSizeWidget|List<Widget>)\??[ \t]+(?:get[ \t]+(_\w+)|(_\w+)[ \t]*(?:<[^>(]*>)?\()', code, re.MULTILINE):
+        add('widget_method', f'Extract {match[1] or match[2]} into a StatelessWidget class in its own file instead of a method or getter that returns a widget.', match.start())
+    for start, name in static_only_constructors(code):
+        add('static_constructor', f'{name} has only static members: declare it as sealed class {name} without a private constructor.', start)
+    for match in re.finditer(r'(?<![\w.])sl\s*\(\s*\)', code):
+        add('untyped_locator', 'Resolve with an explicit type: sl<XRepository>().', match.start())
+    if not relative.startswith('lib/feature/'):
+        return hits
+    for literal in strings:
+        if literal.text.startswith('package:flutter_screenutil/') and re.search(r'\bimport\s*$', code[max(0, literal.start - 20):literal.start]):
+            add('screenutil_import', 'Feature code does not import flutter_screenutil: spacing, radii and text sizes come from the theme, through context.tokens where the project has it.', literal.start)
+    for match in re.finditer(r'(?<![\w.])AppTextField\s*\(', code):
+        if 'textInputAction' not in named_arguments(code, match.end() - 1):
+            add('text_input_action', 'Pass textInputAction: next between fields, done on the last one, newline in a multi-line field.', match.start())
+    if '/presentation/' in relative:
+        for match in re.finditer(r'\b(?:BlocBuilder|BlocConsumer)\s*(?:<\s*(\w+)[^;{}]*?>)?\s*\(', code):
+            if match[1] != 'SkinCubit' and 'buildWhen' not in named_arguments(code, match.end() - 1):
+                add('builder_filter', 'Add buildWhen with the exact state types this builder rebuilds on.', match.start())
+    return hits
+
+
+def source_findings(project, scope):
+    role_layout = (project / 'lib/feature/global').is_dir()
+    return [hit for relative in scope if relative.startswith('lib/')
+            for hit in text_findings(relative, read_source(project / relative), role_layout)]
+
+
+def text_findings(relative, text, role_layout=False):
+    hits = []
+    code, strings = scan_dart(text)
+    hits.extend(placement_findings(relative, code, role_layout))
+    hits.extend(hard_rule_findings(relative, code, strings))
+    if relative.endswith('_state.dart'):
+        for getter in re.finditer(r'\bget\s+(?:props|hashCode)\s*(?:=>[^;]+;|\{[^}]*\})', code):
+            for match in re.finditer(r'\bidentityHashCode\s*\(\s*this\s*\)', getter.group()):
+                hits.append(finding('state_identity_equality', 'blocking',
+                                    'State equality must compare fields, not the state instance. Keep payload-free success variants value-equal and use operation-state transitions for repeated updates.',
+                                    relative, code.count('\n', 0, getter.start() + match.start()) + 1))
+    patterns = [
+        ('directional_layout', r'\b(?:EdgeInsets|Alignment|Positioned|BorderRadius)\.(?:only|fromLTRB)\s*\([^;]*?\b(?:left|right|topLeft|topRight)\s*:', 'Check whether this physical coordinate should be directional; measured geometry/artwork may be intentional.'),
+        ('success_payload', r'\bclass\s+\w+SuccessState\b[^{}]*\{[^{}]*\b(?:final|late|var)\s+\w+', 'Keep the value on the owner and this success state payload-free; a repeatable update emits the method loading state before it.'),
+    ]
+    if '/presentation/' in relative:
+        patterns.extend([
+            ('screen_provider', r'\b(?:BlocProvider|ChangeNotifierProvider|ProviderScope)(?:\s*<[^;{}]+?>)?\s*\(', 'Check provisioning ownership; screens consume route-owned state. Sharing an existing owner with .value is distinct.'),
+            ('builder_effect', r'\bbuilder\s*:[^;]*\b(?:Navigator\s*\.|showDialog\s*\(|showModalBottomSheet\s*\(|showSnackBar\s*\()', 'Possible effect inside a render builder; verify callback nesting and move render-triggered effects to the Screen listener.'),
+        ])
+    for rule, pattern, message in patterns:
+        for match in re.finditer(pattern, code):
+            if rule == 'screen_provider' and not re.search(r'\bclass\s+\w+Screen\b', code):
                 continue
-            prefix = code[max(0, literal.start - 160):literal.start]
-            if re.search(r'\b(?:AppText|Text)\s*\(\s*$', prefix) or re.search(r'\b(?:text|labelText|hintText|tooltip|semanticLabel)\s*:\s*$', prefix):
-                hits.append(finding('localized_text', 'review', 'Possible user-facing literal; use the configured localization accessor. Confirm the receiving API and whether this is a translation key.', relative, text.count('\n', 0, literal.start) + 1))
+            if rule == 'success_payload' and re.match(r'class\s+ChangeTabSuccessState\b', match.group()):
+                continue
+            hits.append(finding(rule, 'review', message, relative, code.count('\n', 0, match.start()) + 1))
+    if '/presentation/' in relative:
+        severity = 'blocking' if '/logic/' in relative else 'review'
+        for match in re.finditer(r'\bcatch\s*\(|\bthrow\b|(?<=\})\s*on\s+\w[\w.]*(?:<[^{}()]*>)?\s*\{', code):
+            hits.append(finding('error_boundary', severity,
+                                'Presentation code does not catch or throw; the repository checks the payload and returns every error as a Failure through Result.',
+                                relative, code.count('\n', 0, match.start()) + 1))
+        for match in re.finditer(r'\b(?:apiStatus|statusCode)\s*[!=]=|==\s*[\w?.!]*\b(?:apiStatus|statusCode)\b|\bswitch\s*\([^()]*\b(?:apiStatus|statusCode)\s*\)', code):
+            hits.append(finding('failure_code_branch', 'blocking',
+                                'Branch on a named Failure getter from core/data/error_handling/failure_extensions.dart instead of comparing apiStatus or statusCode.',
+                                relative, code.count('\n', 0, match.start()) + 1))
+    for match in re.finditer(r'\bclass\s+(\w+)\s+extends\s+(Cubit|Bloc|Notifier|AutoDisposeNotifier|ChangeNotifier)\b', code):
+        name, base = match.groups()
+        expected_file = re.sub(r'(?<!^)(?=[A-Z])', '_', name).lower() + '.dart'
+        if not name.endswith('Cubit') or Path(relative).name != expected_file or base == 'Bloc':
+            hits.append(finding('state_naming', 'review', 'Keep XCubit and x_cubit.dart naming for state owners; configured Bloc mechanics use Cubit, never event-based Bloc.', relative, code.count('\n', 0, match.start()) + 1))
+        if 'await ' in code:
+            hits.append(finding('async_lifecycle', 'review', 'Inspect every post-await update for disposal and stale-request protection; text scanning cannot prove control flow.', relative, code.count('\n', 0, match.start()) + 1))
+    if re.search(r'\bclass\s+\w+Screen\b', code) and re.search(r'\bWidget\s+build\s*\(', code):
+        if not re.search(r'\b\w+Body\s*\(', code):
+            hits.append(finding('screen_body', 'review', 'Confirm a separate content-only ScreenBody; aliases or helper composition require manual inspection.', relative))
+    if re.search(r'\b(?:TextEditingController|ScrollController|AnimationController|TabController)\s*\(', code):
+        hits.append(finding('controller_lifecycle', 'review', 'Confirm controller ownership, prefill and cleanup; controllers must not be recreated in build.', relative))
+    for literal in strings:
+        if not literal.text.strip():
+            continue
+        prefix = code[max(0, literal.start - 160):literal.start]
+        if re.search(r'\b(?:AppText|Text)\s*\(\s*$', prefix) or re.search(r'\b(?:text|labelText|hintText|tooltip|semanticLabel)\s*:\s*$', prefix):
+            hits.append(finding('localized_text', 'review', 'Possible user-facing literal; use the configured localization accessor. Confirm the receiving API and whether this is a translation key.', relative, text.count('\n', 0, literal.start) + 1))
     return hits
 
 

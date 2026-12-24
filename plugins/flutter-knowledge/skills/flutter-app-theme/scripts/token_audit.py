@@ -7,6 +7,9 @@ gap, radius, text style, shadow or duration, and every Theme.of(context)
 lookup that bypasses context.tokens. Calls that dart format splits over
 several lines are matched as one.
 
+A 0 counts in a padding or gap, where the empty side is left out instead,
+and is ignored elsewhere.
+
 Exit codes:
   0  nothing found
   1  hardcoded values found
@@ -83,9 +86,11 @@ def numeric(value: str) -> bool:
 
 
 def hardcoded(name: str, args: list[tuple[str | None, str]], inner: str) -> bool:
-    if name.startswith('EdgeInsets') or name == 'Duration':
+    if name.startswith('EdgeInsets') or name in ('VerticalSpace', 'HorizontalSpace'):
+        return any(NUMBER.match(v) for _, v in args)
+    if name == 'Duration':
         return any(numeric(v) for _, v in args)
-    if name in ('BorderRadius.circular', 'Radius.circular', 'VerticalSpace', 'HorizontalSpace'):
+    if name in ('BorderRadius.circular', 'Radius.circular'):
         return bool(args) and args[0][0] is None and numeric(args[0][1])
     if name == 'SizedBox':
         return any(k in ('height', 'width') and numeric(v) for k, v in args)

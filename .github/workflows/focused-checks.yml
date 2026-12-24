@@ -64,3 +64,19 @@ jobs:
         env:
           NODE_PATH: ${{ runner.temp }}/focused-node/node_modules
         run: python scripts/focused_checks.py --github-event --json
+
+  result:
+    needs: [select, checks]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every selected check to pass
+        env:
+          SELECT: ${{ needs.select.result }}
+          CHECKS: ${{ needs.checks.result }}
+          RELEVANT: ${{ needs.select.outputs.relevant }}
+        run: |
+          echo "select=$SELECT checks=$CHECKS relevant=$RELEVANT"
+          test "$SELECT" = success
+          test "$CHECKS" = success || { test "$CHECKS" = skipped && test "$RELEVANT" = false; }

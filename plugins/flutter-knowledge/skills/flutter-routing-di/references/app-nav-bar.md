@@ -1,6 +1,6 @@
 # App nav bar recipe
 
-Use this recipe every time an app needs a bottom navigation bar, tab shell or main screen with tabs. Build it from scratch with exactly these files, names, states and wiring. Only the look of `AppBottomNavBar` and `AppNavBarItem` follows the design; their APIs, the cubit, the state, the body and the router stay as shown. Do not use `BottomNavigationBar`/`NavigationBar` state, a `StatefulWidget`, a `PageView`, a nested `Navigator` or a router shell route for tab switching.
+Use this recipe every time an app needs a bottom navigation bar, tab shell or main screen with tabs. Build it from scratch with exactly these files, names, states and wiring. Only the look of `AppBottomNavBar` and `AppNavBarItem` follows the design; their APIs, the cubit, the state, the body and the router stay as shown. Tab switching never uses `BottomNavigationBar`/`NavigationBar` state, a `StatefulWidget`, a `ValueNotifier`, a `PageView`, a `TabBarView`, a nested `Navigator`, a router shell route or a `switch` that recreates the screen on each tab change.
 
 Invoke `flutter-feature-structure`, `flutter-state-management`, `flutter-screen-ui` and `flutter-routing-di` before writing it, as for any feature. Imports below use the project's import style; `<app>` is the package name. When `pubspec.yaml` declares `material_ui`, `package:flutter/material.dart` becomes `package:material_ui/material_ui.dart`. In the [account-role layout](../../flutter-feature-structure/references/account-role-layout.md) each role with tabs gets its own role-prefixed copy at `lib/feature/<role>/app_nav_bar/`. The tabs `home`, `search`, `profile` are placeholders for the app's tabs, in the same order everywhere.
 
@@ -44,7 +44,7 @@ enum AppNavTab {
 }
 ```
 
-`logic/app_nav_bar_cubit.dart` — no constructor dependencies, no fetch. The current tab lives on the cubit.
+`logic/app_nav_bar_cubit.dart` — no constructor dependencies, no fetch. The current tab is `AppNavBarCubit.currentTab`, never a widget field or the state.
 
 ```dart
 import 'package:equatable/equatable.dart';
@@ -115,7 +115,7 @@ class AppNavBarScreen extends StatelessWidget {
 }
 ```
 
-`ui/widgets/app_nav_bar_body.dart` — an `IndexedStack` of the tab screens, in `AppNavTab` order, so every tab keeps its state and scroll position. Tab screens are the features' own `<Tab>Screen` widgets, unchanged.
+`ui/widgets/app_nav_bar_body.dart` — an `IndexedStack` of the tab screens, in `AppNavTab` order, so every tab keeps its state and scroll position. Tab screens are the features' own `<Tab>Screen` widgets, unchanged: each keeps its own `AppScaffold`/`GlobalAppbar`, and `AppNavBarScreen` has no app bar.
 
 ```dart
 import 'package:flutter/material.dart';
@@ -247,7 +247,7 @@ Mirror the project's real core widget paths, constructor names and token names; 
 
 ## Wiring
 
-`app_nav_bar_injection.dart` registers only the nav bar cubit; each tab's cubit stays in its own feature's injection file. Add `registerAppNavBarDependencies();` to `registerAppDependencies` and `AppNavBarCubit` to `test/app_injection_test.dart`.
+`app_nav_bar_injection.dart` registers only the nav bar cubit, as a factory; each tab's cubit stays in its own feature's injection file. Add `registerAppNavBarDependencies();` to `registerAppDependencies` and `AppNavBarCubit` to `test/app_injection_test.dart`.
 
 ```dart
 import 'package:<app>/core/di/injection.dart';
@@ -282,11 +282,3 @@ The app's post-auth entry (`AppRouter.initialRoute` or the existing login/onboar
 ## Adding or removing a tab
 
 Change all four places together, in the same order: the `AppNavTab` value, the `IndexedStack` child in `AppNavBarBody`, the tab cubit's `BlocProvider` in the route's `MultiBlocProvider`, and the `appNavBar` localization key in both translation files.
-
-## What NOT to do
-
-- Do not keep the selected index in a widget, a `StatefulWidget`, a `ValueNotifier` or the state; it is `AppNavBarCubit.currentTab`.
-- Do not wrap `AppNavBarScreen`, `AppNavBarBody` or a tab screen in `BlocProvider`; all of them are provided by the route's `MultiBlocProvider`.
-- Do not register a tab cubit in `app_nav_bar_injection.dart`, or `AppNavBarCubit` as a singleton.
-- Do not build tabs with `PageView`, `TabBarView`, nested `Navigator`s or a `switch` that recreates the screen on each tab change; use the `IndexedStack`.
-- Do not add a tab screen's own `AppScaffold` app bar to `AppNavBarScreen`; each tab screen keeps its own `AppScaffold`/`GlobalAppbar`.

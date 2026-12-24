@@ -53,11 +53,11 @@ class BenchmarkPackageTests(unittest.TestCase):
                                      int(selected is not None and selected != package))
                     self.assertEqual(violations.get('test_deps_missing', 0), int(not declared))
 
-    def grade_translations(self, fixture_en, run_en, run_ar, usage, extra_feature=None):
+    def grade_translations(self, fixture_en, run_en, run_ar, usage, extra_feature=None, task='t1'):
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory)
             fixture = out / 'fixture-app'
-            run = out / 'runs' / 'branch-forced-t1-r1'
+            run = out / 'runs' / f'branch-forced-{task}-r1'
             for root, en, ar in ((fixture, fixture_en, fixture_en), (run, run_en, run_ar)):
                 translations = root / 'assets/translations'
                 translations.mkdir(parents=True)
@@ -75,7 +75,7 @@ class BenchmarkPackageTests(unittest.TestCase):
             result = subprocess.run([sys.executable, str(ROOT / 'benchmark/grade.py'), str(out)],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            return json.loads((out / 'grades.json').read_text())['branch-forced-t1-r1']
+            return json.loads((out / 'grades.json').read_text())[f'branch-forced-{task}-r1']
 
     def grade_files(self, task, files):
         with tempfile.TemporaryDirectory() as directory:
@@ -161,6 +161,45 @@ class BenchmarkPackageTests(unittest.TestCase):
              'common': {'save': 'Save', 'cancel': 'إلغاء'}},
             'LocaleKeys.tripDetails_delete', extra_feature='orders')
         self.assertEqual(grade['violations']['translation_key_outside_feature_group'], 2)
+
+    def test_a_key_belongs_to_the_feature_whose_screen_shows_it(self):
+        fixture = {'common': {'save': 'Save'}, 'trips': {'title': 'Trips'}}
+        en = {**fixture, 'trips': {'title': 'Trips', 'openNotifications': 'Open notifications'}}
+        ar = {**fixture, 'trips': {'title': 'Trips', 'openNotifications': 'فتح الإشعارات'}}
+        shown = self.grade_translations(fixture, en, ar, 'LocaleKeys.trips_openNotifications', task='u1')
+        self.assertNotIn('translation_key_outside_feature_group', shown['violations'])
+        unused = self.grade_translations(fixture, en, ar, 'LocaleKeys.trips_title', task='u1')
+        self.assertEqual(unused['violations']['translation_key_outside_feature_group'], 1)
+
+    def test_only_the_success_state_itself_is_checked_for_data(self):
+        path = 'lib/feature/notes/presentation/notes_screen/logic/notes_state.dart'
+        failure = 'final class GetNotesFailureState extends NotesState {\n  final Failure failure;\n}\n'
+        for body, hits in (('{}', None), ('{\n}', None), ('{\n  final List<NoteModel> notes;\n}', 1)):
+            source = f"part of 'notes_cubit.dart';\n\nfinal class GetNotesSuccessState extends NotesState {body}\n\n{failure}"
+            self.assertEqual(self.grade_files('u1', {path: source}).get('data_in_success_state'), hits, body)
+
+    def test_a_repeated_update_must_reach_the_screen(self):
+        logic = 'lib/feature/trip_filters/presentation/trip_filters_screen/logic/'
+        plain = '{\n  const SelectPeriodSuccessState();\n}'
+        carrying = '{\n  const SelectPeriodSuccessState(this.period);\n\n  final TripPeriod period;\n}'
+        success = '    emit(const SelectPeriodSuccessState());\n'
+        loading = '    emit(const SelectPeriodLoadingState());\n'
+        for method, body, state, expected in (
+            ('selectPeriod(TripPeriod value)', success, plain, {'repeated_update_dropped': 1}),
+            ('toggleNotifyMe()', success, plain, {'repeated_update_dropped': 1}),
+            ('selectPeriod(TripPeriod value)', loading + success, plain, {}),
+            ('resetFilters()', success, plain, {}),
+            ('selectPeriod(TripPeriod value)', '    emit(SelectPeriodSuccessState(value));\n', carrying,
+             {'data_in_success_state': 1}),
+        ):
+            hits = self.grade_files('k1', {
+                logic + 'trip_filters_cubit.dart': "part 'trip_filters_state.dart';\n\nclass TripFiltersCubit extends "
+                                                   f'Cubit<TripFiltersState> {{\n  void {method} {{\n{body}  }}\n}}\n',
+                logic + 'trip_filters_state.dart': "part of 'trip_filters_cubit.dart';\n\nfinal class "
+                                                   f'SelectPeriodSuccessState extends TripFiltersState {state}\n',
+            })
+            self.assertEqual({k: hits[k] for k in ('repeated_update_dropped', 'data_in_success_state') if k in hits},
+                             expected, (method, body))
 
     def test_arabic_extra_plural_forms_are_one_key(self):
         fixture = {'common': {'save': 'Save'}, 'trips': {'title': 'Trips'}}

@@ -5,7 +5,7 @@ description: Use for Flutter golden/snapshot tests, failed baselines, design-wor
 
 # Golden Tests
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) before applying package-specific instructions. Keep its conventions and naming; adapt package-specific examples through the selected mechanics.
+For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
 
 `visual-verification` proves a screen matches its design today; a golden is what stops it drifting tomorrow. Goldens here are plain `flutter_test` (`matchesGoldenFile`) — no golden package.
 
@@ -35,7 +35,7 @@ After opening the actual PNGs, use the existing runner inspection and the handof
 
 ## Writing one
 
-The data comes the way the app gets it: the real cubit, fed by a mocked repository (mocktail, as in `flutter-testing`). The cubit's constructor fetch runs against the mock. When `pubspec.yaml` declares `material_ui`, the test imports `package:material_ui/material_ui.dart` instead of `package:flutter/material.dart`.
+The data comes the way the app gets it: the real cubit, fed by a mocked repository (mocktail, as in `flutter-testing`), not a mocked cubit with stubbed getters. The cubit's constructor fetch runs against the mock. A design-only screen has no repository: pump it as built, with its static sample content and its UI-only cubit if it has one, and never add a fake data source for the capture. Every test pumps through the harness; a `MaterialApp` with an ad-hoc theme tests the wrapper, not the app's theme. When `pubspec.yaml` declares `material_ui`, the test imports `package:material_ui/material_ui.dart` instead of `package:flutter/material.dart`.
 
 ```dart
 @Tags(['golden'])
@@ -154,14 +154,14 @@ void main() {
 }
 ```
 
-- **Loading** — a repository future that never completes. **Failure** — `Result.failure(ServerFailure.noNetwork())`, fetched again in `afterMount` so the screen's listener sees it and its snackbar is in the golden. `Result` and `ServerFailure` are imported from where the project keeps them in `lib/core/data/error_handling/`.
+- **Loading** — a repository future that never completes; the harness pumps a fixed time, because `pumpAndSettle` times out on a spinner. **Failure** — `Result.failure(ServerFailure.noNetwork())`, fetched again in `afterMount` so the screen's listener sees it and its snackbar is in the golden. `Result` and `ServerFailure` are imported from where the project keeps them in `lib/core/data/error_handling/`.
 - **Fixed data** — fixed dates and text, nothing from `DateTime.now()`, no network images (they render blank in tests).
 - A form the design shows filled in gets its cubit controllers filled before the capture (`cubit.emailController.text = …`).
 - `DarkSkin` stands for the skin the design is drawn in.
 
 ## Efficient inspection
 
-Reuse the existing harness, capture required variants together where practical and keep full logs local. Triage every changed/new PNG through an overview, then open originals at full resolution when details cannot be assessed. Inspect narrow + Arabic + large-text interaction, keyboard and shared-consumer variants where relevant. An overview is not a weaker acceptance test; ambiguous/uninspected details block approval.
+Capture required variants together where practical and keep full logs local. Triage every changed/new PNG through an overview, then open originals at full resolution when details cannot be assessed. Inspect narrow + Arabic + large-text interaction, keyboard and shared-consumer variants where relevant. An overview is not a weaker acceptance test; ambiguous/uninspected details block approval.
 
 ## The matrix
 
@@ -179,17 +179,10 @@ The full cross-product is too many images to review. A variant that throws `A Re
 
 ## Regenerating
 
-Capture intended changes into per-attempt candidate paths with the existing runner, inspect them, and follow [the inspected handoff](references/coverage-handoff.md#promote-check-recover). `--update-goldens` is a camera operation; it can overwrite approved expectations when aimed at them and never proves fidelity or regression correctness. The handoff preserves prior baselines/profiles/reviews and runs a real ordinary check after promotion.
+Capture intended changes into per-attempt candidate paths with the existing runner, inspect them, and follow [the inspected handoff](references/coverage-handoff.md#promote-check-recover). `--update-goldens` is a camera operation; it can overwrite approved expectations when aimed at them and never proves fidelity or regression correctness.
 
 - A failing golden needs an intended-change decision. Open the PNGs written to `failures/` next to the test and retain the failed check.
-- Intended: capture a new candidate, open every changed PNG, approve through the scoped coverage ledger, then check without updating. An unexplained change blocks approval.
+- Intended: take every changed PNG through that handoff. An unexplained change blocks approval.
 - After a Flutter upgrade, regenerate deliberately on the same OS and inspect the changed pixels before approval.
 
 In review, changed golden PNGs are changed code. Local baseline approval does not commit or publish anything.
-
-## Common mistakes
-
-- A `MaterialApp` with an ad-hoc theme in each test. The golden then tests the wrapper, not the app's theme.
-- `pumpAndSettle` on a screen with a spinner: it times out. The harness pumps a fixed time.
-- Mocking the cubit and stubbing every getter. Feed the real cubit through its repository. A design-only screen has no repository: pump it as built, with its static sample content and its UI-only cubit if it has one; never add a fake data source for the capture.
-- Generating goldens on one OS and checking them on another.

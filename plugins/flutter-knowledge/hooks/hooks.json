@@ -1,5 +1,5 @@
 {
-  "description": "Force-load Flutter/Dart conventions at session start, and format and analyze changed Dart files when a turn ends, in projects with a pubspec.yaml",
+  "description": "Load the Flutter/Dart conventions at session start, refuse or report hand edits to generated Dart files, and when a turn ends format and analyze the changed Dart files, report the conventions a change newly breaks and hot reload the running app, in projects with a pubspec.yaml",
   "hooks": {
     "SessionStart": [
       {
@@ -7,7 +7,36 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/force-flutter-knowledge.mjs\"",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/force-flutter-knowledge.mjs\" 1",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/force-flutter-knowledge.mjs\" 2",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-generated-dart.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-generated-dart.mjs\"",
             "timeout": 10
           }
         ]

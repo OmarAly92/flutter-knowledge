@@ -19,14 +19,43 @@
     "localization"
   ],
   "skills": "./skills/",
+  "mcpServers": {
+    "flutter": {
+      "command": "node",
+      "args": [
+        "./mcp/server.mjs"
+      ],
+      "cwd": "."
+    }
+  },
   "hooks": {
     "SessionStart": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${PLUGIN_ROOT}/hooks/force-flutter-knowledge.mjs\"",
-            "statusMessage": "Checking for a Flutter project"
+            "command": "node \"${PLUGIN_ROOT}/hooks/force-flutter-knowledge.mjs\" 1",
+            "statusMessage": "Checking for a Flutter project",
+            "additionalContextLimit": 4000
+          },
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/force-flutter-knowledge.mjs\" 2",
+            "statusMessage": "Checking for a Flutter project",
+            "additionalContextLimit": 4000
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "apply_patch|Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/guard-generated-dart.mjs\"",
+            "statusMessage": "Checking for generated Dart files",
+            "timeout": 10
           }
         ]
       }
@@ -37,7 +66,7 @@
           {
             "type": "command",
             "command": "node \"${PLUGIN_ROOT}/hooks/dart-stop-check.mjs\"",
-            "statusMessage": "Formatting and analyzing changed Dart files",
+            "statusMessage": "Checking the changed Dart files",
             "timeout": 120
           }
         ]

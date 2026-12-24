@@ -1,0 +1,307 @@
+import { execFile } from 'node:child_process';
+import { realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { DartServer } from './dart-server.mjs';
+import { WINDOWS, changedAfter, dartCommand, packageName, pathInside, readRecord, writeRecord } from './project.mjs';
+
+const CORE_WIDGETS = 'lib/core/widgets/';
+const APP_WIDGET = /^(?:Material|Cupertino|Widgets)App\b/;
+const SPACER = /^(?:SizedBox|Spacer|\w*Space|Gap)\b/;
+const SOURCE = /((?:file:\/\/|package:)[^\s()]+?\.dart):(\d+):(\d+)/;
+const RESTART_FILE = /^lib\/main\w*\.dart$|injection\.dart$|^assets\/translations\//;
+const FACTS = new Set(['constraints', 'size']);
+const MAX_ERRORS = 5;
+const START_UP = 10000;
+const COLOR = /\u001b\[[\d;]*m/g;
+const LOGGED_ERROR = /\[[\w-]*(?:error|exception|critical|fail)[\w-]*\]|\b\w*(?:Exception|Error)\b/i;
+
+function runDart(root, args, timeout) {
+  const dart = dartCommand(root);
+  const options = { cwd: root, timeout, maxBuffer: 64 * 1024 * 1024, shell: WINDOWS && dart === 'dart' };
+  return new Promise((done) => {
+    execFile(dart, args, options, (_, stdout) => done(stdout));
+  });
+}
+
+function real(path) {
+  try {
+    return realpathSync(resolve(path));
+  } catch {
+    return resolve(path);
+  }
+}
+
+async function daemonsFor(root) {
+  let daemons;
+  try {
+    daemons = JSON.parse(await runDart(root, ['tooling-daemon', '--list', '--machine'], 10000));
+  } catch {
+    throw new Error('`dart tooling-daemon --list` gave no answer. It needs the Dart SDK 3.13 or newer.');
+  }
+  return daemons.flatMap(({ wsUri, workspaceRoot, workingDirectory, workspaceRoots = [] }) => {
+    const folders = [workspaceRoot, workingDirectory, ...workspaceRoots].filter(Boolean).map(real);
+    const exact = folders.includes(root);
+    return exact || folders.some((folder) => pathInside(folder, root)) ? [{ wsUri, exact }] : [];
+  });
+}
+
+async function compileErrors(root) {
+  const report = await runDart(root, ['analyze', '--format=machine', 'lib'], 60000);
+  return report.split('\n').flatMap((line) => {
+    const [severity, , , file, row, column, , ...message] = line.split('|');
+    if (severity !== 'ERROR') return [];
+    return [`${message.join('|')} (${pathInside(root, real(file)) ?? file}:${row}:${column})`];
+  });
+}
+
+function logBlocks(text) {
+  const blocks = [];
+  let box = null;
+  const lines = text.replace(COLOR, '').split('\n').map((line) => line.replace(/^flutter: /, '').trim());
+  for (const line of lines.filter(Boolean)) {
+    if (line.startsWith('┌')) box = [];
+    else if (line.startsWith('└')) {
+      if (box) blocks.push(box);
+      box = null;
+    } else if (box) box.push(line.replace(/^│\s*/, ''));
+    else blocks.push([line]);
+  }
+  return box ? [...blocks, box] : blocks;
+}
+
+function distinct(errors) {
+  const causes = errors.filter(({ line }) => !line.startsWith('RenderBox was not laid out'));
+  const found = new Map();
+  for (const error of causes.length > 0 ? causes : errors) {
+    const id = `${error.key} ${error.at}`;
+    const known = found.get(id);
+    if (known) known.times += 1;
+    else found.set(id, { ...error, times: 1 });
+  }
+  return [...found.values()];
+}
+
+export function errorLines(errors, details = false) {
+  const lines = errors.slice(0, MAX_ERRORS).map(({ line, times, details: text }) => {
+    const more = details && text.includes('\n') ? `\n${text.slice(text.indexOf('\n') + 1).replace(/^/gm, '  ')}` : '';
+    return `${line}${times > 1 ? `, ${times} times` : ''}${more}`;
+  });
+  return errors.length > MAX_ERRORS ? [...lines, `…and ${errors.length - MAX_ERRORS} more, often caused by the first.`] : lines;
+}
+
+export function markTold(root, errors) {
+  const record = readRecord(root);
+  const told = { ...record.told };
+  for (const [key, old] of new Map(errors.map((error) => [error.key, error.old]))) {
+    const times = told[key] ?? 0;
+    told[key] = times === 0 && old ? 2 : times + 1;
+  }
+  writeRecord(root, { ...record, told });
+}
+
+export class LiveApp {
+  #root;
+  #name;
+  #server;
+
+  constructor(root) {
+    this.#root = root;
+    this.#name = packageName(root);
+  }
+
+  close() {
+    this.#server?.close();
+  }
+
+  async find() {
+    const listed = new Map();
+    for (const { wsUri, exact } of await daemonsFor(this.#root)) {
+      const answer = await this.#dart('dtd', { command: 'connect', uri: wsUri });
+      for (const [, title, uri] of answer.matchAll(/^- name: (.*)\n\s+uri: (\S+)/gm)) {
+        const device = /Device: (.+?) - Package:/.exec(title)?.[1] ?? 'the device';
+        listed.set(uri, { uri, device, exact: exact || listed.get(uri)?.exact });
+      }
+    }
+    const apps = await Promise.all([...listed.values()].map((app) => this.#inspect(app)));
+    return apps.filter(Boolean);
+  }
+
+  async reload(app, { restart = false } = {}) {
+    const record = readRecord(this.#root);
+    const { errors: before, last, early } = await this.#history(app, record.seen?.[app.uri]);
+    const changed = changedAfter(this.#root, Math.max(record.at ?? 0, app.started));
+    const reloads = !restart && !changed.some((file) => RESTART_FILE.test(file));
+    let done = reloads && (await this.#update(app, 'hot_reload'));
+    const restarted = !done;
+    if (restarted) {
+      const broken = await compileErrors(this.#root);
+      done = broken.length === 0 && (await this.#update(app, 'hot_restart'));
+      if (!done) return { app, broken, errors: [] };
+    }
+    const at = Date.now();
+    await sleep(restarted ? 4000 : 1200);
+    const { startup = [] } = record;
+    const known = new Set([...before.map(({ key }) => key), ...(restarted ? [...startup, ...early] : [])]);
+    const { errors } = await this.#history(app, last);
+    const told = Object.fromEntries(errors.map(({ key }) => [key, record.told?.[key] ?? 0]));
+    const seen = { ...record.seen, [app.uri]: last };
+    writeRecord(this.#root, { at, seen, told, startup: restarted ? Object.keys(told) : startup });
+    return { app, restarted, errors: errors.map((error) => ({ ...error, old: known.has(error.key), told: told[error.key] })) };
+  }
+
+  async errors(app) {
+    return (await this.#history(app, readRecord(this.#root).seen?.[app.uri])).errors;
+  }
+
+  async loggedErrors(app) {
+    const since = readRecord(this.#root).seen?.[app.uri] ?? 0;
+    const streams = await Promise.all(['Stdout', 'Logging'].map((stream) => this.#stream(app, stream)));
+    const recent = streams.map((history) => history.filter(({ timestamp }) => timestamp > since));
+    const text = recent.map((events) =>
+      events.map(({ bytes, logRecord }) => (bytes ? Buffer.from(bytes, 'base64').toString() : `${logRecord.message.valueAsString}\n`)).join(''),
+    );
+    const blocks = text.flatMap(logBlocks).filter((block) => LOGGED_ERROR.test(block.slice(0, 2).join(' ')));
+    return [...new Set(blocks.map((block) => this.#logged(block)))].slice(-MAX_ERRORS);
+  }
+
+  async screen(app) {
+    const inspect = (method, args) => this.#ask(app, `ext.flutter.inspector.${method}`, args);
+    const group = 'flutter-knowledge';
+    const tree = await inspect('getRootWidgetTree', {
+      groupName: group,
+      isSummaryTree: 'true',
+      withPreviews: 'true',
+      fullDetails: 'true',
+    });
+    const selected = await inspect('getSelectedSummaryWidget', { objectGroup: group }).catch(() => ({}));
+    return { widgets: this.#outline(tree.result), selected: selected.result && this.#widget(selected.result) };
+  }
+
+  async #dart(name, args) {
+    if (!this.#server || this.#server.closed) this.#server = new DartServer(this.#root);
+    return (await this.#server.call(name, args)).join('\n');
+  }
+
+  async #update(app, tool) {
+    return /succeeded/i.test(await this.#dart(tool, { appUri: app.uri }));
+  }
+
+  async #ask(app, method, args) {
+    const answer = await this.#dart('vm_service', {
+      command: 'callMethod',
+      appUri: app.uri,
+      method,
+      ...(app.isolate && { isolateId: app.isolate }),
+      ...(args && { arguments: args }),
+    });
+    return JSON.parse(answer);
+  }
+
+  async #inspect(app) {
+    try {
+      const isolate = (await this.#ask(app, 'getVM')).isolates[0].id;
+      const found = { ...app, isolate };
+      const { rootLib, startTime, extensionRPCs = [] } = await this.#ask(found, 'getIsolate');
+      if (!extensionRPCs.includes('ext.flutter.reassemble')) return null;
+      const uris = [rootLib.uri, `package:${this.#name}/main.dart`];
+      const files = (await this.#ask(found, 'lookupResolvedPackageUris', { uris, local: true })).uris.filter(Boolean);
+      const ours = files.length === 0 ? app.exact : files.some((uri) => this.#path(uri));
+      return ours ? { ...found, started: startTime } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async #stream(app, stream) {
+    return (await this.#ask({ uri: app.uri }, 'getStreamHistory', { stream })).history;
+  }
+
+  async #history(app, since = 0) {
+    const history = await this.#stream(app, 'Extension');
+    const reports = history.filter(({ extensionKind }) => extensionKind === 'Flutter.Error');
+    const recent = reports.filter(({ timestamp }) => timestamp > since);
+    const firstSinceReload = recent.findLastIndex(({ extensionData }) => extensionData.errorsSinceReload === 0);
+    const describe = (events) => events.map(({ extensionData }) => this.#describe(extensionData));
+    return {
+      errors: distinct(describe(recent.slice(Math.max(firstSinceReload, 0)))),
+      early: describe(reports.filter(({ timestamp }) => timestamp < app.started + START_UP)).map(({ key }) => key),
+      last: history.at(-1)?.timestamp ?? 0,
+    };
+  }
+
+  #path(uri) {
+    const own = `package:${this.#name}/`;
+    if (uri.startsWith(own)) return `lib/${uri.slice(own.length)}`;
+    return uri.startsWith('file:') ? pathInside(this.#root, real(fileURLToPath(uri))) : null;
+  }
+
+  #place(line) {
+    const [, uri, row, column] = SOURCE.exec(line) ?? [];
+    const path = uri && this.#path(uri);
+    return path ? { path, at: `${path}:${row}:${column}` } : null;
+  }
+
+  #logged(block) {
+    const stack = block.findIndex((line) => /^(?:StackTrace:|#\d)/.test(line));
+    const place = block.map((line) => this.#place(line)).find(Boolean);
+    const message = (stack < 0 ? block : block.slice(0, stack)).slice(0, 4).join(' ').slice(0, 300);
+    return `${message}${place ? ` (${place.at})` : ''}`;
+  }
+
+  #describe(report) {
+    const nodes = [];
+    const facts = [];
+    const visit = (node) => {
+      const parts = [...(node.properties ?? []), ...(node.children ?? [])];
+      if (node.type === 'DiagnosticableTreeNode') {
+        facts.push(...parts.filter(({ name }) => FACTS.has(name)).map(({ name, description }) => `${name}: ${description}`));
+        return;
+      }
+      nodes.push(node);
+      parts.forEach(visit);
+    };
+    report.properties.forEach(visit);
+    const summary = nodes.find(({ type }) => type === 'ErrorSummary')?.description ?? report.description;
+    const title = summary.split('\n').find((line) => line.trim())?.trim() ?? report.description;
+    const places = nodes.flatMap(({ description }) => {
+      const place = this.#place(description);
+      return place ? [{ ...place, frame: /^#\d/.test(description) }] : [];
+    });
+    const frames = places.filter(({ frame }) => frame);
+    const thrown = frames[0] ?? places[0];
+    const widget = places.find(({ frame, path }) => !frame && path !== thrown.path);
+    const where = thrown ? ` (${thrown.at}${widget ? `, in the widget at ${widget.at}` : ''})` : '';
+    const hints = nodes.filter(({ type }) => type === 'ErrorHint').map(({ description }) => description);
+    return {
+      key: `${title.replace(/#\w+|\d+/g, '')} ${thrown?.path ?? ''}`,
+      at: thrown?.at ?? '',
+      line: `${title.slice(0, 200)}${where}`,
+      details: [summary, ...facts, ...hints, ...frames.slice(0, 8).map(({ at }) => `called at ${at}`)].join('\n').slice(0, 3000),
+    };
+  }
+
+  #widget(node) {
+    const { file, line } = node.creationLocation ?? {};
+    const path = file && this.#path(file);
+    return path ? { name: node.description.replace(/-\[.*\]$/, ''), text: node.textPreview, path, line } : null;
+  }
+
+  #outline(root) {
+    let widgets = [];
+    const visit = (node, depth, owner) => {
+      const app = APP_WIDGET.test(node.description);
+      if (app) widgets = [];
+      const widget = app ? null : this.#widget(node);
+      const shown = widget && !(owner && widget.path.startsWith(CORE_WIDGETS));
+      if (shown) widgets.push({ ...widget, depth });
+      else if (owner && node.textPreview) owner.text ??= node.textPreview;
+      const next = shown ? widgets.at(-1) : app ? null : owner;
+      for (const child of node.children ?? []) visit(child, app ? 0 : depth + (shown ? 1 : 0), next);
+    };
+    visit(root, 0, null);
+    const leaf = (index) => (widgets[index + 1]?.depth ?? 0) <= widgets[index].depth;
+    return widgets.filter(({ name, text }, index) => text || !leaf(index) || !SPACER.test(name));
+  }
+}

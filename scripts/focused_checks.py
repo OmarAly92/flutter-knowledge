@@ -21,7 +21,7 @@ SUITES = {
         'flutter_init_bootstrap', 'flutter_core', 'flutter_review', 'token_audit',
         'compare', 'design_cache', 'verification_runner', 'stage_usage',
         'golden_handoff', 'html_to_theme', 'layout_tree', 'benchmark_grade', 'core_references',
-        'stop_hook',
+        'stop_hook', 'generated_guard', 'running_app',
     )
 }
 SUITES['calibration'] = SKILLS + 'visual-verification/tests/test_calibration.py'
@@ -30,8 +30,8 @@ VISUAL = {'compare', 'design_cache', 'verification_runner', 'calibration', 'gold
 GROUPS = {
     'flutter-init': INIT,
     'flutter-core': {'flutter_core'},
-    'flutter-review': {'flutter_review'},
-    'flutter-app-theme': {'token_audit', 'flutter_review'},
+    'flutter-review': {'flutter_review', 'stop_hook'},
+    'flutter-app-theme': {'token_audit', 'flutter_review', 'stop_hook'},
     'golden-tests': {'golden_handoff'},
     'html-to-widget': {'layout_tree', 'html_to_theme', 'calibration'},
     'set-theme-from-html': {'html_to_theme', 'calibration'},
@@ -39,7 +39,7 @@ GROUPS = {
 KNOWN_HELPERS = {
     'flutter-init': {'dart_source.py', 'empty_project.py', 'init_config.py', 'project_discovery.py'},
     'flutter-core': {'inspect_core.py'},
-    'flutter-review': {'checks.py', 'conventions.py', 'design_evidence.py', 'review.py'},
+    'flutter-review': {'checks.py', 'conventions.py', 'design_evidence.py', 'new_findings.py', 'review.py'},
     'flutter-app-theme': {'token_audit.py'},
     'golden-tests': {'golden_handoff.py', 'state_coverage.py'},
     'html-to-widget': {'layout-tree.js'},
@@ -99,14 +99,16 @@ def select(paths):
             selected.update(key for key, value in SUITES.items() if value == path)
         elif path.startswith(('.claude-plugin/', '.agents/plugins/', '.cursor-plugin/',
                               '.kimi-plugin/', '.opencode/', '.pi/', 'plugins/flutter-knowledge/hooks/',
+                              'plugins/flutter-knowledge/mcp/',
                               'plugins/flutter-knowledge/.claude-plugin/',
                               'plugins/flutter-knowledge/.codex-plugin/')) or path in {
                                   'GEMINI.md', 'gemini-extension.json', 'install.sh',
-                                  'bump-version.sh', 'version.json',
+                                  'bump-version.sh', 'version.json', 'plugins/flutter-knowledge/LICENSE',
                               }:
             selected.add('harness_compatibility')
-            if path.startswith(('plugins/flutter-knowledge/hooks/', 'plugins/flutter-knowledge/.codex-plugin/')):
-                selected.add('stop_hook')
+            if path.startswith(('plugins/flutter-knowledge/hooks/', 'plugins/flutter-knowledge/mcp/',
+                                'plugins/flutter-knowledge/.claude-plugin/', 'plugins/flutter-knowledge/.codex-plugin/')):
+                selected.update({'stop_hook', 'generated_guard', 'running_app'})
         elif path in {'benchmark/skill_selection.py', 'benchmark/selection_cases.json'}:
             selected.add('skill_selection')
         elif path.startswith('tests/fixtures/layout-tree/'):
@@ -117,7 +119,11 @@ def select(paths):
             relative = path[len(SKILLS):]
             skill = relative.split('/')[0]
             if name == 'SKILL.md':
-                selected.update({'harness_compatibility', 'skill_selection'})
+                selected.add('skill_selection')
+            if relative == 'visual-verification/SKILL.md':
+                selected.add('layout_tree')
+            if name.endswith('.md') or '/references/' in relative:
+                selected.add('harness_compatibility')
             if '/scripts/' in relative or '/tests/' in relative:
                 if skill == 'visual-verification':
                     if name == 'stage_usage.py':
@@ -130,6 +136,8 @@ def select(paths):
                         fallback.append(path)
                 elif name in KNOWN_HELPERS.get(skill, set()):
                     selected.update(GROUPS[skill])
+                    if name == 'dart_source.py':
+                        selected.add('stop_hook')
                 else:
                     selected.update(SUITES)
                     fallback.append(path)
@@ -172,6 +180,16 @@ def git_files(base, head, merge_base=False):
     return [os.fsdecode(path) for path in result.stdout.split(b'\0') if path]
 
 
+def base_files(base, head):
+    if head:
+        return git_files(base, head)
+    tracked = subprocess.run(['git', 'diff', '--name-only', '-z', '--no-renames', base, '--'],
+                             cwd=ROOT, check=True, capture_output=True)
+    untracked = subprocess.run(['git', 'ls-files', '--others', '--exclude-standard', '-z'],
+                               cwd=ROOT, check=True, capture_output=True)
+    return [os.fsdecode(path) for path in (tracked.stdout + untracked.stdout).split(b'\0') if path]
+
+
 def event_files():
     event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
     if 'pull_request' in event:
@@ -185,9 +203,9 @@ def event_files():
 
 
 def require_runtimes(plan):
-    if 'stop_hook' in plan['suites']:
-        for tool in ('node', 'git'):
-            if not shutil.which(tool):
+    for suite, tools in {'stop_hook': ('node', 'git'), 'running_app': ('node', 'git'), 'generated_guard': ('node',)}.items():
+        for tool in tools:
+            if suite in plan['suites'] and not shutil.which(tool):
                 raise RuntimeError(f'Required {tool} runtime is unavailable')
     if 'harness_compatibility' in plan['suites']:
         if not shutil.which('bash'):
@@ -230,7 +248,7 @@ def main(argv=None):
     source.add_argument('--base')
     source.add_argument('--all', action='store_true')
     source.add_argument('--github-event', action='store_true')
-    parser.add_argument('--head', default='HEAD')
+    parser.add_argument('--head')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--json', action='store_true')
     parser.add_argument('--github-output', type=Path)
@@ -241,7 +259,7 @@ def main(argv=None):
         elif args.github_event:
             paths = event_files()
         elif args.base:
-            paths = git_files(args.base, args.head)
+            paths = base_files(args.base, args.head)
         else:
             paths = args.files
         plan = select(paths)

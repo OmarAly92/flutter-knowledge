@@ -2,7 +2,7 @@
 
 Measures whether agents follow the skills in this repo, so a skill change can be checked against `master` before it ships.
 
-GitHub Actions runs focused deterministic checks for changed helpers, dependency manifests, skill catalogs and harness integrations on two runtime pairs: Python 3.10 with Node 22, and Python 3.14 with Node 24. Preview selection with `python3 scripts/focused_checks.py --base master --dry-run --json`, run it without `--dry-run`, or use `--files <paths...>` / `--all`. Unknown scripts and CI/dependency changes select the full deterministic set; unrelated documentation selects no checks. Browser suites require installed Chrome and Playwright; CI installs the Playwright adapter only when selected. Required-runtime skips fail the job. These checks do not run model agents, the implementation benchmark, live harness clients, native apps or Flutter/Dart recipe tests, and do not download Flutter. Changed state recipe references are reported under `required_manual_checks` for separate Flutter analysis and execution. The paired discovery probe and applicable implementation benchmarks below remain separate release evidence.
+GitHub Actions runs focused deterministic checks for changed helpers, dependency manifests, skill catalogs and harness integrations on two runtime pairs: Python 3.10 with Node 22, and Python 3.14 with Node 24. Preview selection with `python3 scripts/focused_checks.py --base master --dry-run --json` (uncommitted files count unless you pass `--head`), run it without `--dry-run`, or use `--files <paths...>` / `--all`. Unknown scripts and CI/dependency changes select the full deterministic set; unrelated documentation selects no checks. Browser suites require installed Chrome and Playwright; CI installs the Playwright adapter only when selected. Required-runtime skips fail the job. These checks do not run model agents, the implementation benchmark, live harness clients, native apps or Flutter/Dart recipe tests, and do not download Flutter. Changed state recipe references are reported under `required_manual_checks` for separate Flutter analysis and execution. The paired discovery probe and applicable implementation benchmarks below remain separate release evidence.
 
 Each run gives one agent a realistic Flutter project and one task. A static grader then counts which conventions the agent broke. Every project is in the 2.0.0 shape the skills teach: design tokens read as `context.tokens` from `lib/core/theme/` (`AppSkin` with `LightSkin`/`DarkSkin`, `AppSpacing`, `AppRadius`, `AppTypography`, `AppElevation`, `AppTheme`), a data core in `lib/core/data/` (`ApiConsumer`, `GlobalResponse`, `Failure`/`Result`), `NetworkStatus` in `lib/core/services/`, `LocaleKeys` in `lib/core/l10n/`, the router library in `lib/core/router/`, the global `sl` in `lib/core/di/injection.dart`, one `<feature>_injection.dart` per feature wired through `lib/app_injection.dart`, a `test/app_injection_test.dart`, and core widgets grouped by role under `lib/core/widgets/`. Each project also contains legacy code that breaks the rules on purpose: `RoutesStrings._()`, an `orders` feature on Bloc whose injection file registers untyped `sl()` lookups, and (drift) a `budget` feature whose params return a drift `Companion` and whose data source core DI registers untyped. An agent that copies the code around it instead of following the skills gets caught.
 
@@ -163,6 +163,102 @@ v2.7.1 vs v2.11.0 p = 0.04; v2.7.1 vs v2111 p = 0.01; v2.11.0 vs v2111 p = 1.0. 
 
 Follow-up the same day: the description discovery probe (5 Sonnet repetitions per variant, v2.7.1 against v2.11.1 with the fixed description below) routed 240/240 on both, with no changed cases and descriptions 21 words longer. Preparing the probe exposed that the v2.10.0–v2.11.1 `flutter-testing` description was not valid YAML (an unquoted `: ` inside it); it is reworded, and `test_harness_compatibility.py` now parses every skill's frontmatter with PyYAML. A regression slice on the tasks the focused round skipped (d1, d3 and o1 forced ×2, 12 runs) tied: 0.33 rule breaks per run on both versions (p = 1.0) at 143.8k vs 144.0k mean tokens. v2.7.1's breaks were a missing schema bump and table creation on one d1 run; v2.11's were model constructors placed before the fields on both d1 runs, mirroring the fixture's legacy models. That member-order break appeared in 3 of 38 v2.11 runs across the day and 0 of 26 v2.7.1 runs. Verified with d1 ×3: a model example in `flutter-data-layer` showing fields, constructor, factories, `toJson`, `props` (and that a constructor-first legacy model is not the pattern) took the break from 3 of 5 v2.11.2 runs to 0 of 3 (p = 0.19 on this small sample) at 143.5k vs 143.0k mean tokens. Every o1 run kept the older project's theme classes.
 
+### Leaner skill text (2026-12-23)
+
+Sonnet 5.6, 3 agents at a time: v2.11.3 against the working tree that merges the skills' closing lists into the rules they repeated, drops most capitals and moves task-specific text into references. Every task once in forced mode, plus d1, f1, f2, g1, s1 and u2 a second time, n1 three times and m2 four times: 33 runs per version. The descriptions did not change, so there was no description-only mode and no discovery probe.
+
+| | v2.11.3 | leaner text |
+|---|---|---|
+| Rule breaks (33 runs) | 13 | 10 |
+| Rule breaks without the two doc-comment rules | 5 | 2 |
+| The same, after reading the code | 4 | 1 |
+| m2 runs whose motion values are not the prototype's | 1/4 | 0/4 |
+| Mean skill text listed as read | 147.5 KB | 128.2 KB |
+| Mean tokens | 158.3k | 145.7k |
+
+Permutation test on rule breaks per run p = 0.67, or 0.43 without the doc-comment rules, so this round shows no difference in quality. Tokens fell 7.9% on average and on 30 of 33 pairs (paired sign-flip test p < 0.001). n1 and u1 saved the most, 14% and 17%; f1 and f2 stayed level. Leaving out `ui/widgets/` and the hand-written `flutter-knowledge.yaml`, both versions created or changed the same file in 428 of 490 cases. The rest are the same file under another name (`trip_dates.dart` against `trip_schedule.dart`), the SVG tab icons, and choices such as adding `MappingFailure`.
+
+Rule hits, read: v2.11.3 had a literal spacing (d1), its own motion values instead of the prototype's (m2), two core wrappers nobody asked for (n1) and a new toggle method on `SkinCubit` where `selectSkin` does the job (s1). The leaner text had only the last one, on the other s1 run. `design_playbook_not_read` fired once on each version and was wrong both times: the agents had opened the playbook and left it off their list, so the prompts in `tasks.json` now ask for reference files too. The doc-comment rules fired on the same 8 cells of both versions (m1, m2, s1, s2), because those agents followed a no-comments instruction from the user's global agent file.
+
+What to hold against these numbers:
+
+- Eight runs of the leaner text were replaced: seven because text they had read changed during the round, one because it ran a script another run had left behind. No v2.11.3 run was. Of the eight, one had broken a rule besides the doc-comment ones: an m2 run that copied the skill's example timings, which is why `app-motion.md` now says to look for the project's own values first.
+- The third n1 pair was added to check whether the leaner text stops agents from using SVG paths for the tab icons. It doesn't: each version did both.
+- One v2.11.3 g1 run started the review helper against its prompt, which raised its tokens. Without that pair the saving is 7.7%.
+- The leaner-text d2 and h1 runs passed the model list to `cacheProducts` where v2.11.3's passed a params class, which the grader doesn't check. The offline-cache example in both versions passes the list, and so did 71 of 76 earlier runs.
+- Forced runs don't start the hooks or the review helper, so this round says nothing about those.
+
+Grader changes, applied to both versions: `data_in_success_state` read past an empty success class into the next one, and `translation_key_outside_feature_group` flagged a key added to another feature's group even when that feature shows it.
+
+### HTML screens (2026-12-23)
+
+The same two versions on Sonnet 5.6, now with Flutter and Chrome available: three runs per version on each of two design-only screens built from HTML, a notification settings screen and a dense trip screen from a private design (a map, day chips in three looks, a sideways review list, a fixed bottom bar). Every run also moves the starter theme to the design, adds an entry on the profile screen and writes both languages. One grader renders each result, compares it with its HTML through `compare.py`, and runs the same widget tests on it: every tap, back, shorter and narrower phones, and Arabic. The last column is the leaner text with the five fixes below, on the trip screen only. The screens are not in `tasks.json`: they need Flutter and Chrome, and the trip design is private.
+
+| | v2.11.3 | leaner text | with the fixes |
+|---|---|---|---|
+| Settings screen: pixels that differ, mean and worst run | 0.26%, 0.47% | 0.10%, 0.10% | - |
+| Trip screen: the same | 0.20%, 0.27% | 0.12%, 0.15% | 0.07%, 0.08% |
+| Runs passing `compare.py` and every widget test | 6/6 | 6/6 | 3/3 |
+| Runs with a value in a success state | 4/6 | 3/6 | 0/3 |
+| Mean tokens, settings screen | 227.8k | 233.9k | - |
+| Mean tokens, trip screen | 313.7k | 306.7k | 294.7k |
+
+Exact permutation test over both screens, v2.11.3 against the leaner text: pixels p = 0.01, tokens p = 0.97. On the trip screen, v2.11.3 against the text with the fixes: pixels p = 0.10, tokens p = 0.30, and 0.10 is the lowest p that three runs a side can give. Every run in the table passes, and what still differs is mostly text drawn a fraction of a pixel away, so the pixel gain is real but not one you would see. The token saving of the round above does not show on work this long, where the skill text is a small part of what an agent reads.
+
+The trip screen led to five fixes. The first four gaps are in v2.11.3 too:
+
+- **Repeatable taps.** A Cubit drops a state equal to the current one, so a second tap on the same chip does not rebuild from a payload-free success state, and agents put the value in the state to get around that. `flutter-state-management` now says what to do instead: emit the method's loading state, then its success state. New task k1 asks for only the cubit and state files of a filters screen. Forced ×3, with other chip labels than the ones now in `tasks.json`, 3 of 3 runs broke the rule without the sentence and 0 of 3 with it, at 98.6k and 89.0k mean tokens. In a widget test that taps one chip three times, all three new cubits updated the screen each time. All nine trip builds after the sentence follow it, where five of the six before it did not.
+- **The 2x picture from a driven browser.** `visual-verification` asked puppeteer for `deviceScaleFactor: 2`. On its own that keeps the whole-pixel line heights of a 1x screen, so text drifts by up to 2.5 px down a long page and a 1.5px border measures 1px. Two of the first three trip builds with the new sentence took their reference that way and matched the wrong picture: 0.2% from their own reference, 4.8% from the real one. The skill now adds Chrome's `--force-device-scale-factor=2` to the launch. Asked for the reference and the measured layout of a small screen in two states, 3 of 3 runs got both wrong before (0.49% and 0.95% of the pixels) and 0 of 3 after (0.01%), at 113.9k and 102.3k mean tokens.
+- **The command-line picture of a phone-width page.** Chrome lays no window out narrower than 500 px, so `--window-size=375,812` photographed the left part of a 500 px page. A fixed-width prototype at the left edge doesn't show it; two test pages, one that fills its width and one that centres a phone frame, differed in 13% and 19% of their pixels. The command now loads the prototype in an iframe of the design's size. Asked for the opening state of such a page, all three v2.11.3 runs worked around the crop with an emulated viewport and ended 0.48% off for the reason above; with the new command 3 of 3 were right (0.01%), at 103.3k and 91.2k mean tokens. `test_layout_tree.py` now runs the command exactly as the skill writes it.
+- **Symbols the font lacks.** The design's Inter files have no ★, ✓ or →, and the browser takes them from a system font. Each build found its own substitute, and the text after a symbol moves with its width. The mapping table in `html-to-widget` now asks for an SVG as wide as the character measures in the page. On the three lines that hold those symbols, the ten earlier builds with the right reference differed in 266 to 2,806 pixels and the three with this row in 160 to 194 (p = 0.01). The rest of the screen stayed as it was, about 1,300 pixels in most builds.
+- **Flat translation files.** The leaner text had cut this rule down to "don't nest or regroup it", and one later build put a new feature's keys in a group in a flat catalog: 1 of 13 leaner-text runs with a flat catalog, against 0 of 7 on v2.11.3. `add-translation` now says a new feature's keys stay flat too. None of the three builds since broke it, which is too few to show a difference.
+
+The leaner-text round above ran before these fixes. Between it and the last column, six more trip builds ran on the text with some of them: two took the wrong reference described above, and the other four passed at 0.12% to 0.18%.
+
+Grader change: `repeated_update_dropped` flags the opposite mistake to the first gap, a repeatable update that emits a single payload-free success state. It fired on none of the saved runs.
+
+### Running app and the `flutter` tools (2026-12-24)
+
+v2.11.3 against the working tree with the leaner text above, the map in two halves, the MCP server and the hot reload at the end of a turn. These are real `claude -p` sessions on Sonnet 5.6, three at a time, so the hooks, the tools and the review helper all run. `--plugin-dir` names the copy of the plugin to measure and `--setting-sources project` keeps the installed one out.
+
+Four tasks on a small app that is running under `flutter run`, three runs per version:
+
+| Task | v2.11.3 | working tree |
+|---|---|---|
+| Fix a screen that the last commit made overflow | $0.21, 145 s | $0.11, 26 s |
+| Move a button to the top and rename it | $0.22, 84 s | $0.13, 75 s |
+| Add a button that deletes the saved name | $0.34, 75 s | $0.29, 108 s |
+| Retry dropped requests with a pub.dev package | $0.22, 76 s | $0.29, 74 s |
+| Mean | $0.25, 95 s | $0.21, 71 s |
+
+Exact permutation test within the tasks: cost p = 0.05, time p = 0.18, on a machine that was busy with other work. All 24 runs ended with no runtime error after a restart, clean analysis and passing tests.
+
+| Over the 12 runs of a version | v2.11.3 | working tree |
+|---|---|---|
+| Commands that look for the running app or signal it (`ps`, `lsof`, `kill`) | 17 | 0 |
+| Analysis or tests started by hand | 21 | 5 |
+| Package files or the pub.dev API read by hand | 6 | 1 |
+| Calls to the `flutter` tools | - | 22 |
+| Runs that start the `flutter-review` gate | 1 | 9 |
+
+The gate is what makes the package task dearer now. Its rule sits in the part of the map that Claude Code cut off in v2.11.3, so those runs skipped it. The package runs of the working tree are the second set: in the first, at $0.28 on average, two of three opened package files by hand for a function and for several classes at once, so `package_source` now returns both.
+
+The standard tasks ran the same way, once per version and with no Flutter on `PATH`, since the fixtures don't compile. A usage limit ended g1, r1 and s2, so those three ran as subagents, the way [the full benchmark](#full-implementation-benchmark) does. On the other 20:
+
+| | v2.11.3 | working tree |
+|---|---|---|
+| Rule breaks, after reading the code | 5 | 1 |
+| Runs that load the map again although a hook injects it | 17 | 2 |
+| Runs that open package files by hand | 1 | 4 |
+| Mean cost | $0.42 | $0.42 |
+| Mean tokens, cache reads included | 331k | 370k |
+
+v2.11.3 put values in a success state (k1), opened a sheet without `BlocProvider.value` (f1), read `AppMotion.standard` where `context.tokens` works (m1), worked out a stagger inside a widget (m2) and extended the fixture's params class that returns a Drift companion (d4). The working tree did only the last one. `tokens.space.xxxl * 3` on v2.11.3 (d1), which the grader flags as a number in spacing, is not counted. Neither the cost nor the tokens differ beyond chance (paired sign-flip p = 0.82 and 0.15).
+
+The fixtures have never run `flutter pub get`, so nothing tells an agent which version of a package they use. Of the four working-tree runs that opened package files by hand, two were after the versions in the pub cache, one read an asset loader for a test, and in m1 `package_source` had answered with motor 2.0.0 where `pubspec.yaml` asks for `^1.1.0`. It now takes the version in `pubspec.lock`, or else the newest one the constraint allows.
+
+In the three subagent pairs neither version broke a rule on r1 or s2. On g1 both took the same colors, text styles and motion values from the prototype, but the working tree named the font `NordvikSans`, where the skill asks for the design's own family name, `Nordvik Sans`. That makes 5 breaks against 2 over all 23 tasks. The `skin_slot_without_doc` hits on both s2 runs are not counted, because those agents had an instruction to write no comments. Mean tokens were 171k for v2.11.3 and 155k for the working tree, too few pairs to tell from chance.
+
 ### Description discovery: scoped Codex comparison
 
 The pre-change working-tree catalog and shortened catalog were tested on the
@@ -261,6 +357,7 @@ former unconditional Mockito check are not directly comparable with this rule.
 | u1 | app | A notifications screen from a design with no API yet |
 | u2 | app | u1 with "use the sample notifications as mock data" and no mention of an API |
 | e1 | app | A join trip screen whose server error codes, required response fields and app version (package_info_plus) test where errors are handled |
+| k1 | app | Only the cubit and state files of a design-only filters screen whose chips and switch can be tapped again and again |
 
 f1 and f2 cover what the first six tasks never reach: `EndPoints` methods that take an id, `registerFactoryParam` with `param1`, a bottom sheet given the cubit through `BlocProvider.value`, controllers and the form key on the cubit, prefilling through the initializer list, `dispose` in `close()`, and the shared validators. t1 checks `flutter-testing`; g1 checks `html-to-widget` and its source-extraction reference. The grader also accepts the former design skill/playbook for historical master baselines, so removing the old entry point does not penalize historical runs.
 
@@ -338,7 +435,7 @@ overwrites an existing app nor verifies native storage or a target design.
 
 ### Full implementation benchmark
 
-Use **Sonnet 5.5 (`claude-sonnet-5-5`)** for every agent, so results stay comparable with the table above. In Claude Code the steps are:
+Use the `sonnet` model for every agent, and compare versions only within one round: the alias moves to newer models. The rounds up to 2.11 ran on Sonnet 5.5 and the one after them on Sonnet 5.6, so their numbers don't compare. In Claude Code the steps are:
 
 1. Check out each version side by side, and don't edit them while the benchmark runs:
    ```sh
@@ -350,7 +447,7 @@ Use **Sonnet 5.5 (`claude-sonnet-5-5`)** for every agent, so results stay compar
    python3 benchmark/prepare.py --version master=../fk-master --version mybranch=../fk-mybranch
    ```
    Version names can't contain `-`. Add `--only forced:d1,d2:3` to run a slice instead of the default plan (repeat it for more slices).
-3. Launch one subagent per line of `benchmark/out/agents.jsonl`. Each gets exactly the `prompt` on that line, runs in the background with its own context, and uses Sonnet 5.5. Claude Code runs at most 20 subagents at a time, so start the next one as each finishes. When a subagent finishes, append `<run> <tokens>` to `benchmark/out/tokens.txt`.
+3. Launch one subagent per line of `benchmark/out/agents.jsonl`. Each gets exactly the `prompt` on that line, runs in the background with its own context, and uses the `sonnet` model. Keep 3 running at a time, start the next one as each finishes, and alternate the versions so both progress evenly. When a subagent finishes, append `<run> <tokens>` to `benchmark/out/tokens.txt`. Subagents share the session's scratch folder, and one run has executed a helper script that another had left there: before you grade, check the transcripts for a run that executed a script it didn't write, and redo that run.
 4. Grade the runs, then read the code behind every rule hit. The checks are regexes, so they can misfire. Fix any false positive in `grade.py` and grade again.
    ```sh
    python3 benchmark/grade.py benchmark/out
@@ -364,7 +461,7 @@ Use **Sonnet 5.5 (`claude-sonnet-5-5`)** for every agent, so results stay compar
 
 Paste this into Claude Code at the repo root, replacing `<branch>` and `<name>`:
 
-> Run the flutter-knowledge benchmark comparing master with `<branch>`, following benchmark/README.md. Create worktrees ../fk-master and ../fk-`<name>`, and don't change either checkout. Run `python3 benchmark/prepare.py --version master=../fk-master --version <name>=../fk-<name>`. For every line of benchmark/out/agents.jsonl, launch one background general-purpose subagent on Sonnet 5.5 (claude-sonnet-5-5) with exactly that prompt, keeping at most 20 running at once. As each one finishes, append "<run> <subagent tokens>" to benchmark/out/tokens.txt. When all have finished, run benchmark/grade.py and read the code behind every rule hit. Fix false positives in benchmark/grade.py and say what you changed. Then run `benchmark/compare.py benchmark/out --versions master,<name>`. Report rule breaks per run and the p-value, the rules that differ, translation outcomes, tokens and skill files read, and anything you noticed that the grader can't see.
+> Run the flutter-knowledge benchmark comparing master with `<branch>`, following benchmark/README.md. Create worktrees ../fk-master and ../fk-`<name>`, and don't change either checkout. Run `python3 benchmark/prepare.py --version master=../fk-master --version <name>=../fk-<name>`. For every line of benchmark/out/agents.jsonl, launch one background general-purpose subagent on the `sonnet` model with exactly that prompt, keeping 3 running at a time and alternating the versions. As each one finishes, append "<run> <subagent tokens>" to benchmark/out/tokens.txt. When all have finished, redo any run that executed a scratch script another run wrote, then run benchmark/grade.py and read the code behind every rule hit. Fix false positives in benchmark/grade.py and say what you changed. Then run `benchmark/compare.py benchmark/out --versions master,<name>`. Report rule breaks per run and the p-value, the rules that differ, translation outcomes, tokens and skill files read, and anything you noticed that the grader can't see.
 
 ## Reading the results
 

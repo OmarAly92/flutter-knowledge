@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -26,7 +27,45 @@ def map_body():
     return (SKILLS / 'flutter-knowledge/SKILL.md').read_text().split('---', 2)[2].strip()
 
 
+def without_code_blocks(path):
+    return re.sub(r'```.*?```', '', path.read_text(), flags=re.DOTALL)
+
+
+def heading_anchors(path):
+    headings = re.findall(r'^#{1,6}\s+(.*)$', without_code_blocks(path), re.MULTILINE)
+    plain = [re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', heading) for heading in headings]
+    return {re.sub(r'[^\w\- ]', '', heading.strip().lower()).replace(' ', '-') for heading in plain}
+
+
+def broken_links(directory):
+    broken = []
+    for source in sorted(directory.rglob('*.md')):
+        for target in re.findall(r'\]\((?!https?:|mailto:)([^)\s]+)\)', without_code_blocks(source)):
+            name, _, anchor = target.partition('#')
+            destination = (source.parent / name).resolve() if name else source
+            if not destination.exists() or (anchor and destination.suffix == '.md' and anchor not in heading_anchors(destination)):
+                broken.append(f'{source.relative_to(directory)}: {target}')
+    return broken
+
+
 class HarnessDiscoveryTests(unittest.TestCase):
+    def test_links_between_skill_files_resolve(self):
+        self.assertEqual(broken_links(SKILLS), [])
+        with tempfile.TemporaryDirectory(prefix='harness-links-') as temp:
+            root = Path(temp)
+            (root / 'b.md').write_text('# A `real` heading\n')
+            (root / 'a.md').write_text('[ok](b.md#a-real-heading) [file](gone.md) [anchor](b.md#gone) [web](https://example.invalid/x)\n```\n[code](gone.md)\n```\n')
+            self.assertEqual(broken_links(root), ['a.md: gone.md', 'a.md: b.md#gone'])
+
+    def test_the_map_names_every_other_skill(self):
+        body = map_body()
+        missing = [path.parent.name for path in skill_files(SKILLS)
+                   if path.parent.name != 'flutter-knowledge' and f'`{path.parent.name}`' not in body]
+        self.assertEqual(missing, [])
+
+    def test_licence_keeps_the_upstream_author_notice(self):
+        self.assertIn('Copyright (c) 2026 Mohamed Draz', (PLUGIN / 'LICENSE').read_text())
+
     def test_skill_catalog_has_names_descriptions_and_implicit_invocation(self):
         files = skill_files(SKILLS)
         self.assertEqual(len(files), 22)
@@ -71,6 +110,31 @@ class HarnessDiscoveryTests(unittest.TestCase):
                 directory = base / (implicit_path or manifest['skills'])
                 self.assertEqual(directory.resolve(), SKILLS.resolve())
                 self.assertEqual(skill_files(directory), skill_files(SKILLS))
+
+    def test_claude_code_and_codex_declare_the_same_hook_scripts(self):
+        def declared(events):
+            return {(event, Path(script).name, *part)
+                    for event, groups in events.items() for group in groups for hook in group['hooks']
+                    for _, script, *part in [shlex.split(hook['command'])]}
+
+        claude = declared(read_json(PLUGIN / 'hooks/hooks.json')['hooks'])
+        codex = declared(read_json(PLUGIN / '.codex-plugin/plugin.json')['hooks'])
+        self.assertEqual(claude - codex, {('PostToolUse', 'guard-generated-dart.mjs')})
+        self.assertEqual(codex - claude, set())
+        self.assertEqual({name for _, name, *_ in claude}, {path.name for path in (PLUGIN / 'hooks').glob('*.mjs')})
+
+    def test_claude_code_and_codex_start_the_same_server_each_in_its_own_way(self):
+        claude = read_json(PLUGIN / '.claude-plugin/plugin.json')['mcpServers']
+        codex = read_json(PLUGIN / '.codex-plugin/plugin.json')['mcpServers']
+        self.assertEqual(claude, {'flutter': {'command': 'node', 'args': ['${CLAUDE_PLUGIN_ROOT}/mcp/server.mjs']}})
+        self.assertEqual(codex, {'flutter': {'command': 'node', 'args': ['./mcp/server.mjs'], 'cwd': '.'}})
+        self.assertFalse((PLUGIN / '.mcp.json').exists(), 'Codex would read it next to its own manifest')
+
+    def test_the_map_and_its_reference_name_the_tools_the_server_has(self):
+        tools = set(re.findall(r"^    name: '(\w+)'", (PLUGIN / 'mcp/server.mjs').read_text(), re.MULTILINE))
+        reference = (SKILLS / 'flutter-knowledge/references/dart-mcp.md').read_text().split('## The official server')[0]
+        self.assertEqual({tool for tool in tools if f'`{tool}`' not in reference}, set())
+        self.assertEqual({tool for tool in tools if f'`{tool}`' not in map_body()}, {'hot_restart'})
 
     def test_gemini_context_includes_every_skill_and_existing_references(self):
         manifest = read_json(ROOT / 'gemini-extension.json')
@@ -144,23 +208,39 @@ class HarnessRuntimeTests(unittest.TestCase):
         ]
         for harness, events in hooks.items():
             commands = [hook['command'] for group in events['SessionStart'] for hook in group['hooks'] if hook['type'] == 'command']
-            self.assertTrue(commands)
-            for command in commands:
-                expanded = command.replace('${CLAUDE_PLUGIN_ROOT}', str(PLUGIN)).replace('${PLUGIN_ROOT}', str(PLUGIN))
-                argv = shlex.split(expanded)
-                self.assertEqual(argv[0], 'node')
-                for scenario, payload, cwd, inject in scenarios:
-                    with self.subTest(harness=harness, scenario=scenario):
-                        result = subprocess.run([NODE, *argv[1:]], input=payload, cwd=cwd,
-                                                text=True, capture_output=True, timeout=20)
-                        self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertEqual(result.stderr, '')
-                        if inject:
-                            output = json.loads(result.stdout)['hookSpecificOutput']
-                            self.assertEqual(output['hookEventName'], 'SessionStart')
-                            self.assertTrue(output['additionalContext'].endswith(map_body()))
-                        else:
-                            self.assertEqual(result.stdout, '')
+            self.assertEqual(len(commands), 2)
+            for scenario, payload, cwd, inject in scenarios:
+                with self.subTest(harness=harness, scenario=scenario):
+                    halves = [self.run_session_hook(command, payload, cwd) for command in commands]
+                    if not inject:
+                        self.assertEqual(halves, [None, None])
+                        continue
+                    second = halves[1].split('\n\n', 1)[1]
+                    self.assertTrue(second.startswith('## '))
+                    self.assertTrue(map_body().endswith('\n' + second))
+                    self.assertTrue(halves[0].endswith('\n\n' + map_body()[:-len(second)].strip()))
+                    self.assertLess(max(map(len, halves)), 9500, 'Claude Code cuts the text of one hook at 10,000 characters')
+
+    def run_session_hook(self, command, payload, cwd, env=None):
+        argv = shlex.split(command.replace('${CLAUDE_PLUGIN_ROOT}', str(PLUGIN)).replace('${PLUGIN_ROOT}', str(PLUGIN)))
+        self.assertEqual(argv[0], 'node')
+        result = subprocess.run([NODE, *argv[1:]], input=payload, cwd=cwd, env={**os.environ, **(env or {})},
+                                text=True, capture_output=True, timeout=20)
+        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        if not result.stdout:
+            return None
+        output = json.loads(result.stdout)['hookSpecificOutput']
+        self.assertEqual(output['hookEventName'], 'SessionStart')
+        return output['additionalContext']
+
+    def test_the_map_names_the_checks_of_the_stop_hook_only_where_it_runs(self):
+        first = read_json(PLUGIN / 'hooks/hooks.json')['hooks']['SessionStart'][0]['hooks'][0]['command']
+        payload = json.dumps({'cwd': str(self.nested)})
+        note = 'hot reloads the app the user is running'
+        self.assertNotIn(note, self.run_session_hook(first, payload, self.plain))
+        (self.flutter / '.git').mkdir()
+        self.assertIn(note, self.run_session_hook(first, payload, self.plain))
+        self.assertNotIn(note, self.run_session_hook(first, payload, self.plain, {'FLUTTER_KNOWLEDGE_STOP_HOOK': '0'}))
 
     def test_opencode_registers_once_preserves_config_and_injects_only_flutter(self):
         script = '''
@@ -175,9 +255,11 @@ for (const ctx of [{directory: process.argv[2]}, {worktree: process.argv[2]}, {d
   await hooks['experimental.chat.system.transform']({}, output);
   results.push({config, output});
 }
+const chosen = {mcp: {flutter: {type: 'remote', url: 'https://example.invalid'}}};
+await (await FlutterKnowledgePlugin({directory: process.argv[2]})).config(chosen);
 const emptyConfig = {};
 await (await FlutterKnowledgePlugin({directory: process.argv[3]})).config(emptyConfig);
-console.log(JSON.stringify({results, emptyConfig}));
+console.log(JSON.stringify({results, chosen, emptyConfig}));
 '''
         package = read_json(ROOT / 'package.json')
         output = self.node_json(script, (ROOT / package['main']).as_uri(), self.nested, self.plain)
@@ -190,6 +272,10 @@ console.log(JSON.stringify({results, emptyConfig}));
                 self.assertEqual(skills['paths'].count(str(SKILLS)), 1)
                 self.assert_registered_catalog(skills['paths'][1:])
                 self.assertEqual(result['output']['system'], ['host context', map_body()] if index < 2 else ['host context'])
+                server = {'flutter': {'type': 'local', 'command': ['node', str(PLUGIN / 'mcp/server.mjs')]}}
+                self.assertEqual(result['config'].get('mcp'), server if index < 2 else None)
+        self.assertTrue((PLUGIN / 'mcp/server.mjs').is_file())
+        self.assertEqual(output['chosen']['mcp']['flutter']['type'], 'remote')
         self.assert_registered_catalog(output['emptyConfig']['skills']['paths'])
 
     def test_pi_native_typescript_discovers_resources_and_resets_between_sessions(self):

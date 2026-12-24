@@ -21,15 +21,18 @@ SPEC.loader.exec_module(CHECKS)
 class FocusedCheckSelectionTests(unittest.TestCase):
     def test_owner_and_shared_dependencies_select_downstream_suites(self):
         cases = {
-            'flutter-init/scripts/dart_source.py': CHECKS.INIT,
+            'flutter-init/scripts/dart_source.py': CHECKS.INIT | {'stop_hook'},
             'flutter-init/scripts/empty_project.py': CHECKS.INIT,
             'flutter-init/package-catalog.json': CHECKS.INIT,
             'flutter-core/scripts/inspect_core.py': {'flutter_core'},
-            'flutter-review/scripts/checks.py': {'flutter_review'},
-            'flutter-app-theme/scripts/token_audit.py': {'token_audit', 'flutter_review'},
+            'flutter-review/scripts/checks.py': {'flutter_review', 'stop_hook'},
+            'flutter-review/scripts/new_findings.py': {'flutter_review', 'stop_hook'},
+            'flutter-app-theme/scripts/token_audit.py': {'token_audit', 'flutter_review', 'stop_hook'},
+            'golden-tests/references/new-notes.md': {'harness_compatibility'},
             'golden-tests/scripts/state_coverage.py': {'golden_handoff'},
             'html-to-widget/scripts/layout-tree.js': {'layout_tree', 'html_to_theme', 'calibration'},
             'set-theme-from-html/scripts/audit_fonts.py': {'html_to_theme', 'calibration'},
+            'visual-verification/SKILL.md': {'harness_compatibility', 'skill_selection', 'layout_tree'},
             'visual-verification/scripts/stage_usage.py': {'stage_usage'},
             'visual-verification/scripts/compare.py': CHECKS.VISUAL | {'html_to_theme'},
             'visual-verification/scripts/design_cache.py': CHECKS.VISUAL | {'html_to_theme'},
@@ -51,17 +54,23 @@ class FocusedCheckSelectionTests(unittest.TestCase):
             'gemini-extension.json', 'GEMINI.md', 'install.sh', 'bump-version.sh',
         ]
         hook_paths = {
+            'plugins/flutter-knowledge/.claude-plugin/plugin.json',
             'plugins/flutter-knowledge/.codex-plugin/plugin.json',
             'plugins/flutter-knowledge/hooks/hooks.json',
             'plugins/flutter-knowledge/hooks/force-flutter-knowledge.mjs',
             'plugins/flutter-knowledge/hooks/dart-stop-check.mjs',
+            'plugins/flutter-knowledge/hooks/guard-generated-dart.mjs',
+            'plugins/flutter-knowledge/mcp/server.mjs',
+            'plugins/flutter-knowledge/mcp/project.mjs',
         }
-        for path in [*paths, 'plugins/flutter-knowledge/hooks/dart-stop-check.mjs']:
+        for path in sorted({*paths, *hook_paths}):
             with self.subTest(path=path):
-                expected = ['harness_compatibility', 'stop_hook'] if path in hook_paths else ['harness_compatibility']
+                expected = ['generated_guard', 'harness_compatibility', 'running_app', 'stop_hook'] if path in hook_paths else ['harness_compatibility']
                 self.assertEqual(CHECKS.select([path])['suites'], expected)
         self.assertIn('harness_compatibility', CHECKS.select(['package.json'])['suites'])
         self.assertEqual(CHECKS.select(['tests/test_stop_hook.py'])['suites'], ['stop_hook'])
+        self.assertEqual(CHECKS.select(['tests/test_generated_guard.py'])['suites'], ['generated_guard'])
+        self.assertEqual(CHECKS.select(['tests/test_running_app.py'])['suites'], ['running_app'])
 
     def test_ci_dependency_and_unknown_helper_changes_fail_closed_to_all_suites(self):
         paths = [
@@ -82,6 +91,9 @@ class FocusedCheckSelectionTests(unittest.TestCase):
     def test_discovery_and_fixture_changes_are_distinct_from_irrelevant_docs(self):
         cases = {
             CHECKS.SKILLS + 'flutter-screen-ui/SKILL.md': {'harness_compatibility', 'skill_selection'},
+            CHECKS.SKILLS + 'flutter-core/references/main-command-block.dart.txt': {'flutter_core', 'harness_compatibility'},
+            CHECKS.SKILLS + 'flutter-core/references/core-contracts.json': {'flutter_core', 'harness_compatibility'},
+            'plugins/flutter-knowledge/LICENSE': {'harness_compatibility'},
             'benchmark/skill_selection.py': {'skill_selection'},
             'benchmark/selection_cases.json': {'skill_selection'},
             'benchmark/grade.py': {'benchmark_grade'},
@@ -179,6 +191,29 @@ class FocusedCheckSelectionTests(unittest.TestCase):
                     self.assertEqual(set(CHECKS.event_files()), {'.opencode/plugins/old.js', special})
             self.assertFalse((root / 'NOPE').exists())
 
+    def test_base_covers_uncommitted_and_untracked_work_unless_a_head_is_named(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            git = ['git', '-c', 'user.name=CI test', '-c', 'user.email=ci@example.invalid']
+            subprocess.run(['git', 'init', '-q', '-b', 'main', str(root)], check=True)
+            for name in ('README.md', 'install.sh', 'version.json'):
+                (root / name).write_text('one')
+            (root / '.gitignore').write_text('ignored.py\n')
+            subprocess.run(['git', 'add', '.'], cwd=root, check=True)
+            subprocess.run([*git, 'commit', '-qm', 'base'], cwd=root, check=True)
+            subprocess.run(['git', 'checkout', '-qb', 'work'], cwd=root, check=True)
+            (root / 'README.md').write_text('two')
+            subprocess.run([*git, 'commit', '-qam', 'committed'], cwd=root, check=True)
+            (root / 'install.sh').write_text('two')
+            (root / 'version.json').write_text('two')
+            subprocess.run(['git', 'add', 'version.json'], cwd=root, check=True)
+            (root / 'new helper.py').write_text('pass')
+            (root / 'ignored.py').write_text('pass')
+            with patch.object(CHECKS, 'ROOT', root):
+                self.assertEqual(set(CHECKS.base_files('main', None)),
+                                 {'README.md', 'install.sh', 'version.json', 'new helper.py'})
+                self.assertEqual(set(CHECKS.base_files('main', 'HEAD')), {'README.md'})
+
     def test_failed_or_skipped_child_checks_cannot_succeed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -219,6 +254,32 @@ class FocusedCheckSelectionTests(unittest.TestCase):
                     self.assertNotIn('${{', step['run'])
                 if step.get('uses', '').startswith('actions/checkout@'):
                     self.assertIs(step['with']['persist-credentials'], False)
+
+    def test_workflow_result_fails_unless_every_selected_check_passed(self):
+        workflow = yaml.safe_load((ROOT / '.github/workflows/focused-checks.yml').read_text())
+        job = workflow['jobs']['result']
+        self.assertEqual(job['needs'], ['select', 'checks'])
+        self.assertEqual(job['if'], 'always()')
+        step, = job['steps']
+        self.assertEqual(step['env'], {
+            'SELECT': '${{ needs.select.result }}',
+            'CHECKS': '${{ needs.checks.result }}',
+            'RELEVANT': '${{ needs.select.outputs.relevant }}',
+        })
+        cases = [
+            ('success', 'success', 'true', True),
+            ('success', 'skipped', 'false', True),
+            ('success', 'skipped', 'true', False),
+            ('success', 'skipped', '', False),
+            ('failure', 'skipped', '', False),
+            ('success', 'failure', 'true', False),
+            ('success', 'cancelled', 'true', False),
+        ]
+        for select, checks, relevant, passes in cases:
+            with self.subTest(select=select, checks=checks, relevant=relevant):
+                result = subprocess.run(['bash', '-e', '-c', step['run']], capture_output=True, text=True,
+                                        env={**os.environ, 'SELECT': select, 'CHECKS': checks, 'RELEVANT': relevant})
+                self.assertEqual(result.returncode == 0, passes, result.stderr)
 
 
 if __name__ == '__main__':

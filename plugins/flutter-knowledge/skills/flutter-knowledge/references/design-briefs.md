@@ -9,7 +9,7 @@ Use these structures for whole-app planning from either HTML or Figma. Read only
 - **Screen → feature map** (dir → screen → owning feature path, e.g.
   `lib/feature/<feature>/presentation/<screen>_screen/`; in a multi-role app
   `lib/feature/<role>/<feature>/presentation/<role>_<screen>_screen/` or `lib/feature/global/...`,
-  with the roles listed first — see `flutter-feature-structure` → Account-role layout). This is the SINGLE source of truth for
+  with the roles listed first — see `flutter-feature-structure` → Account-role layout). This is the single source of truth for
   where each screen's UI is built; every screen brief cites its row. Derive it from the project's
   actual feature tree (via the `flutter-knowledge` and `flutter-feature-structure` skills) — a screen may launch from another
   feature's screen yet belong to its own feature; the map records the OWNER, not the launcher.
@@ -67,7 +67,7 @@ opened from many screens.
 
 ### Part B — Implementation brief (cleared-session)
 
-Written so an agent with ZERO conversation context implements the screen AND all its
+Written so an agent with no conversation context implements the screen and all its
 sheets/dialogs exactly:
 
 1. `# TASK:` one-liner + phase scope ("UI-only — sample content static in the widgets, no data layer, no backend").
@@ -82,7 +82,7 @@ sheets/dialogs exactly:
    from the README screen→feature map. Presentation widgets and logic for this screen and its sheets/dialogs belong under this path. List integration files separately at their convention-owned locations: feature DI, core router, mirrored golden tests under `test/`, and evidence under `docs/design/`. A screen may
    be launched from a screen that lives in a different feature (e.g. opened from `home` but owned
    by its own feature); build it in ITS owning feature, never fold it into the launcher's feature.
-4. **Already exists — do NOT recreate** — with traps ("X exists but this design doesn't use it").
+4. **Already exists — do not recreate** — with traps ("X exists but this design doesn't use it").
 5. **Files to create** — exact tree per the mapped feature/state/UI conventions (feature dir,
    cubit/state part files, screen/body split, one widget per file, each sheet/dialog as a feature
    widget under the same screen), plus router/DI wiring, golden harness/test paths and verification artifacts at the integration locations from (3).

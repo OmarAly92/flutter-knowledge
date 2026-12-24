@@ -5,7 +5,7 @@ description: Use after design-driven Flutter implementation/updates, or for matc
 
 # Visual Verification
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) before applying package-specific instructions. Keep its conventions and naming; adapt package-specific examples through the selected mechanics.
+For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
 
 An agent with no feedback loop declares a screen finished the moment it compiles — the largest source of "looks roughly right but is wrong" UI. This skill is the loop. It runs headless with `flutter test`: no device, no emulator, no running app.
 
@@ -42,9 +42,9 @@ For more than a couple of rows use the [verification runner](references/runner.m
 
 Read the [source/reference cache contract](references/design-cache.md) before reuse. Hits only avoid redundant source extraction/capture; they never reuse Flutter output or comparison as a pass. Capture current screens and compare every required source-backed row. Extra regression variants without supplied sources remain separate coverage, not invented source-comparison requirements.
 
-Use compare.py --json to retain structured evidence with percentages, settings, paths and bounds; exits0/1/2 and scoring remain unchanged. Keep full JSON locally and present needed status/metrics/artifact paths to the agent. Errors have no invented percentages. --allow-resize remains rough inspection only, never verified evidence.
+Use `compare.py --json` to retain structured evidence with percentages, settings, paths and bounds; its exit codes and scoring match the text output. Keep the full JSON locally and report the status, metrics and artifact paths that are needed. An error has no percentage; never invent one.
 
-Use an overview/contact sheet to triage all changed PNGs, then inspect ambiguous text, geometry, state, RTL or red regions at full resolution. A numeric PASS still requires inspection; unreadable details remain unchecked.
+Use an overview/contact sheet to triage all changed PNGs, then inspect ambiguous text, geometry, state, RTL or red regions at full resolution. Unreadable details remain unchecked.
 
 ## The two pictures
 
@@ -52,20 +52,22 @@ Both use the same logical viewport, pixel ratio, insets, skin, locale and text s
 
 **The design (reference).** Keep it next to the design files (`design/reference/<screen>_<state>.png`), never in a `goldens/` folder.
 
-- An HTML prototype's first screen — headless Chrome. `$CHROME` is the Chrome binary (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` on macOS, `google-chrome` on Linux):
+- An HTML prototype's first screen — headless Chrome. `$CHROME` is the Chrome binary (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` on macOS, `google-chrome` on Linux). The iframe gives the page its real width: Chrome lays no window out narrower than 500 px, so `--window-size=375,812` on its own photographs the left part of a 500 px page.
 
 ```bash
-"$CHROME" --headless=new --disable-gpu --allow-file-access-from-files --hide-scrollbars --window-size=375,812 --force-device-scale-factor=2 --virtual-time-budget=3000 --screenshot=<reference.png> <prototype>
+mkdir -p build/visual_diff
+echo "<body style='margin:0'><iframe src='file://<absolute-prototype-path>' style='display:block;border:0;width:375px;height:812px'>" > build/visual_diff/frame.html
+"$CHROME" --headless=new --disable-gpu --allow-file-access-from-files --hide-scrollbars --window-size=375,812 --force-device-scale-factor=2 --virtual-time-budget=3000 --screenshot=<reference.png> "file://$PWD/build/visual_diff/frame.html"
 ```
 
-- A state reached through the prototype's JS (a tab, a sheet, a filled form) — puppeteer: `page.setViewport({ width: 375, height: 812, deviceScaleFactor: 2 })`, drive the JS with `page.evaluate`, then `page.screenshot({ path })`. Verify the saved PNG dimensions; a scaled browser preview is not a full-resolution reference.
+- A state reached through the prototype's JS (a tab, a sheet, a filled form) — puppeteer or Playwright: launch Chrome with `args: ['--force-device-scale-factor=2']`, set a 375×812 viewport with `deviceScaleFactor: 2`, drive the JS with `page.evaluate`, then `page.screenshot({ path })`. The launch flag is what makes it a 2x screen: with `deviceScaleFactor` alone, Chrome still rounds `line-height: normal` to whole pixels as on a 1x screen, and the page drifts a pixel or two from what people see. Verify the saved PNG dimensions; a scaled browser preview is not a full-resolution reference.
 - A Figma frame — export it at 2x.
 - A prototype with a theme switch has a design per skin: capture a reference in each, and compare each skin's golden with its own.
 
 **The screen (actual).** Use [the shared capture harness](../golden-tests/references/capture.md), composed with the configured project APIs and set up in the same state. Run its golden test with:
 
 ```bash
-flutter test --update-goldens <path/to/screen_golden_test.dart>
+flutter test --reporter failures-only --update-goldens <path/to/screen_golden_test.dart>
 ```
 
 During this loop `--update-goldens` is the camera, not approval. Use a candidate golden filename or preserve any approved baseline before capture; do not overwrite approved regression baselines merely to make tests pass. The capture is part of building from a design. Outside design work, new golden suites remain opt-in. A successful capture must still be compared with the source reference.
@@ -109,11 +111,9 @@ The output is the capture, faded, with differing pixels in red. The script also 
    - **The code cannot fix** a renderer difference whose cause has been verified after checking typography and capture setup.
    - **The code must not fix without revisiting the decision** a difference from an agreed scale-preserving mapping (a 28px padding built as 24, a 26px title built as 24). Follow the early design decision: exact-source authorization permits measured role tokens, never presentation literals.
 4. Something the code can fix is left: fix it, never the reference. Each round carries every fix whose cause you know; a guess rides along with them, never alone. Capture the screen again and look at the golden first — a change that moved nothing needs no compare round. Then compare again.
-5. Only the other kind is left: stop — whether or not the numbers pass. A PASS with red the code can fix still in the image (a box, an icon or a text placed wrong) goes on to step 4. After four rounds, only fixes whose cause you know continue — no more guesses. Report the numbers, what is still red and why, and list the off-scale values as the user's decision — add tokens through `flutter-app-theme`, or snap the design to the scale.
+5. Only the other kind is left: stop — whether or not the numbers pass. A PASS with red the code can fix still in the image (a box, an icon or a text placed wrong) goes on to step 4. After four rounds, only fixes whose cause you have established from evidence continue: no more guesses, and no assuming a renderer limitation. Correct missing fonts and wrong capture profiles, or report them as verification blockers. Report the numbers, what is still red and why, and list the off-scale values as the user's decision — add tokens through `flutter-app-theme`, or snap the design to the scale.
 
-After four rounds, identify the remaining cause from evidence; do not assume it is a renderer limitation. Missing fonts and wrong capture profiles must be corrected or reported as verification blockers.
-
-A size mismatch stops the script: rescaling one image to fit the other buries the real defect under edge noise. Check the agreed viewport and DPR on both captures. `--allow-resize` is for a rough look only.
+A size mismatch stops the script: rescaling one image to fit the other buries the real defect under edge noise. Check the agreed viewport and DPR on both captures. `--allow-resize` is for a rough look only, never verified evidence.
 
 ## After it matches
 

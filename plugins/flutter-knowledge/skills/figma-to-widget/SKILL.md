@@ -5,7 +5,7 @@ description: Use to build, plan or update Flutter screens/components from Figma 
 
 # Figma to Widget
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) before applying package-specific instructions. Keep its conventions and naming; adapt package-specific examples through the selected mechanics.
+For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
 
 The failure mode this prevents: reading pixel positions off the frame and rebuilding them with `Stack` and `Positioned`. That output matches the artboard exactly and breaks on every other screen size. Figma's Auto Layout maps cleanly onto Flutter's layout — use the mapping, not the coordinates.
 
@@ -13,11 +13,11 @@ The failure mode this prevents: reading pixel positions off the frame and rebuil
 
 Follow the [task workflow](../flutter-knowledge/references/workflows.md): resolve source/scope, apply its core readiness gate for implementation, build a requested single screen without unnecessary planning, and continue through every screen for explicit whole-app implementation. Whole-app planning uses the [shared design briefs](../flutter-knowledge/references/design-briefs.md) and does not create configuration/core or require Flutter tooling. This skill owns source inspection; convention skills own implementation and `visual-verification` owns source comparison.
 
-Existing-screen updates follow [natural-language design updates](../flutter-knowledge/references/workflows.md#natural-language-design-updates). Resolve the associated frame and current revision, preserve the working logic and update the existing UI. Users do not need to name skills or repeat an unambiguous frame identity.
+Existing-screen updates follow [natural-language design updates](../flutter-knowledge/references/design-work.md#natural-language-design-updates). Resolve the associated frame and current revision, preserve the working logic and update the existing UI. Users do not need to name skills or repeat an unambiguous frame identity.
 
 ## Reusable source inputs
 
-Before repeating source extraction, check the [source/profile cache](../visual-verification/references/design-cache.md). Reuse only validated facts/references for the exact screen/state/profile and current dependencies/renderer. HTML hashes alone do not cover external assets; Figma URLs alone do not establish a current revision. Unknown freshness is a miss. Current source facts override stale briefs; report disagreements. Cached facts do not replace live project API/component discovery, token decisions, current Flutter captures or comparisons.
+Before repeating source extraction, check the [source/profile cache](../visual-verification/references/design-cache.md) and reuse only what it validates for the exact screen, state, profile and current dependencies; unknown freshness is a miss. Current source facts override stale briefs; report disagreements. Cached facts never replace live project API/component discovery, token decisions, current Flutter captures or comparisons.
 
 ## Prerequisite
 
@@ -57,7 +57,7 @@ Check whether a connected Figma tool is available. If it is, pull the frame and 
 
 **Check for an existing component before building one.** A component instance almost always corresponds to a core widget. Search by role (`class .*Button` in `lib/core/widgets/buttons/`), not by the component's Figma name.
 
-**Change a core widget only through a parameter.** A core widget's look is every screen's look. When the design needs one to look different here — a height, a padding, a line height — add a parameter whose default keeps today's look, and pass the new value from this screen. When the core widget is broken — an overflow, a crash — fix it, and name the fix in your report.
+**Change a core widget only through a parameter.** A core widget's look is every screen's look. Reusing a wrapper reuses its API and behavior, not its current look. When the design needs one to look different here — a height, a padding, a line height, a title size or weight — first use an existing parameter or token; otherwise add an optional parameter or named variant whose default keeps today's output exactly, fed by a source-backed token, and pass the new value from this screen. No raw literals in the screen, no changed defaults, no regenerated core, theme or config; an additive opt-in is not a rewrite, and other consumers' existing tests and captures stay unchanged. Only a request that names the file or forbids shared-component edits blocks it: report DIFF / NOT VERIFIED with the wrapper, parameter and measured residual, never PASS. When the core widget is broken — an overflow, a crash — fix it, and name the fix in your report.
 
 **Variants are parameters.** A component with Default, Pressed, Disabled and Loading variants becomes one widget with parameters — `PrimaryButton(isLoading: …, onPressed: null)` — not four widgets.
 

@@ -5,17 +5,17 @@ description: Use before creating Flutter features, screens or files, or deciding
 
 # Flutter feature structure
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) before applying package-specific instructions. Keep its conventions and naming; adapt package-specific examples through the selected mechanics.
+For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
 
-Invoked by the `flutter-knowledge` skill (or directly via `/flutter-feature-structure`) before creating a feature, a screen, or any new file in one. Related skills: `flutter-data-layer` for `data/`, `flutter-state-management` for `logic/`, `flutter-screen-ui` for `ui/`, `flutter-routing-di` for wiring, and `drift-local-database` / `hive-local-database` for local persistence.
+Related skills: `flutter-data-layer` for `data/`, `flutter-state-management` for `logic/`, `flutter-screen-ui` for `ui/`, `flutter-routing-di` for wiring, and `drift-local-database` / `hive-local-database` for local persistence.
 
-**These conventions are the source of truth.** Existing codebases may be old and inconsistent — where legacy code contradicts this skill, follow the skill and do NOT copy the legacy pattern.
+**These conventions are the source of truth.** Existing codebases may be old and inconsistent: where legacy code contradicts this skill, follow the skill and don't copy the legacy pattern.
 
 ## Feature architecture
 
 The file tree and naming stay fixed. Package API names in examples (GetIt, Cubit base classes, Equatable) follow the configuration contract; do not replace the selected package to imitate an example.
 
-Features live under `lib/feature/<feature>/` (snake_case — singular `feature`, NOT `features`). Every feature follows this tree — the presentation screen directory MUST be suffixed `_screen`:
+Features live under `lib/feature/<feature>/` (snake_case, singular `feature`, not `features`). Every feature follows this tree, and the presentation screen directory always keeps its `_screen` suffix:
 
 ```
 <feature>_injection.dart                  # register<Feature>Dependencies() — see flutter-routing-di
@@ -44,14 +44,14 @@ Omit `data/` entirely for UI-only features with no models or params. A local-onl
 
 - **Widgets** — place by who uses them. Used by one screen → that screen's `ui/widgets/`. Used by two or more screens of the same feature → `presentation/widget/` (singular), next to the `_screen` dirs. Used by screens of different features → `lib/core/widgets/<role>/`. When a second screen starts using a widget, move it up a level rather than importing it from another screen's `ui/widgets/`. `presentation/` holds only `<screen>_screen/` dirs and `widget/` — no `widgets/`, `components/`, `shared/` or loose files.
 - **`logic/` holds only `<screen>_cubit.dart`, `<screen>_state.dart` and `helpers/`.** Nothing else sits loose in `logic/`.
-- **A class with fields is a model or params, never a logic file.** A class that carries data for the screen to show (a board, summary, row, slot, item, view data) is an `XModel` in `data/model/`. A class that carries input into a cubit, route or builder (inputs, args, filters) is an `XParams` in `data/model/params/`. Follow `flutter-data-layer` for both.
+- **A class with fields is a model or params, never a file in `logic/` or `logic/helpers/`.** A class that carries data for the screen to show (a board, summary, row, slot, item, view data) is an `XModel` in `data/model/`. A class that carries input into a cubit, route or builder (inputs, args, filters) is an `XParams` in `data/model/params/`. Follow `flutter-data-layer` for both.
 - **`logic/helpers/` holds behavior without data**: builders/mappers that turn models into a display model, formatters, the screen's option constants and its enums (such as `AppNavTab`) — `sealed class` with static members only, or an `enum` (`CrewSettingsBoardBuilder.build(...)`, `CrewSettingsNames.join(...)`, `CrewSettingsOptions.pushUpsMax`). A helper used by screens of other features goes in `lib/core/helpers/` instead.
 
 The main screen widget lives in `ui/`; every section/child widget lives in its own file under `ui/widgets/` or one of the shared widget dirs above and gets imported (see `flutter-screen-ui`).
 
 ## Account-role layout
 
-When the app has two or more **account roles that each get their own interface after login** (client and owner, driver and rider): the design has a separate set of screens per role, the API returns a role that decides where the user lands, or the request says so. Permissions inside one shared interface are not separate roles; keep the flat layout, and ask when the evidence is unclear. Features then live in `lib/feature/global/<feature>/` (pre-login features and every feature two or more roles use) and `lib/feature/<role>/<feature>/` (that role only), with role-prefixed names (`client/home/` → `ClientHomeCubit`, `client_home_injection.dart`). Read [the account-role layout](references/account-role-layout.md) before placing, naming, routing or wiring any file in such an app. Never mix layouts: a project with `lib/feature/global/` puts every new feature under `global/` or a role folder, and a flat project moves to this layout only when the user approves it.
+When the app has two or more **account roles that each get their own interface after login** (client and owner, driver and rider): the design has a separate set of screens per role, the API returns a role that decides where the user lands, or the request says so. Permissions inside one shared interface are not separate roles; keep the flat layout, and ask when the evidence is unclear. Features then live in `lib/feature/global/<feature>/` (pre-login features and every feature two or more roles use, once, never copied into each role) and `lib/feature/<role>/<feature>/` (that role only), with role-prefixed names (`client/home/` → `ClientHomeCubit`, `client_home_injection.dart`). Read [the account-role layout](references/account-role-layout.md) before placing, naming, routing or wiring any file in such an app. Never mix layouts: a project with `lib/feature/global/` puts every new feature under `global/` or a role folder, and a flat project moves to this layout only when the user approves it.
 
 ## Core layout
 
@@ -74,20 +74,9 @@ When the app has two or more **account roles that each get their own interface a
 ## Mirror an existing equivalent file
 
 Before writing each file, read the equivalent file from an existing feature in the current codebase and mirror its style and import order. Do not invent a different shape:
-- Cubit: pick an existing `*_cubit.dart` — note it kicks off the initial fetch from inside the constructor body, NOT from the screen's lifecycle.
+- Cubit: pick an existing `*_cubit.dart` — note it kicks off the initial fetch from inside the constructor body, not from the screen's lifecycle.
 - State: pick an existing `*_state.dart` — sealed class, `final class` variants, Equatable with `props`.
 - Remote data source: an existing `*_remote_data_source.dart` (abstract + `*Imp` using `ApiConsumer`).
 - Repository: an existing repository (abstract + `*Imp` returning `FutureResult<T>` — the typedef wrapping the failure/success result — gated on `NetworkStatus`).
 
 Where the existing file contradicts the conventions in `flutter-data-layer`, `flutter-state-management`, `flutter-screen-ui`, or `flutter-routing-di`, those skills win — mirror style and import order, not legacy patterns.
-
-## What NOT to do
-
-- Do not name the features directory `features` — it is `lib/feature/`.
-- In the account-role layout, do not put a feature directly under `lib/feature/`, copy a shared feature into each role, or drop the role prefix from a role feature's names.
-- Do not drop the `_screen` suffix from the presentation screen directory.
-- Do not create `presentation/widgets/` or any other dir in `presentation/` besides `<screen>_screen/` and `widget/`; do not import one screen's `ui/widgets/` file from another screen.
-- Do not declare a class with fields in `logic/` or `logic/helpers/` (`XBoard`, `XInputs`, `XArgs`, `XSlot`) — it is an `XModel` in `data/model/` or an `XParams` in `data/model/params/`.
-- Do not put builders, formatters or constants loose in `logic/` — they go in `logic/helpers/`.
-- Do not invent a file shape without first reading the equivalent file from an existing feature.
-- Do not create model classes the user did not ask for.

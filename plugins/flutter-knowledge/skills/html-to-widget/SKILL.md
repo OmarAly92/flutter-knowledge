@@ -20,9 +20,9 @@ Treat a quoted path as one argument. Resolve relative paths from the current pro
 
 If the argument is omitted, use an unambiguous HTML source already supplied in the current request or conversation; otherwise ask for its path. If the supplied path is missing or unreadable, report that exact path and request a correction. For a single-screen HTML file, proceed with implementation. For a multi-screen prototype, use the requested screen/task or established scope; if neither selects a scope, ask which screen to build before implementing the whole prototype.
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) before applying package-specific instructions. Keep its conventions and naming; adapt package-specific examples through the selected mechanics.
+For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
 
-Natural-language requests use the same route as this command. For an existing screen, follow [natural-language design updates](../flutter-knowledge/references/workflows.md#natural-language-design-updates): resolve its known source, inspect and preserve its logic, modify the existing UI and verify against the updated HTML. The user need not provide a selector, name the specialist skills or repeat a source path that is already unambiguous.
+Natural-language requests use the same route as this command. For an existing screen, follow [natural-language design updates](../flutter-knowledge/references/design-work.md#natural-language-design-updates): resolve its known source, inspect and preserve its logic, modify the existing UI and verify against the updated HTML. The user need not provide a selector, name the specialist skills or repeat a source path that is already unambiguous.
 
 The failure mode this prevents: eyeballing a screenshot of the prototype, or copying pixel positions, and rebuilding it with `Stack`, fixed sizes and literal colors. The CSS already says how the layout behaves — flex direction, gaps, growth, alignment. Read it and map it.
 
@@ -34,11 +34,11 @@ For requested whole-design theme/asset preparation, use [set-theme-from-html](..
 
 ## Reusable source inputs
 
-Before repeating source extraction, check the [source/profile cache](../visual-verification/references/design-cache.md). Reuse only validated facts/references for the exact screen/state/profile and current dependencies/renderer. HTML hashes alone do not cover external assets; Figma URLs alone do not establish a current revision. Unknown freshness is a miss. Current source facts override stale briefs; report disagreements. Cached facts do not replace live project API/component discovery, token decisions, current Flutter captures or comparisons.
+Before repeating source extraction, check the [source/profile cache](../visual-verification/references/design-cache.md) and reuse only what it validates for the exact screen, state, profile and current dependencies; unknown freshness is a miss. Current source facts override stale briefs; report disagreements. Cached facts never replace live project API/component discovery, token decisions, current Flutter captures or comparisons.
 
 ## Prerequisite
 
-Open the prototype in a browser you can drive (a browser tool with JS eval, or headless Chrome) at the design's viewport: 375×812, or the inner size of the device frame the prototype draws. Prototypes are often one file with many screens switched by JS — call its functions or `element.click()` to reach the screen and state you are building. If you only have a screenshot, say so before starting: every value read off pixels is a guess. Ask for the HTML.
+Open the prototype in a browser you can drive (a browser tool with JS eval, or headless Chrome) at the design's viewport: 375×812, or the inner size of the device frame the prototype draws. Check that `innerWidth` is that width before you measure: [a Chrome window stops at 500 px](../visual-verification/SKILL.md#the-two-pictures) unless its viewport is emulated or framed. Prototypes are often one file with many screens switched by JS — call its functions or `element.click()` to reach the screen and state you are building. If you only have a screenshot, say so before starting: every value read off pixels is a guess. Ask for the HTML.
 
 For foundation extraction or whole-app planning, read [source-extraction.md](references/source-extraction.md) for computed themes, embedded fonts, motion and component states.
 
@@ -54,7 +54,7 @@ For foundation extraction or whole-app planning, read [source-extraction.md](ref
 Sizes are px numbers. Colors are `#rrggbb` (`#rrggbbaa` with alpha), inside `shadow` and `bgImage` too.
 
 - Browser tool: evaluate the file's contents in the page, then `JSON.stringify(layoutTree('<selector>'))`.
-- Headless Chrome (puppeteer): `await page.addScriptTag({ path: '<skill-dir>/scripts/layout-tree.js' })`, then `await page.evaluate(() => layoutTree('<selector>'))`.
+- Headless Chrome (puppeteer or Playwright), launched with the scale flag of [the reference picture](../visual-verification/SKILL.md#the-two-pictures) so the measured lines match it: `await page.addScriptTag({ path: '<skill-dir>/scripts/layout-tree.js' })`, then `await page.evaluate(() => layoutTree('<selector>'))`.
 - `layoutTree(selector, { hidden: true })` also returns `display: none` subtrees, flagged `hidden: true` — the states the JS reveals; a hidden box measures 0, so measure hidden elements in the state that shows them.
 
 - `captureComposition(selector, { captureTarget })` returns the same tree plus the capture boundary and visible content outside the screen subtree (drawer handles, app-shell navigation, overlays, generated decoration). Run it on every state you will compare so the Flutter composition includes what the reference PNG shows; see [source-extraction.md](references/source-extraction.md#capture-boundary-and-visible-composition).
@@ -85,6 +85,7 @@ Run it on the screen's root, then on each sheet, dialog and state. Do not reimpl
 | `font-*` | `tokens.text.<style>` + `.copyWith(color: …)` |
 | `transition`, `@keyframes` | `tokens.motion` |
 | `<button>`, `<input>`, `<img>`, `<svg>` | the project's core button, input and image widgets |
+| A symbol typed as text (`★`, `✓`, `→`) that the design's font has no glyph for | an SVG in a `WidgetSpan`, as wide as that character measures in the page (a DOM `Range` around it). The browser takes it from a system font and a phone from a different one, and its width decides where the text after it starts |
 | An `<input>`'s `height` / `min-height` | the core text field's vertical content padding, (height − line height) ÷ 2, as a spacing step like any padding. `InputDecoration.constraints` lays out at that height but paints the fill and border only around the text |
 | Repeated sibling markup | one item widget + `ListView.builder` |
 | Class variants (`.btn--primary`, `.btn--ghost`) | one widget with a parameter |

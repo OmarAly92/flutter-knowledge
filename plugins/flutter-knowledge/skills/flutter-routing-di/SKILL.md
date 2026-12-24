@@ -5,11 +5,11 @@ description: Use before changing Flutter routes, navigation extensions, dependen
 
 # Flutter routing & DI
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) before applying package-specific instructions. Keep its conventions and naming; adapt package-specific examples through the selected mechanics.
+For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
 
-Invoked by the `flutter-knowledge` skill (or directly via `/flutter-routing-di`) before adding or editing a route, a `BlocProvider`, or a `get_it` registration. Related skills: `flutter-state-management` for the cubit being provided, `flutter-data-layer` for the repository and data source being registered, and `flutter-screen-ui` for the screen being routed to.
+Related skills: `flutter-state-management` for the cubit being provided, `flutter-data-layer` for the repository and data source being registered, and `flutter-screen-ui` for the screen being routed to.
 
-**These conventions are the source of truth.** Existing codebases may be old and inconsistent — where legacy code contradicts this skill, follow the skill and do NOT copy the legacy pattern.
+**These conventions are the source of truth.** Existing codebases may be old and inconsistent: where legacy code contradicts this skill, follow the skill and don't copy the legacy pattern.
 
 ## Dependency injection
 
@@ -71,7 +71,9 @@ The named-Navigator library below is the default routing implementation. A diffe
 
 `AppRouter` owns the existing entry decision in public `static String get initialRoute`; MyApp only passes `AppRouter.initialRoute` to MaterialApp. A root-only router returns `RoutesStrings.root`. Do not add a private forwarding getter or invent auth/onboarding policy. Selected alternative routers preserve their verified entry mechanism.
 
-A new route = a `RoutesStrings` constant + a `case` in `AppRouter.generateRoute`. `RoutesStrings` is a `sealed class` of static route constants — no private constructor (static-only classes are `sealed class X { ... }`, never `X._()`). **The `case` body is where `BlocProvider` lives** — NOT inside the screen widget:
+Direct initialization in `lib/main.dart` and `MyApp` in `lib/my_app.dart` follow the [startup/router contract](../flutter-core/references/core-contracts.md#core-api-alignment), including the initial-route getter while preserving target startup policy; do not create a production bootstrap helper.
+
+A new route = a `RoutesStrings` constant + a `case` in `AppRouter.generateRoute`. `RoutesStrings` is a `sealed class` of static route constants — no private constructor (static-only classes are `sealed class X { ... }`, never `X._()`). **The `case` body is where `BlocProvider` lives**, not inside the screen widget:
 
 ```dart
 case RoutesStrings.xScreen:
@@ -97,23 +99,8 @@ For screens needing multiple cubits, use `MultiBlocProvider` (mirror an existing
 
 To share one cubit across two navigated screens, pass the existing instance via route arguments and wrap the second screen's route in `BlocProvider.value(value: cubit, …)` — never create a second instance.
 
-The default `Navigation` part implements `Future<dynamic> pushNamed(String routeName, {Object? arguments})`, `Future<dynamic> pushReplacementNamed(String routeName, {Object? arguments})`, `Future<dynamic> pushNamedAndRemoveUntil(String routeName, RoutePredicate predicate, {Object? arguments})`, `void pop<T>([T? result])`, `void popUntil(RoutePredicate predicate)`, and `void popToRoot()`. Pushes, `popUntil` and `popToRoot` use `Navigator.of(this, rootNavigator: true)`; `pop<T>` uses `Navigator.pop(this, result)` so local pops retain their behavior. Forward arguments/predicates and return the push futures. Preserve additional working caller APIs where needed. Exercise nested/root routing, arguments and returned results with actual Navigators.
-
-**Navigation** goes through the `Navigation` extension: `context.pushNamed(...)`, `context.pushReplacementNamed(...)`, `context.pushNamedAndRemoveUntil(name, (_) => false)`, `context.pop()`, `context.popUntil(...)`, `context.popToRoot()` — never raw `Navigator.of(context)` calls.
+**Navigation** goes through the `Navigation` extension, never raw `Navigator.of(context)` calls. Its default part implements `Future<dynamic> pushNamed(String routeName, {Object? arguments})`, `Future<dynamic> pushReplacementNamed(String routeName, {Object? arguments})`, `Future<dynamic> pushNamedAndRemoveUntil(String routeName, RoutePredicate predicate, {Object? arguments})`, `void pop<T>([T? result])`, `void popUntil(RoutePredicate predicate)`, and `void popToRoot()`. Pushes, `popUntil` and `popToRoot` use `Navigator.of(this, rootNavigator: true)`; `pop<T>` uses `Navigator.pop(this, result)` so local pops retain their behavior. Forward arguments/predicates and return the push futures. Preserve additional working caller APIs where needed. Exercise nested/root routing, arguments and returned results with actual Navigators.
 
 ## Account roles
 
 In an app with `lib/feature/global/` plus one folder per account role, the `AppRole` enum, `AppRouter.homeFor`, post-login navigation, per-role nav bar shells and DI grouping follow [the account-role layout](../flutter-feature-structure/references/account-role-layout.md).
-
-## What NOT to do
-
-- Do not wrap the screen widget itself in `BlocProvider`. The provider lives in the `app_router.dart` route `case`.
-- Do not register a feature's types in `lib/core/di/injection.dart`, or a core service in a feature's injection file.
-- Do not import a feature from `core/` (other than the router), and do not give a core service a feature type as a dependency.
-- Do not use inferred `sl()` lookups, create another container or pass/store a container on registration functions, widgets or routers. Import the canonical global `sl`; never shadow it.
-- Do not add a feature's injection file without its line in `registerAppDependencies` and its types in `test/app_injection_test.dart`.
-- Do not import `routes_strings.dart` or `router_extensions.dart` directly — import `app_router.dart`.
-- Do not add a private constructor (`X._()`) to a static-only constants class (`EndPoints`, `RoutesStrings`, `AppFonts`, ...) to block instantiation — declare it `sealed class X` instead.
-- Do not create a second cubit instance for a screen that should share an existing one — pass it and use `BlocProvider.value`.
-
-Direct initialization in `lib/main.dart` and `MyApp` in `lib/my_app.dart` follow the [startup/router contract](../flutter-core/references/core-contracts.md#core-api-alignment), including the initial-route getter while preserving target startup policy; do not create a production bootstrap helper.

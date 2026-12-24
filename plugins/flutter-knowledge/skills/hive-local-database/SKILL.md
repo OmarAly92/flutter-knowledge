@@ -5,13 +5,13 @@ description: Use for Flutter local persistence, boxes, storage mapping, offline 
 
 # Local database (Hive)
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) before applying package-specific instructions. Keep its conventions and naming; adapt package-specific examples through the selected mechanics.
+For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
 
-Invoked by the `flutter-knowledge` skill (or directly via `/hive-local-database`) whenever a Hive-backed feature needs local persistence — use this skill when the project's local storage is Hive, and the `drift-local-database` skill when it is drift (check `pubspec.yaml`).
+Use this skill when the project's local storage is Hive, and `drift-local-database` when it is drift (check `pubspec.yaml`).
 
 **Follow the project first.** If the codebase already uses Hive with its own conventions, read an existing Hive feature and mirror it — names, box setup, mapping. Only depart from it where its shape is genuinely weak (storage types leaking above the data source, boxes opened mid-feature, no failure translation), and improve just that. The conventions below are the greenfield default when there is nothing to follow, and the yardstick for what "weak" means.
 
-Uses `hive_ce` + `hive_ce_flutter` (the maintained community fork — original `hive`/`hive_flutter` is abandoned; if a project already runs original `hive`, follow it rather than migrating it here). The layering is **Box → LocalDataSource → Repository → Cubit**, one direction only — there is no DAO layer (Hive has no generated accessor), so the LocalDataSource holds the box directly.
+Uses `hive_ce` + `hive_ce_flutter` (the maintained community fork; original `hive`/`hive_flutter` is abandoned, but if a project already runs it, follow it rather than migrating it here). Add them only for a feature that needs local storage. The layering is **Box → LocalDataSource → Repository → Cubit**, one direction only — there is no DAO layer (Hive has no generated accessor), so the LocalDataSource holds the box directly.
 
 ## The one rule that matters most
 
@@ -123,7 +123,7 @@ class BudgetLocalDataSourceImp implements BudgetLocalDataSource {
 }
 ```
 
-`box.watch()` emits a `BoxEvent` per change, not the list — so `watchX()` maps each event to a fresh full read (`asyncMap((_) => getX())`), returning `Stream<List<XModel>>` to match drift's `watchX()` contract. Reading a stored value back gives a `Map<dynamic, dynamic>`, so wrap it with `Map<String, dynamic>.from(...)` before handing it to `fromDB`. A write is an upsert on the same key (`box.put(id, ...)`), so re-caching a row never duplicates it.
+`box.watch()` emits a `BoxEvent` per change, not the list — so `watchX()` maps each event to a fresh full read (`asyncMap((_) => getX())`), returning `Stream<List<XModel>>`, never the raw `Stream<BoxEvent>`, to match drift's `watchX()` contract. Reading a stored value back gives a `Map<dynamic, dynamic>`, so wrap it with `Map<String, dynamic>.from(...)` before handing it to `fromDB`. A write is an upsert on the same key (`box.put(id, ...)`), so re-caching a row never duplicates it.
 
 **If the project stores a typed `@HiveType XHiveModel` instead of a map**: the box is `Box<XHiveModel>`, the LocalDataSource maps `XHiveModel` → `XModel` via `factory XModel.fromDB(XHiveModel e)` and `params` → `XHiveModel` on writes. Everything above is unchanged — the typed class stays behind the data source exactly as the map does.
 
@@ -187,14 +187,3 @@ FutureResult<GlobalResponse<List<XModel>>> getX(XParams params) async {
 
 - Caching methods are named `cacheX(...)` and upsert by key (`box.put(model.id, ...)`) so re-fetching a page never duplicates rows.
 - Plain remote-only features keep the existing shape: offline → `Result.failure(ServerFailure.noNetwork())`. Only use the hybrid pattern when the feature is actually meant to work offline.
-
-## What NOT to do
-
-- Do not let a stored `Map` or a `@HiveType XHiveModel` cross past the LocalDataSource — no `hive_ce` import, no `Box`, no stored type in a repository, cubit, or widget. Map to `XModel`/params at the data source.
-- Do not open a box inside a feature or data source. Boxes are opened once at bootstrap by `initHive()` and registered into the locator; features receive the injected `Box`.
-- Do not skip `handleLocalFailure()` / `handleLocalFailureSync()` on a box call — it is how Hive exceptions become `LocalFailure`, which is why nothing above the data source needs a local `try/catch`.
-- Do not give a local write Params class `toJson()` or blanket-nullable fields like an API model — expose `toDb()` and make fields required/nullable by what the write needs.
-- Do not have `watchX()` return the raw `Stream<BoxEvent>` — map each event to a full re-read so it yields `Stream<List<XModel>>`, matching the drift contract.
-- Do not use the hybrid offline-fallback pattern for ordinary remote features — offline still returns `ServerFailure.noNetwork()` unless the feature is explicitly meant to work offline. And in hybrid repositories, do not skip caching the remote response into local on success.
-- Do not add `hive_ce`/`hive_ce_flutter` for a feature that doesn't need local storage, and do not migrate a project that already runs original `hive` to `hive_ce` as part of a feature.
-- Do not override a project's existing, working Hive conventions just to match this skill — follow them, and improve only the genuinely weak parts (leaked storage types, boxes opened mid-feature, missing failure translation).

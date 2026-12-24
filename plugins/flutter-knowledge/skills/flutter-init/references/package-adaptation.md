@@ -4,7 +4,7 @@ Use the selected package and the real project APIs. Inspect installed versions a
 
 ## State management
 
-`flutter-state-management` owns naming, owner-held data, operation states, initial fetch and disposal. Keep those contracts for every backend. For `flutter_bloc` / `bloc`, use its Cubit reference. For Riverpod and Provider, read the concrete references linked by `flutter-state-management`. For GetX, MobX or another configured backend, choose the package mechanism that can expose that same owner and state contract. Keep the project's `XCubit`, `XState`, `...LoadingState` / `...SuccessState` / `...FailureState` names and file conventions; renaming the skill did not authorize renaming Dart types.
+`flutter-state-management` owns naming, owner-held data, operation states, initial fetch and disposal. Keep those contracts for every backend. For `flutter_bloc` / `bloc`, use its Cubit reference. For Riverpod and Provider, read the concrete references linked by `flutter-state-management`. For GetX, MobX or another configured backend, choose the package mechanism that can expose that same owner and state contract. Keep the project's `XCubit`, `XState`, `...LoadingState` / `...SuccessState` / `...FailureState` names and file conventions on every backend.
 
 An initial fetch belongs to owner creation (the Cubit constructor on the default stack). A backend's own creation/disposal hooks may implement that lifecycle; never move the fetch into the screen. Keep response data on the owner and success states payload-free. Do not substitute an async data container carrying the model as the public state. Controllers remain owned, prefilled and disposed by that owner. If a backend cannot satisfy this contract, identify the incompatibility before implementation.
 

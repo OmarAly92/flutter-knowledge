@@ -16,6 +16,10 @@ def authored_dart(path):
     return path.suffix == '.dart' and not path.name.endswith(GENERATED_SUFFIXES) and not path.is_symlink()
 
 
+def read_source(path):
+    return path.read_text(encoding='utf-8', errors='replace')
+
+
 def blank_span(mask, start, end):
     for index in range(start, end):
         if mask[index] not in '\r\n':
@@ -110,7 +114,7 @@ def project_sources(project):
     sources = []
     for path in sorted(library.rglob('*.dart')):
         if authored_dart(path):
-            text = path.read_text(encoding='utf-8')
+            text = read_source(path)
             code, strings = scan_dart(text)
             sources.append((path.relative_to(project).as_posix(), code, strings))
     return sources
