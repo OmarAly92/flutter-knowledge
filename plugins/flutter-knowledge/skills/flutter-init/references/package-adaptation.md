@@ -1,6 +1,6 @@
 # Package mechanics under fixed conventions
 
-Use the selected package and the real project APIs. Inspect installed versions and an equivalent implementation before writing code. The guidance below defines the integration contract; it does not supply unverified replacement API calls.
+Use the selected package and the real project APIs. Inspect the installed version with `package_source`, and an equivalent implementation in the project, before writing code. The guidance below defines the integration contract; it does not supply unverified replacement API calls.
 
 ## State management
 

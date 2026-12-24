@@ -79,7 +79,6 @@ void main() {
     double textScale = 1,
     Size size = goldenDesignSize,
     EdgeInsets safeArea = goldenDesignSafeArea,
-    Future<void> Function(XCubit cubit)? afterMount,
   }) async {
     final cubit = XCubit(repository);
     addTearDown(cubit.close);
@@ -92,7 +91,6 @@ void main() {
       textScale: textScale,
       size: size,
       safeArea: safeArea,
-      afterMount: afterMount == null ? null : () => afterMount(cubit),
     );
   }
 
@@ -145,16 +143,12 @@ void main() {
     when(
       () => repository.getX(),
     ).thenAnswer((_) async => Result.failure(ServerFailure.noNetwork()));
-    await golden(
-      tester,
-      'goldens/x_failure_dark_en.png',
-      afterMount: (cubit) => cubit.getX(),
-    );
+    await golden(tester, 'goldens/x_failure_dark_en.png');
   });
 }
 ```
 
-- **Loading** — a repository future that never completes; the harness pumps a fixed time, because `pumpAndSettle` times out on a spinner. **Failure** — `Result.failure(ServerFailure.noNetwork())`, fetched again in `afterMount` so the screen's listener sees it and its snackbar is in the golden. `Result` and `ServerFailure` are imported from where the project keeps them in `lib/core/data/error_handling/`.
+- **Loading** — a repository future that never completes; the harness pumps a fixed time, because `pumpAndSettle` times out on a spinner. **Failure** — `Result.failure(ServerFailure.noNetwork())`, which the Body shows. A failed action is a snackbar from the screen's listener, so its golden runs the action once the screen is mounted, through the harness's `afterMount: () => cubit.deleteX()`. `Result` and `ServerFailure` are imported from where the project keeps them in `lib/core/data/error_handling/`.
 - **Fixed data** — fixed dates and text, nothing from `DateTime.now()`, no network images (they render blank in tests).
 - A form the design shows filled in gets its cubit controllers filled before the capture (`cubit.emailController.text = …`).
 - `DarkSkin` stands for the skin the design is drawn in.

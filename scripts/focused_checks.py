@@ -21,7 +21,7 @@ SUITES = {
         'flutter_init_bootstrap', 'flutter_core', 'flutter_review', 'token_audit',
         'compare', 'design_cache', 'verification_runner', 'stage_usage',
         'golden_handoff', 'html_to_theme', 'layout_tree', 'benchmark_grade', 'core_references',
-        'stop_hook', 'generated_guard', 'running_app',
+        'stop_hook', 'generated_guard', 'package_guard', 'running_app',
     )
 }
 SUITES['calibration'] = SKILLS + 'visual-verification/tests/test_calibration.py'
@@ -89,11 +89,15 @@ def select(paths):
         ):
             manual.add('Run python3 tests/check_state_references.py with Flutter on PATH and cached recipe dependencies; '
                        'changed Dart recipes are not analyzed or exercised by this CI.')
+        real_app = path.startswith('tests/fixtures/running-app/') or path == 'tests/check_running_app.py'
+        if real_app or path.startswith('plugins/flutter-knowledge/mcp/'):
+            manual.add('Run python3 tests/check_running_app.py with Flutter and Node on PATH; '
+                       'this CI answers for the running app itself, so the Dart that the tools send to it is not compiled.')
         if path.startswith('.github/workflows/') or path in {
             'scripts/focused_checks.py', 'tests/test_focused_checks.py',
         } or name in DEPENDENCIES or (name.startswith('requirements') and name.endswith('.txt')):
             selected.update(SUITES)
-        elif core_reference:
+        elif core_reference or real_app:
             pass
         elif path in SUITES.values():
             selected.update(key for key, value in SUITES.items() if value == path)
@@ -108,7 +112,7 @@ def select(paths):
             selected.add('harness_compatibility')
             if path.startswith(('plugins/flutter-knowledge/hooks/', 'plugins/flutter-knowledge/mcp/',
                                 'plugins/flutter-knowledge/.claude-plugin/', 'plugins/flutter-knowledge/.codex-plugin/')):
-                selected.update({'stop_hook', 'generated_guard', 'running_app'})
+                selected.update({'stop_hook', 'generated_guard', 'package_guard', 'running_app'})
         elif path in {'benchmark/skill_selection.py', 'benchmark/selection_cases.json'}:
             selected.add('skill_selection')
         elif path.startswith('tests/fixtures/layout-tree/'):
@@ -203,7 +207,7 @@ def event_files():
 
 
 def require_runtimes(plan):
-    for suite, tools in {'stop_hook': ('node', 'git'), 'running_app': ('node', 'git'), 'generated_guard': ('node',)}.items():
+    for suite, tools in {'stop_hook': ('node', 'git'), 'running_app': ('node', 'git'), 'generated_guard': ('node',), 'package_guard': ('node',)}.items():
         for tool in tools:
             if suite in plan['suites'] and not shutil.which(tool):
                 raise RuntimeError(f'Required {tool} runtime is unavailable')

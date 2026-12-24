@@ -17,7 +17,8 @@ The Bloc API names in this section describe the default implementation. Another 
 
 - Screens are `StatelessWidget` and contain no `BlocProvider` — the provider is supplied by the route `case` in `app_router.dart`. The only reason to use `StatefulWidget` for a screen is when the widget itself owns a native resource a cubit can't hold (e.g., a `MapController`); a fetch in `initState` is not one, because the fetch belongs in the cubit constructor.
 - **The screen file is a thin shell, split from its content.** The `<Screen>` widget's only job is: wrap `BlocListener` (for one-off side effects — snackbars, navigation, dialogs) around an `AppScaffold` whose `body` is a separate `<Screen>Body` widget. All the actual display logic — `BlocBuilder`, layout, child widgets — lives in `<Screen>Body`, in its own file under the sibling `ui/widgets/` dir. This split is consistent across every screen: the body widget is always named `<Screen>Body` (e.g. `EditProfileBody`, `OrderHistoryBody`) — never named after its content (`EditProfileForm`, `OrderHistoryList`, ...).
-- `BlocListener` always lives in the `<Screen>` file, wrapping the `AppScaffold` — never inside the `Body` widget, and never omitted just because there's nothing to listen for yet. A listener that treats one failure differently branches on the data layer's named getter (`state.failure.isUnauthorized`), never by comparing `apiStatus` or `statusCode`.
+- `BlocListener` always lives in the `<Screen>` file, wrapping the `AppScaffold` — never inside the `Body` widget, and never omitted: a screen that only fetches has an empty one, `listener: (context, state) {}`, ready for its first action. A listener that treats one failure differently branches on the data layer's named getter (`state.failure.isUnauthorized`), never by comparing `apiStatus` or `statusCode`.
+- **A failure shows in one place, and the request decides which.** When a fetch fails (a GET for data the screen shows), the Body shows it where that data would be: `AppErrorWidget` with a retry and no snackbar, or the user reads the same message twice. When an action fails (a request that sends data, such as add, edit or delete), the listener shows a snackbar and the content stays: only a button that shows the action's loading rebuilds on that failure.
 - **The `<Screen>` also owns the `AppScaffold`/`GlobalAppbar`** — the `Scaffold` shell, its app bar, and its `body:` slot are all built once in the `<Screen>` file. `<Screen>Body` is only ever the *content* passed into that `body:` slot: it returns bare content (a `Column`, `ListView`, loading/error switch, ...), never its own `Scaffold`/`AppScaffold`/`GlobalAppbar`. Building a second scaffold or app bar inside the `Body` is a real bug, not a style nit — it means the app bar rebuilds on every state emit instead of staying put, and the screen effectively has two scaffolds.
 - **Every `BlocBuilder` declares `buildWhen`**, naming exactly the state types that should trigger a rebuild — a bare `BlocBuilder<XCubit, XState>` with no `buildWhen` rebuilds on every emit, including states this widget doesn't care about. `BlocListener` does not need a matching `listenWhen` by default — only add one if the listener would otherwise fire for states it shouldn't react to.
 
@@ -28,8 +29,8 @@ class XScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) => BlocListener<XCubit, XState>(
         listener: (context, state) {
-          if (state is GetXFailureState) {
-            context.showSnackBar(state.failure.message);
+          if (state is DeleteXFailureState) {
+            context.showErrorSnackBar(state.failure.message);
           }
         },
         child: AppScaffold(
@@ -51,7 +52,12 @@ class XBody extends StatelessWidget {
             current is GetXLoadingState ||
             current is GetXSuccessState ||
             current is GetXFailureState,
-        builder: (context, state) => ...,   // bare content — no Scaffold/AppScaffold/GlobalAppbar here
+        builder: (context, state) => switch (state) {   // bare content — no Scaffold/AppScaffold/GlobalAppbar here
+          GetXSuccessState() => const XList(),
+          GetXFailureState(:final failure) =>
+            AppErrorWidget(message: failure.message, onRetry: context.read<XCubit>().getX),
+          _ => const AppLoader(),
+        },
       );
 }
 ```
@@ -74,7 +80,7 @@ Splitting into a file is for genuine sections — a form, a card, a list item, a
 
 **Static-only helper classes** (`EndPoints`, `RoutesStrings`, `AppFonts`, `AppAssets`, and similar constants holders) are declared `sealed class X { ... }` — never add a private constructor (`X._()`) to block instantiation; `sealed` already prevents it.
 
-**Snackbars**: show them through the `BuildContext` extension in `lib/core/helpers/extensions/snackbar_extensions.dart` — `context.showSnackBar(message)` for notices, `context.showErrorSnackBar(message)` for failures — never call `ScaffoldMessenger.of(context).showSnackBar(...)` directly in feature code. Mirror whatever extension name the project already uses if it differs.
+**Snackbars**: show them through the `BuildContext` extension in `lib/core/helpers/extensions/snackbar_extensions.dart` — `context.showSnackBar(message)` for notices, `context.showErrorSnackBar(message)` for failed actions — never call `ScaffoldMessenger.of(context).showSnackBar(...)` directly in feature code. Mirror whatever extension name the project already uses if it differs.
 
 **Field actions**: `AppTextField.textInputAction` is a required constructor argument; every caller passes it: `TextInputAction.next` between fields, `TextInputAction.done` on the last, and `TextInputAction.newline` in a multi-line field, where either of the others takes over the Return key and the user can't start a new line. If the project's `AppTextField` has no `textInputAction` parameter, or has it as optional, make it a required `final TextInputAction textInputAction;`, pass it to the inner text field, and update every existing caller in the same change — this core change is part of the task, not optional. Never leave a field without it because the wrapper lacks it.
 
@@ -100,7 +106,7 @@ When the task gives a design but no API, endpoint or data contract for a screen,
 - `GlobalAppbar(...)` instead of `AppBar(...)` — has `.main` / `.sub` named constructors
 - `VerticalSpace(n)` / `HorizontalSpace(n)` instead of `SizedBox(height:/width:)` for spacing; sliver variants `SliverVerticalSpace` / `SliverHorizontalSpace`. Prefer spacing widgets over `Padding` wrappers between `Column`/`Row` children.
 - `PrimaryButton(...)` (with `.expand`) and `SecondaryButton(...)` for buttons; `AppTextField(...)` for inputs
-- `AppLoader(...)` for loading states; `AppErrorWidget(...)` for failure states
+- `AppLoader(...)` for loading states; `AppErrorWidget(...)` for failure states. Then see [each of them](../flutter-knowledge/references/dart-mcp.md#the-states-of-a-screen) in the running app
 - `AppNetworkImage(...)`, `AppSvgImage(...)`, `AppAssetsImage(...)` for images
 - `AppContainer(...)`, `AppDivider(...)`, `AppShimmer(...)`, `AppListTile(...)`, `AppDropDown(...)`, `AppInkWell(...)`, `AppRefreshIndicator(...)`, `AppDialog(...)`, `LabeledContainer(...)`, `HorizontalPadding(...)` as needed
 - Core widgets are grouped by role (`animation/`, `buttons/`, `inputs/`, `text/`, `layout/`, `sheets/`, `feedback/`, `errors/`, `images/`, `indicators/`, …) — check the folder for what you need (`AppAnimate`, `TapBounceEffect`, `PaginationWidget`, `BottomSheetContainer`, …) before writing a new widget. Animation timing (durations, curves, springs, stagger delays) comes from `context.tokens.motion` — invoke the `flutter-app-theme` skill before writing an animation.

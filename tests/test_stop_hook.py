@@ -274,6 +274,7 @@ class StopHookTests(unittest.TestCase):
             'text_input_action': (self.FORM, 'final field = AppTextField(controller: name);\n'),
             'screenutil_import': (self.FORM, "import 'package:flutter_screenutil/flutter_screenutil.dart';\n"),
             'static_constructor': ('lib/core/helpers/x_strings.dart', "class XStrings {\n  XStrings._();\n  static const String a = 'a';\n}\n"),
+            'fetch_failure_snackbar': (self.FORM, 'void listen() {\n  if (state is GetHomeFailureState) context.showErrorSnackBar(state.failure.message);\n}\n'),
             'untyped_locator': ('lib/feature/home/home_injection.dart', 'void registerHome() => sl.registerFactory<XCubit>(() => XCubit(sl()));\n'),
             'token': (self.FORM, 'final padding = EdgeInsets.all(16);\n'),
             'print': (self.FORM, 'void show() => print(name);\n'),

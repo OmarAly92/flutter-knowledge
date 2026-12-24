@@ -17,14 +17,15 @@ Select the applicable route in [task workflows](references/workflows.md) before 
 
 Users describe outcomes; they do not need to know skill names or slash commands. For requests such as "the login UI changed; update it", use the workflow's [natural-language design updates](references/design-work.md#natural-language-design-updates) to resolve the source and existing screen, preserve behavior, select the needed skills and verify the result. Ask only for information that cannot be resolved reliably from the request and project.
 
-**When the session has the `flutter` MCP tools, start with them for what they cover.** One call answers what would otherwise take several searches or a guess:
+**The `flutter` MCP tools come first for the jobs below.** One call answers what would otherwise take several searches, a guess or a question to the user:
 
-- `package_source` for how classes and functions of a package or of Flutter work, several in one call, instead of a guess or the files in the pub cache;
-- `get_runtime_errors` when the running app shows something wrong, and `widget_inspector` for the file and line behind something on its screen;
-- `hot_reload` to see a finished batch of edits in the app the user runs, then fix the errors it reports; never launch an app yourself;
+- `package_source` for everything about a package or Flutter itself: how its classes and functions work, its README, versions, requirements and changes. Don't list or open package files by hand.
+- `get_runtime_errors` when the running app shows something wrong, `http_requests` for what the server really answered, and `widget_inspector` for the file and line behind something on the screen.
+- `hot_reload` after a finished batch of edits in an app the user runs, then `drive_app` to open the screen you changed and use it. Repeat a reported bug with `drive_app` before you fix it, and take the same steps after. Never launch an app yourself.
+- One `states` step in `drive_app` for every screen you built or changed that shows what a request brings: `states /trips: tap Trips` shows it loading, empty, failed and offline. Its replies are made up, only to see how the UI looks: never take them for what the server sends.
 - `pub_dev_search` to find a package.
 
-The project's own code is quicker to search with grep. [Dart MCP tools](references/dart-mcp.md) has what they cannot see and what to do without them. Where other installed Flutter skill plugins differ, these conventions win.
+The project's own code is quicker to search with grep. [Dart MCP tools](references/dart-mcp.md) has what they cannot see and what to do in an agent without them. Where other installed Flutter skill plugins differ, these conventions win.
 
 ## Hard rules (always on)
 

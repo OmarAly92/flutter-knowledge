@@ -28,6 +28,10 @@ CI has no Flutter, so it can't compile Dart. When it prints
   `--out <new-or-empty-directory>` keeps the fixture and its log.
 - `python3 tests/check_state_references.py` for the state recipes (Dart 3.9+).
   `--riverpod-version 2.6.1` covers the older API, and `--fetch` works the same way.
+- `python3 tests/check_running_app.py` for the MCP server. It runs a small app on
+  Flutter's test device and uses the tools on it, in about three minutes. The server
+  sends Dart code to the app and to `dio`, and only a real app compiles it. `--fetch`
+  downloads `dio` when the pub cache has none.
 
 ## Change a skill
 
@@ -104,10 +108,16 @@ ignores.
   `tests/test_harness_compatibility.py` fails when a half comes close to the limit.
 - Codex uses the hooks in its own manifest instead of `hooks/hooks.json`, so
   declare a new hook in both.
-- Claude Code and Codex also get `hooks/dart-stop-check.mjs` (`Stop`) and
+- Claude Code and Codex also get `hooks/dart-stop-check.mjs` (`Stop`),
   `hooks/guard-generated-dart.mjs` (`PreToolUse`, and `PostToolUse` for shell
-  commands in Claude Code). OpenCode and Pi have no equivalent. A hook that can't
-  run must stay silent and let the agent go on: it runs in other people's projects.
+  commands in Claude Code) and `hooks/guard-package-files.mjs` (`PreToolUse`).
+  OpenCode and Pi have no equivalent. A hook that can't run must stay silent and
+  let the agent go on: it runs in other people's projects.
+- `hooks/guard-package-files.mjs` sends the agent to `package_source` only while a
+  server for that project is running, which the server records in the temporary
+  folder, and lets a repeated call through, so an agent without the tool is never
+  stuck. In Claude Code the `if` of each handler keeps it from starting for other
+  commands.
 - The MCP server in `plugins/flutter-knowledge/mcp/` is declared in the Claude Code
   manifest, the Codex manifest and the OpenCode plugin. Both manifests hold it
   inline, because Codex also reads a `.mcp.json` at the plugin root and doesn't fill

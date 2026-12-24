@@ -21,6 +21,6 @@ Use the existing motion tokens and animation wrappers. Keep static animation sub
 
 ## Diagnose before restructuring
 
-Measure frame work, rebuilds and memory in profile mode when app execution is authorized. Compare the same device, data and interaction before/after. Do not declare a measured improvement from debug timings or guess the bottleneck from code length. When profiling is unavailable, distinguish the structural improvement from an unmeasured speed claim. [Flutter performance guidance](https://docs.flutter.dev/perf/best-practices), [rendering measurements](https://docs.flutter.dev/perf/rendering-performance).
+Measure frame work, rebuilds and memory in profile mode when app execution is authorized. Compare the same device, data and interaction before/after. In the debug app the user runs, `drive_app` with `rebuilds` counts how often each widget is rebuilt during its steps. Do not declare a measured improvement from debug timings or guess the bottleneck from code length. When profiling is unavailable, distinguish the structural improvement from an unmeasured speed claim. [Flutter performance guidance](https://docs.flutter.dev/perf/best-practices), [rendering measurements](https://docs.flutter.dev/perf/rendering-performance).
 
 Check that optimization preserves large text, RTL, semantics and the intended layout. Use the responsive/accessibility skills where those responsibilities intersect.

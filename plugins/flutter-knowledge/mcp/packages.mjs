@@ -1,177 +1,28 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, relative, sep } from 'node:path';
+import { join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { WINDOWS, folderAbove, packageConfig } from './project.mjs';
+import { TYPE, declaredNames, functionSource, headerOf, memberSource, outline } from './dart-source.mjs';
+import { WINDOWS, folderAbove, packageConfig, pathInside } from './project.mjs';
 
-const TYPE = '(?:(?:abstract|base|final|interface|sealed|mixin)\\s+)*(?:class|mixin|enum|extension\\s+type(?:\\s+const)?|extension|typedef)\\s+';
-const NOT_A_FUNCTION = new RegExp(`^(?:@\\S+ )*(?:${TYPE}|(?:import|export|part|library)\\b)`);
-const SEVERAL = /^\s*[\w$.]+(?:\s*,\s*[\w$.]+)+\s*$/;
+const SEVERAL = /^\s*[\w$./:@-]+(?:\s*,\s*[\w$./:@-]+)+\s*$/;
+const FILE = /^(.+\.(\w+)|LICENSE)(?::(\d+)(?:-(\d+))?)?$/;
+const FILE_TYPES = /^(?:dart|md|ya?ml|json|txt|xml|gradle|kts?|java|swift|mm?|h|podspec|plist|html)$/;
 const LIMIT = 6000;
 const TOTAL = 12000;
-const SHORT = 4000;
+const MANY_FILES = 400;
 
-function blank(text) {
-  return text.replace(/[^\n]/g, ' ');
-}
-
-function readString(source, start) {
-  const raw = source[start - 1] === 'r' && !/\w/.test(source[start - 2] ?? '');
-  const quote = source.startsWith(source[start].repeat(3), start) ? source[start].repeat(3) : source[start];
-  let at = start + quote.length;
-  while (at < source.length && !source.startsWith(quote, at)) {
-    if (!raw && source[at] === '\\') at += 2;
-    else if (!raw && source.startsWith('${', at)) at = closing(source, at + 1);
-    else if (quote.length === 1 && source[at] === '\n') return at;
-    else at += 1;
-  }
-  return at + quote.length;
-}
-
-function readComment(source, start) {
-  if (source[start + 1] === '/') {
-    const end = source.indexOf('\n', start);
-    return end < 0 ? source.length : end;
-  }
-  let depth = 0;
-  for (let at = start; at < source.length; at++) {
-    if (source.startsWith('/*', at)) depth += 1;
-    else if (source.startsWith('*/', at) && --depth === 0) return at + 2;
-  }
-  return source.length;
-}
-
-function skipToken(source, at) {
-  if (source[at] === "'" || source[at] === '"') return { end: readString(source, at), string: true };
-  if (source[at] === '/' && (source[at + 1] === '/' || source[at + 1] === '*')) return { end: readComment(source, at) };
-  return null;
-}
-
-function closing(source, open) {
-  let depth = 0;
-  for (let at = open; at < source.length; ) {
-    const token = skipToken(source, at);
-    if (token) {
-      at = token.end;
-      continue;
-    }
-    if ('([{'.includes(source[at])) depth += 1;
-    else if (')]}'.includes(source[at]) && --depth === 0) return at + 1;
-    at += 1;
-  }
-  return source.length;
-}
-
-function mask(source) {
-  let code = '';
-  let plain = '';
-  for (let at = 0; at < source.length; ) {
-    const token = skipToken(source, at);
-    const end = token?.end ?? at + 1;
-    const text = source.slice(at, end);
-    code += token && !token.string ? blank(text) : text;
-    plain += token ? blank(text) : text;
-    at = end;
-  }
-  return { code, plain };
-}
-
-function membersOf(plain, start, end) {
-  const members = [];
-  let from = start;
-  let cut = 0;
-  let assigned = false;
-  const finish = (at) => {
-    members.push({ from, cut: cut || at, end: at });
-    from = at + 1;
-    cut = 0;
-    assigned = false;
-  };
-  for (let at = start; at < end; at++) {
-    const char = plain[at];
-    if ('([{'.includes(char)) {
-      const body = char === '{' && !assigned;
-      if (body) cut ||= at;
-      at = closing(plain, at) - 1;
-      if (body) finish(at);
-    } else if (char === ';') {
-      finish(at);
-    } else if ((char === '=' && !/operator\s*[^\s\w]*$/.test(plain.slice(from, at))) || (char === ':' && plain.slice(from, at).includes('('))) {
-      cut ||= at;
-      assigned ||= char === '=';
-    }
-  }
-  return members;
-}
-
-function oneLine(text) {
-  return text.replace(/\s+/g, ' ').replace(/([([{]) /g, '$1').replace(/,? ([)\]}])/g, '$1').trim();
-}
-
-function nameOf(signature) {
-  const head = signature.replace(/@\w+(?:\([^)]*\))?/g, '').trim().replace(/^\([^)]*\)\??/, '').split('(')[0];
-  return /(operator\s*\S+|[\w$.]+)\s*(?:<.*>)?\s*$/.exec(head.trim())?.[1] ?? '';
-}
-
-function docsAbove(source, at) {
-  const lines = source.slice(0, at).split('\n').slice(0, -1);
-  const docs = [];
-  while (/^\s*(?:\/\/\/|@)/.test(lines.at(-1) ?? '')) docs.unshift(lines.pop().trim());
-  return docs.filter((line) => line.startsWith('///')).map((line) => line.slice(3).trim());
-}
-
-function enumValues(plain, open, end) {
-  const names = [];
-  let at = open;
-  for (; at < end && plain[at] !== ';'; at++) {
-    const value = /^[\w$]+/.exec(plain.slice(at, at + 200));
-    if (value) {
-      names.push(value[0]);
-      at += value[0].length;
-      while (at < end && !',;'.includes(plain[at])) at = '([{<'.includes(plain[at]) && plain[at] !== '<' ? closing(plain, at) : at + 1;
-      if (plain[at] === ';') break;
-    }
-  }
-  return { names, rest: Math.min(at + 1, end) };
-}
-
-function outline(source, start) {
-  const { code, plain } = mask(source);
-  const brace = plain.indexOf('{', start);
-  const semicolon = plain.indexOf(';', start);
-  const docs = docsAbove(source, start);
-  const about = docs.slice(0, docs.includes('') ? docs.indexOf('') : docs.length).join(' ').replace(/\{@[^}]*\}\s*/g, '').slice(0, 300);
-  if (brace < 0 || (semicolon >= 0 && semicolon < brace)) return [about, oneLine(code.slice(start, semicolon + 1))];
-  const end = closing(plain, brace) - 1;
-  const whole = code.slice(start, end + 1).split('\n').filter((line) => line.trim()).map((line) => line.trimEnd()).join('\n');
-  if (whole.length <= SHORT) return [about, whole];
-  const header = oneLine(code.slice(start, brace));
-  const values = /^enum\b/.test(header) ? enumValues(plain, brace + 1, end) : { names: [], rest: brace + 1 };
-  const members = membersOf(plain, values.rest, end)
-    .map(({ from, cut }) => oneLine(code.slice(from, cut)).replace(/ (?:async|sync)\*?$/, ''))
-    .filter((signature) => signature && !/(?:^| )@override\b/.test(signature) && !/(?:^|\.)_/.test(nameOf(signature)));
-  return [about, header, ...(values.names.length ? [`  ${values.names.join(', ')}`] : []), ...members.map((member) => `  ${member}`)];
-}
-
-function headerOf(source, start) {
-  const { code, plain } = mask(source);
-  return oneLine(code.slice(start, start + plain.slice(start).search(/[{;]/)));
-}
-
-function memberSource(source, start, member) {
-  const { code, plain } = mask(source);
-  const brace = plain.indexOf('{', start);
-  if (brace < 0) return [];
-  return membersOf(plain, brace + 1, closing(plain, brace) - 1)
-    .filter(({ from, cut }) => nameOf(oneLine(code.slice(from, cut))).split('.').at(-1) === member)
-    .map(({ from, end }) => source.slice(from, end + 1).trim());
-}
-
-function dartFiles(folder) {
-  return readdirSync(folder, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.dart'))
-    .map((entry) => join(entry.parentPath ?? entry.path, entry.name))
+function filesIn(folder, part, extension) {
+  const start = join(folder, part);
+  if (!existsSync(start)) return [];
+  return readdirSync(start, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(extension))
+    .map((entry) => relative(folder, join(entry.parentPath ?? entry.path, entry.name)).split(sep).join('/'))
     .sort((a, b) => a.length - b.length);
+}
+
+function load(folder, paths) {
+  return paths.filter((path) => existsSync(join(folder, path))).map((path) => ({ path, source: readFileSync(join(folder, path), 'utf8') }));
 }
 
 function compareVersions(a, b) {
@@ -197,16 +48,20 @@ function versionIn(folder, file, name) {
   return [...readFileSync(join(folder, file), 'utf8').matchAll(entry)].at(-1)?.[1].trim();
 }
 
-function packageFolder(root, name) {
-  const config = packageConfig(root);
-  const entry = config?.packages.find((item) => item.name === name);
-  if (entry) return { folder: fileURLToPath(new URL(entry.rootUri.replace(/\/?$/, '/'), pathToFileURL(config.file))), note: '' };
+function cachedVersions(name) {
   const cache = process.env.PUB_CACHE || (WINDOWS ? join(process.env.LOCALAPPDATA ?? homedir(), 'Pub', 'Cache') : join(homedir(), '.pub-cache'));
   const hosted = join(cache, 'hosted', 'pub.dev');
   const versions = (existsSync(hosted) ? readdirSync(hosted) : [])
     .filter((copy) => copy.slice(0, copy.search(/-\d/)) === name)
     .map((copy) => copy.slice(name.length + 1))
     .sort((a, b) => b.includes('-') - a.includes('-') || compareVersions(a, b));
+  return { versions, folderOf: (version) => join(hosted, `${name}-${version}`) };
+}
+
+function packageFolder(root, config, name) {
+  const entry = config?.packages.find((item) => item.name === name);
+  if (entry) return { folder: resolve(fileURLToPath(new URL(entry.rootUri, pathToFileURL(config.file)))), note: '' };
+  const { versions, folderOf } = cachedVersions(name);
   if (versions.length === 0) return null;
   const asked = versionIn(root, 'pubspec.yaml', name);
   const locked = versionIn(folderAbove(root, 'pubspec.lock'), 'pubspec.lock', name);
@@ -215,81 +70,177 @@ function packageFolder(root, name) {
   const limit = !asked ? '' : allowed.length > 0 ? ` that ${asked} allows` : `, which ${asked} in pubspec.yaml does not allow`;
   const choice = version === locked ? 'the version in pubspec.lock' : `the newest in the pub cache${limit}`;
   const missing = asked || locked ? '`flutter pub get` has not fetched it yet' : 'not a dependency of this project yet';
-  return { folder: join(hosted, `${name}-${version}`), note: ` (${choice}; ${config ? missing : 'this project has not run `flutter pub get`'})` };
+  return { folder: folderOf(version), note: ` (${choice}; ${config ? missing : 'this project has not run `flutter pub get`'})` };
 }
 
-function functionSource(source, name) {
-  const { code, plain } = mask(source);
-  return membersOf(plain, 0, plain.length)
-    .filter(({ from, cut }) => {
-      const signature = oneLine(code.slice(from, cut));
-      return nameOf(signature) === name && !NOT_A_FUNCTION.test(signature);
-    })
-    .map(({ from, end }) => {
-      const text = source.slice(from, end + 1);
-      const skipped = /^(?:[ \t]*(?:\/\/(?!\/).*)?\n)*/.exec(text)[0];
-      const line = source.slice(0, from + skipped.length).split('\n').length;
-      return { line, text: text.slice(skipped.length).trim() };
-    });
+function pubspecIn(folder) {
+  const [{ source: pubspec = '' } = {}] = load(folder, ['pubspec.yaml']);
+  const field = (name) => {
+    const [, value = ''] = new RegExp(`^${name}:[ \\t]*(?:[>|][+-]?(?=[ \\t]*\\r?\\n))?(.*(?:\\r?\\n[ \\t]+\\S.*)*)`, 'm').exec(pubspec) ?? [];
+    return value.replace(/\s+/g, ' ').trim().replace(/^(["'])(.*?)\1.*$/, '$2');
+  };
+  const environment = /^environment:[ \t]*\r?\n((?:[ \t]+.*\r?\n?)+)/m.exec(pubspec)?.[1] ?? '';
+  const needs = [['sdk', 'Dart'], ['flutter', 'Flutter']].flatMap(([key, label]) => {
+    const version = new RegExp(`^[ \\t]+${key}:[ \\t]*["']?([^"'#\\r\\n]+)`, 'm').exec(environment)?.[1].trim();
+    return version ? [`${label} ${version}`] : [];
+  });
+  return { version: field('version').split(' ')[0], description: field('description'), needs: needs.join(', ') };
 }
 
-function shorten(text, rest) {
-  return text.length <= LIMIT ? text : `${text.slice(0, text.lastIndexOf('\n', LIMIT))}\n…cut here. ${rest}`;
+function publicNames(name, library) {
+  const files = new Map(library.map((file) => [file.path, file.source]));
+  const scopes = new Map();
+  const scopeOf = (path) => {
+    if (scopes.has(path)) return scopes.get(path);
+    const source = files.get(path) ?? '';
+    const names = new Set(declaredNames(source));
+    scopes.set(path, names);
+    for (const [, uri, combinators] of source.matchAll(/^(?:export|part)\s+['"]([^'"]+)['"]([^;]*);/gm)) {
+      const target = uri.startsWith(`package:${name}/`) ? `lib/${uri.slice(name.length + 9)}` : posix.join(posix.dirname(path), uri);
+      const limits = [...combinators.matchAll(/\b(show|hide)\s+([\w$]+(?:\s*,\s*[\w$]+)*)/g)].map(([, kind, list]) => ({ show: kind === 'show', list: list.split(/\s*,\s*/) }));
+      [...scopeOf(target)].filter((item) => limits.every(({ show, list }) => list.includes(item) === show)).forEach((item) => names.add(item));
+    }
+    return names;
+  };
+  return [...new Set(library.filter(({ path }) => /^lib\/[^/]+$/.test(path)).flatMap(({ path }) => [...scopeOf(path)]))];
 }
 
-function lookUp(files, find) {
+function newestChange(folder) {
+  const [{ source = '' } = {}] = load(folder, ['CHANGELOG.md']);
+  const [, level, title, rest] = /^(#+)[ \t]*(.*\d+\.\d+.*)\n([\s\S]*)/m.exec(source) ?? [];
+  if (!title) return '';
+  const next = rest.search(new RegExp(`^#{1,${level.length}}[ \\t]`, 'm'));
+  const body = (next < 0 ? rest : rest.slice(0, next)).replace(/\]\([^)]*\)/g, ']').replace(/\s+/g, ' ').trim();
+  return `${title.replace(/[[\]]/g, '').trim()} ${body.length > 700 ? `${body.slice(0, 700)}…` : body}`;
+}
+
+function listed(names, length) {
+  const shown = [];
+  while (shown.length < names.length && shown.join(', ').length < length) shown.push(names[shown.length]);
+  return `${shown.join(', ')}${shown.length < names.length ? ` and ${names.length - shown.length} more` : ''}`;
+}
+
+function otherVersions(name, { version, needs }) {
+  const { versions, folderOf } = cachedVersions(name);
+  const groups = [];
+  for (const item of versions.filter((other) => other !== version).sort((a, b) => compareVersions(b, a)).slice(0, 6)) {
+    const asked = pubspecIn(folderOf(item)).needs;
+    if (groups.at(-1)?.needs === asked) groups.at(-1).items.push(item);
+    else groups.push({ needs: asked, items: [item] });
+  }
+  return groups.map((group) => `${group.items.join(', ')} (${group.needs === needs ? 'same needs' : `needs ${group.needs}`})`).join('; ');
+}
+
+function overview(name, folder, config, library) {
+  const pubspec = pubspecIn(folder);
+  const others = otherVersions(name, pubspec);
+  const project = [['Dart', config?.generatorVersion], ['Flutter', config?.flutterVersion]].flatMap(([label, own]) => (own ? [`${label} ${own}`] : []));
+  const names = library.length > MANY_FILES ? [] : publicNames(name, library);
+  const change = newestChange(folder);
+  const example = filesIn(folder, 'example', '.dart').find((path) => path.endsWith('main.dart')) ?? filesIn(folder, 'example', '.dart')[0];
+  const files = ['README.md', 'MIGRATION.md', 'CHANGELOG.md', example, `lib/${name}.dart`].filter((path) => path && existsSync(join(folder, path)));
+  return [
+    pubspec.description.slice(0, 300),
+    [pubspec.needs && `Needs ${pubspec.needs}.`, project.length > 0 && `This project has ${project.join(', ')}.`].filter(Boolean).join(' '),
+    others && `Also in the pub cache: ${others}.`,
+    names.length > 0 ? `Declares ${listed(names, 1500)}.` : library.length > 0 && 'It declares too much to list: `find` a class or function by its name.',
+    change && `Newest changes: ${change}`,
+    files.length > 0 && `\`find\` also reads a file, such as ${files.join(', ').replace(/, ([^,]*)$/, ' or $1')}.`,
+  ].filter(Boolean).join('\n');
+}
+
+function cut(text, rest) {
+  if (text.length <= LIMIT) return text;
+  const shown = text.slice(0, Math.max(text.lastIndexOf('\n', LIMIT), 0) || LIMIT);
+  return `${shown}\n…cut here. ${rest(shown.split('\n').length)}`;
+}
+
+function pieceAt(path, { line, text }) {
+  return cut(`${path}:${line}\n${text}`, (shown) => `Go on with ${path}:${line + shown - 1}.`);
+}
+
+function filePart(folder, library, find) {
+  const [, path, type, from, to] = FILE.exec(find) ?? [];
+  if (!path) return null;
+  const inside = pathInside(folder, join(folder, path));
+  const exists = inside && statSync(join(folder, inside), { throwIfNoEntry: false })?.isFile();
+  const [match, another] = exists ? [inside] : library.map((file) => file.path).filter((file) => file.endsWith(`/${path}`));
+  if (!match || another) {
+    return FILE_TYPES.test(type) ? `It has no file ${path}. Its files under lib/ are ${listed(library.map((file) => file.path), 1500)}.` : null;
+  }
+  const lines = readFileSync(join(folder, match), 'utf8').trimEnd().split('\n');
+  const start = Number(from ?? 1);
+  const end = Math.min(Number(to ?? lines.length), lines.length);
+  const range = from ? `:${start}-${end}` : '';
+  return cut(`${match}${range}\n${lines.slice(start - 1, end).join('\n')}`, (shown) => `Go on with ${match}:${start + shown - 1}.`);
+}
+
+function linesWith(files, find) {
+  return files.flatMap(({ path, source }) =>
+    source.includes(find) ? source.split('\n').flatMap((text, index) => (text.includes(find) ? [`${path}:${index + 1} ${text.trim().slice(0, 160)}`] : [])) : [],
+  );
+}
+
+function lookUp(folder, library, find) {
   const [name, member] = find.split('.');
   const word = /^[\w$]+$/.test(name) && `${name.replaceAll('$', '\\$')}(?![\\w$])`;
   const type = word && new RegExp(`^${TYPE}${word}`, 'm');
   const start = word && !member && new RegExp(`^[\\w@(].*(?<![\\w$])${word}`, 'm');
-  const lines = [];
   let parent = '';
   let declared = '';
-  for (const { path, source } of files) {
+  for (const { path, source } of library) {
     if (!source.includes(name)) continue;
     const match = type && type.exec(source);
+    if (match && member) {
+      const pieces = memberSource(source, match.index, member);
+      if (pieces.length > 0) return pieces.map((found) => pieceAt(path, found)).join('\n');
+    } else if (match) {
+      const line = source.slice(0, match.index).split('\n').length;
+      return cut(`${path}:${line}\n${outline(source, match.index).filter(Boolean).join('\n')}`, () => `Ask for one member as ${name}.<member>.`);
+    }
     if (match) {
       const line = source.slice(0, match.index).split('\n').length;
-      const text = member ? memberSource(source, match.index, member) : outline(source, match.index);
-      const rest = member ? 'The rest is in that file.' : `Ask for one member as ${name}.<member>.`;
-      if (text.length > 0) return shorten(`${path}:${line}\n${text.filter(Boolean).join('\n')}`, rest);
       parent ||= `${name} declares no ${member} itself. It may come from a supertype: ${path}:${line} ${headerOf(source, match.index)}`;
     }
     if (!declared && start && start.test(source)) {
       const [found] = functionSource(source, name);
-      if (found) declared = shorten(`${path}:${found.line}\n${found.text}`, 'The rest is in that file.');
+      if (found) declared = pieceAt(path, found);
     }
-    source.split('\n').forEach((text, index) => {
-      if (text.includes(find)) lines.push(`${path}:${index + 1} ${text.trim().slice(0, 160)}`);
-    });
   }
   if (parent || declared) return parent || declared;
+  const guides = () => load(folder, ['README.md', 'MIGRATION.md', 'CHANGELOG.md', ...filesIn(folder, 'example', '.dart')]);
+  const found = linesWith(library, find);
+  const lines = found.length > 0 ? found : linesWith(guides(), find);
   if (lines.length === 0) return `Nothing in it contains "${find}".`;
   const more = lines.length > 30 ? [`…and ${lines.length - 30} more lines.`] : [];
   return [...lines.slice(0, 30), ...more].join('\n');
 }
 
+function titleOf(root, name, config, { folder, note }) {
+  const sdk = config?.flutterRoot && pathInside(fileURLToPath(config.flutterRoot), folder);
+  const version = sdk ? config.flutterVersion : pubspecIn(folder).version;
+  const fetched = sdk || /[\\/](?:hosted|git)[\\/]/.test(folder);
+  return `${name}${version ? ` ${version}` : ''}${note}${fetched ? '' : `, in ${folder}`}`;
+}
+
 export function packageSource(root, name, find) {
-  const found = packageFolder(root, name);
+  const config = packageConfig(root);
+  const found = packageFolder(root, config, name);
   if (!found) return `Neither this project nor the pub cache has a package named ${name}. It can be read once \`flutter pub get\` has fetched it.`;
-  const { folder, note } = found;
-  const lib = join(folder, 'lib');
-  const pubspec = join(folder, 'pubspec.yaml');
-  const version = existsSync(pubspec) ? /^version:\s*["']?([^\s"']+)/m.exec(readFileSync(pubspec, 'utf8'))?.[1] : undefined;
-  const files = (existsSync(lib) ? dartFiles(lib) : []).map((file) => ({
-    path: relative(folder, file).split(sep).join('/'),
-    source: readFileSync(file, 'utf8'),
-  }));
-  const wanted = SEVERAL.test(find) ? [...new Set(find.split(',').map((item) => item.trim()))] : [find];
+  const { folder } = found;
+  const library = load(folder, filesIn(folder, 'lib', '.dart'));
+  const title = titleOf(root, name, config, found);
+  if (!find?.trim()) return `${title}\n${overview(name, folder, config, library)}`;
+  const wanted = SEVERAL.test(find) ? [...new Set(find.split(',').map((item) => item.trim()))] : [find.trim()];
   const answers = [];
   const left = [];
   for (const item of wanted) {
-    const answer = lookUp(files, item);
+    const answer = filePart(folder, library, item) ?? lookUp(folder, library, item);
     if (answers.length > 0 && answers.join('').length + answer.length > TOTAL) left.push(item);
     else answers.push(answer);
   }
   if (left.length > 0) answers.push(`Too long to add here, so ask for these next: ${left.join(', ')}.`);
-  return `${name}${version && version !== '0.0.0' ? ` ${version}` : ''}${note}, in ${folder}\n${answers.join('\n\n')}`;
+  return `${title}\n${answers.join('\n\n')}`;
 }
 
 export function packageList(answer) {

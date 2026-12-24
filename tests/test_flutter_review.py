@@ -535,8 +535,10 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
 
     def test_hard_rules_a_scan_can_see_are_reported_only_for_real_violations(self):
         card = 'lib/feature/x/presentation/x_screen/ui/widgets/x_card.dart'
+        screen = 'lib/feature/x/presentation/x_screen/ui/x_screen.dart'
         injection = 'lib/feature/x/x_injection.dart'
         strings = 'lib/core/helpers/x_strings.dart'
+        snackbar = 'context.showErrorSnackBar(state.failure.message);'
         cases = [
             (card, 'class XCard {\n  Widget _buildHeader() {\n    return const AppText();\n  }\n}', 'widget_method', 2),
             (card, 'class XCard {\n  List<Widget> _rows(BuildContext context) => [];\n}', 'widget_method', 2),
@@ -559,6 +561,20 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
             (card, 'final field = AppTextField(textInputAction: TextInputAction.done, controller: c);', None, None),
             (card, "import 'package:flutter_screenutil/flutter_screenutil.dart';", 'screenutil_import', 1),
             ('lib/core/theme/typography/app_typography.dart', "import 'package:flutter_screenutil/flutter_screenutil.dart';", None, None),
+            (screen, f'void listen() {{\n  if (state is GetXFailureState) {{\n    {snackbar}\n  }}\n}}', 'fetch_failure_snackbar', 2),
+            (screen, f'void listen() {{\n  if (state is DeleteXFailureState || state is GetXFailureState) {snackbar}\n}}', 'fetch_failure_snackbar', 2),
+            (screen, 'void listen() {\n  if (state case FetchXFailureState(:final failure)) {\n    context.showSnackBar(failure.message);\n  }\n}',
+             'fetch_failure_snackbar', 2),
+            (screen, 'void listen() {\n  switch (state) {\n    case DeleteXFailureState():\n      return;\n    case LoadXFailureState(:final failure):\n'
+                     '      context.showErrorSnackBar(failure.message);\n    default:\n  }\n}', 'fetch_failure_snackbar', 5),
+            (screen, 'void listen() => switch (state) {\n  GetXFailureState(:final failure) => context.showErrorSnackBar(failure.message),\n  _ => null,\n};',
+             'fetch_failure_snackbar', 2),
+            (screen, f'void listen() {{\n  if (state is DeleteXFailureState) {{\n    {snackbar}\n  }}\n  if (state is GetXFailureState) context.pushLogin();\n}}',
+             None, None),
+            (screen, f'void listen() {{\n  if (state is GetXFailureState && context.read<XCubit>().x != null) {{\n    {snackbar}\n  }}\n}}', None, None),
+            (screen, f'void listen() {{\n  if (state is GettingStartedFailureState) {snackbar}\n}}', None, None),
+            (card, 'final view = switch (state) {\n  GetXFailureState(:final failure) => AppErrorWidget(message: failure.message, onRetry: cubit.getX),\n'
+                   '  _ => const AppLoader(),\n};\nvoid notify() => context.showSnackBar(message);', None, None),
             (strings, "class XStrings {\n  XStrings._();\n  static const String a = 'a';\n}", 'static_constructor', 2),
             (strings, 'class XService {\n  const XService._();\n  static const instance = XService._();\n}', None, None),
             (strings, '@freezed\nabstract class XModel with _$XModel {\n  const XModel._();\n}', None, None),
@@ -578,7 +594,8 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
             (injection, 'void registerXDependencies() {\n  sl.registerFactory<XCubit>(() => XCubit(sl()));\n}', 'untyped_locator', 2),
             (injection, 'void registerXDependencies() {\n  sl.registerFactory<XCubit>(() => XCubit(sl<XRepository>()));\n}', None, None),
         ]
-        rules = {'widget_method', 'builder_filter', 'text_input_action', 'screenutil_import', 'static_constructor', 'untyped_locator'}
+        rules = {'widget_method', 'builder_filter', 'text_input_action', 'screenutil_import', 'static_constructor', 'untyped_locator',
+                 'fetch_failure_snackbar'}
         expected = {}
         for index, (path, source, rule, line) in enumerate(cases):
             path = path.replace('.dart', f'_{index}.dart')

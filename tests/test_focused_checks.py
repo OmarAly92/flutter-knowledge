@@ -60,12 +60,13 @@ class FocusedCheckSelectionTests(unittest.TestCase):
             'plugins/flutter-knowledge/hooks/force-flutter-knowledge.mjs',
             'plugins/flutter-knowledge/hooks/dart-stop-check.mjs',
             'plugins/flutter-knowledge/hooks/guard-generated-dart.mjs',
+            'plugins/flutter-knowledge/hooks/guard-package-files.mjs',
             'plugins/flutter-knowledge/mcp/server.mjs',
             'plugins/flutter-knowledge/mcp/project.mjs',
         }
         for path in sorted({*paths, *hook_paths}):
             with self.subTest(path=path):
-                expected = ['generated_guard', 'harness_compatibility', 'running_app', 'stop_hook'] if path in hook_paths else ['harness_compatibility']
+                expected = ['generated_guard', 'harness_compatibility', 'package_guard', 'running_app', 'stop_hook'] if path in hook_paths else ['harness_compatibility']
                 self.assertEqual(CHECKS.select([path])['suites'], expected)
         self.assertIn('harness_compatibility', CHECKS.select(['package.json'])['suites'])
         self.assertEqual(CHECKS.select(['tests/test_stop_hook.py'])['suites'], ['stop_hook'])
@@ -140,6 +141,14 @@ class FocusedCheckSelectionTests(unittest.TestCase):
                 self.assertEqual(len(plan['required_manual_checks']), 1)
                 self.assertIn('not analyzed or exercised', plan['required_manual_checks'][0])
         self.assertEqual(CHECKS.select(['docs/plans/ci.md'])['required_manual_checks'], [])
+
+    def test_a_change_to_the_server_asks_for_the_check_on_a_running_app(self):
+        for path, suites in {'plugins/flutter-knowledge/mcp/app-steps.mjs': True, 'tests/check_running_app.py': False,
+                             'tests/fixtures/running-app/lib/main.dart': False}.items():
+            with self.subTest(path=path):
+                plan = CHECKS.select([path])
+                self.assertEqual(('running_app' in plan['suites'], plan['fallback']), (suites, []))
+                self.assertIn('tests/check_running_app.py', plan['required_manual_checks'][0])
 
     def test_core_reference_edits_select_packaging_and_require_flutter_verification(self):
         paths = [

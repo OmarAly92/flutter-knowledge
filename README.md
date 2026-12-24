@@ -37,14 +37,16 @@ In Claude Code, Codex and OpenCode the plugin also connects a small MCP server n
 | Tool | What the agent gets |
 | --- | --- |
 | `hot_reload`, `hot_restart` | Your running app with the new code, and the runtime errors that follow |
+| `drive_app` | The running app after several taps, texts and scrolls in one call: what the screen shows, new errors, the requests it sent and, on request, a picture and the widgets that were rebuilt. One step also shows a screen in every state, loading, empty, failed and offline, by answering its `dio` request with made-up replies |
 | `get_runtime_errors` | Exceptions, overflows and logged errors in the running app, one line each with file and line |
+| `http_requests` | What the running app sent and what the server answered, with passwords, tokens and other secrets hidden |
 | `widget_inspector` | The widgets on the current screen, with the file and line that creates each |
-| `package_source` | The code of classes, functions and members, or the lines with a text, in a package at the version your project resolves, Flutter included |
+| `package_source` | The code of classes, functions and members, any file, or the versions, requirements and changes of a package at the version your project resolves, Flutter included |
 | `pub_dev_search` | Packages on pub.dev with their version, likes and points |
 
 Run your app as usual, with `flutter run` or from the IDE, and the server finds it. It
 works through the Dart SDK's own `dart mcp-server`, so it needs Dart 3.13 or newer, and
-`node` like the hooks. In Gemini CLI, Cursor, Kimi and Pi, connect the official server
+`node` like the hooks. Nothing is added to your app. In Gemini CLI, Cursor, Kimi and Pi, connect the official server
 yourself with the command `dart mcp-server`; the skills cover it too.
 
 In Claude Code and Codex a `Stop` hook also runs when the agent finishes a turn in a
@@ -70,9 +72,16 @@ needs `python3`. Set `FLUTTER_KNOWLEDGE_CONVENTION_SCAN=0` to turn off only the 
 The same two harnesses declare a `PreToolUse` hook that refuses edits to generated
 Dart files (`.g.dart`, `.freezed.dart`, `.mocks.dart`, `.gr.dart`, `.gen.dart`) and
 names the generator to run instead. In Claude Code it also reports a shell command that
-changed one by hand. Set `FLUTTER_KNOWLEDGE_GENERATED_GUARD=0` to turn it off. Codex runs
-plugin hooks only after you trust them. OpenCode, Pi and the other harnesses have none of
-these hooks.
+changed one by hand. Set `FLUTTER_KNOWLEDGE_GENERATED_GUARD=0` to turn it off.
+
+A second `PreToolUse` hook refuses a call that opens or lists the files of a package or
+of the Flutter SDK by hand, and names the `package_source` call to make instead, so the
+agent reads the version your project uses. The same call goes through when the agent
+sends it again, and the hook stays silent while the server is not running. Set
+`FLUTTER_KNOWLEDGE_PACKAGE_GUARD=0` to turn it off.
+
+Codex runs plugin hooks only after you trust them. OpenCode, Pi and the other harnesses
+have none of these hooks.
 
 ## Use ordinary requests
 

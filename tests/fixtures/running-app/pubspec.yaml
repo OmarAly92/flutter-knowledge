@@ -1,0 +1,11 @@
+name: running_app
+description: The app that tests/check_running_app.py runs and drives.
+publish_to: none
+environment:
+  sdk: ^3.8.0
+dependencies:
+  flutter:
+    sdk: flutter
+  dio: ^5.8.0
+flutter:
+  uses-material-design: true

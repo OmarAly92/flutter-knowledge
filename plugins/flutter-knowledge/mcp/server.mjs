@@ -1,12 +1,16 @@
 #!/usr/bin/env node
 
 import { dirname, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { AppFakes } from './app-fakes.mjs';
+import { AppRebuilds } from './app-rebuilds.mjs';
+import { AppRequests } from './app-requests.mjs';
+import { screenLines } from './app-screen.mjs';
+import { AppSteps } from './app-steps.mjs';
 import { DartServer } from './dart-server.mjs';
 import { LiveApp, errorLines, markTold } from './live-app.mjs';
 import { packageList, packageSource } from './packages.mjs';
-import { projectRoot } from './project.mjs';
+import { eachLine, projectRoot, recordServer } from './project.mjs';
 
 const PLUGIN = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const START = resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd());
@@ -18,6 +22,8 @@ const NO_APP =
 const CONSOLE_ONLY = 'An uncaught error in async code shows only in the console of `flutter run`.';
 
 const text = (description) => ({ type: 'string', description });
+const flag = (description) => ({ type: 'boolean', description });
+const PICTURE = { picture: flag('Also return a picture of the screen.') };
 
 const TOOLS = [
   {
@@ -34,13 +40,43 @@ const TOOLS = [
     call: () => reload(true),
   },
   {
+    name: 'drive_app',
+    description:
+      'Use the running Flutter app yourself: tap, type and scroll by the text on the screen, and see a screen in every state, loading, empty, failed and offline, with one step. ' +
+      'Takes several steps in one call, or none to only read the screen, and waits after each until the screen settles. Returns its texts, fields and button states, the new runtime errors and the requests sent. ' +
+      'Take only steps the task needs, with data you invent, and leave paying, sending anything to real people, or deleting what you did not create to the user.',
+    destructive: true,
+    properties: {
+      steps: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'In order, such as ["tap Trips", "enter Phone: 0100", "tap Save"]. Also `scroll to <text>`, `scroll down`, `swipe left <text>`, `hold <text>`, `submit`, `back`, `tap Save #2` for the second match, and `tap 120,300` in pixels of the picture. ' +
+          '`states /trips: tap Trips` returns every state that request brings up, with made-up replies that only show the UI: name the step that sends it, several joined with `then`, or `reopen` for the first screen. ' +
+          '`fake /trips: 422 {"message":"Full"}` answers a request with one reply of your own until the call ends.',
+      },
+      ...PICTURE,
+      rebuilds: flag('Also count the widgets rebuilt meanwhile, each with its file and line.'),
+      device: text('Part of the device name, when the app runs on several.'),
+    },
+    call: driveApp,
+  },
+  {
     name: 'get_runtime_errors',
     description:
       'Exceptions, overflows and layout errors in the running Flutter app since the last reload, each with the project file and line, and the errors the app logged itself, such as a failed request. ' +
       'Start here when something on screen is wrong.',
     readOnly: true,
-    properties: { details: { type: 'boolean', description: 'Add the full message, constraints, hints and project stack frames.' } },
+    properties: { details: flag('Add the full message, constraints, hints and project stack frames.') },
     call: runtimeErrors,
+  },
+  {
+    name: 'http_requests',
+    description:
+      'The requests the running app sent, with status and time. With `find`, also what was sent and received, with secrets hidden and long lists cut: see the real response before you write its model, or why a request failed.',
+    readOnly: true,
+    properties: { find: text('Part of the path, or a method or status, such as 422.') },
+    call: httpRequests,
   },
   {
     name: 'widget_inspector',
@@ -48,16 +84,21 @@ const TOOLS = [
       'The widgets on the screen the running app shows now, each with its visible text and the file and line that creates it, and the widget the user selected in the inspector. ' +
       'Finds the code behind something visible in one step.',
     readOnly: true,
-    properties: { find: text('Only widgets whose name, visible text or file contains this.') },
+    properties: { find: text('Only widgets whose name, visible text or file contains this.'), ...PICTURE },
     call: screenWidgets,
   },
   {
     name: 'package_source',
     description:
-      'Read the source of a package, or of Flutter, at the version this project resolves, without looking for its files: the code of a class, a function or a member, several in one call, or the lines that contain a text. A long class comes as its constructors and members.',
+      'Everything about a package, or Flutter itself, at the version this project uses, so its files never need searching or opening by hand. ' +
+      'With `find`: the code of a class, function or member, any file of the package, or the lines that contain a text. ' +
+      'Without `find`: what it does, the Dart and Flutter it needs, the other versions in the pub cache, what it declares and its newest changes.',
     readOnly: true,
-    properties: { package: text('Package name, such as dio or flutter.'), find: text('Class, function or Class.member, more than one separated by commas, or any text.') },
-    required: ['package', 'find'],
+    properties: {
+      package: text('Package name, such as dio or flutter.'),
+      find: text('Class, function, Class.member or file, such as README.md or lib/src/dio.dart:40-90, more than one separated by commas, or any text.'),
+    },
+    required: ['package'],
     call: ({ package: name, find }) => packageSource(root, name, find),
   },
   {
@@ -70,21 +111,25 @@ const TOOLS = [
   },
 ];
 
-let root = projectRoot(START);
+let root = null;
 let live = null;
 let dart = null;
+
+function useProject(found) {
+  live?.close();
+  dart?.close();
+  live = dart = null;
+  if (root) recordServer(root, false);
+  root = found;
+  if (root) recordServer(root, true);
+}
 
 function openProject(meta) {
   const folders = Object.keys(meta?.['x-codex-turn-metadata']?.workspaces ?? {});
   const found = START === PLUGIN ? folders.map(projectRoot).find(Boolean) : projectRoot(START);
   if (!found) throw new Error('No pubspec.yaml was found for this session.');
-  if (found !== root || !live) {
-    live?.close();
-    dart?.close();
-    root = found;
-    dart = null;
-    live = new LiveApp(root);
-  }
+  if (found !== root) useProject(found);
+  live ??= new LiveApp(root);
 }
 
 async function runningApps() {
@@ -134,8 +179,9 @@ function widgetLines(widgets) {
   });
 }
 
-async function screenWidgets({ find }) {
+async function screenWidgets({ find, picture }) {
   const answers = [];
+  const pictures = [];
   for (const { app, on } of await runningApps()) {
     const { widgets, selected } = await live.screen(app);
     const wanted = find?.toLowerCase();
@@ -148,6 +194,102 @@ async function screenWidgets({ find }) {
     if (on) answers.push(`Screen${on}:`);
     answers.push(lines.length > 0 ? cut : `Nothing on the current screen matches "${find}".`);
     if (selected) answers.push(`Selected in the inspector: ${widgetLines([selected])[0]}`);
+    if (picture) pictures.push(await screenPicture(app));
+  }
+  return [answers.join('\n') || NO_APP, ...pictures];
+}
+
+async function screenPicture(app) {
+  return { type: 'image', data: await live.picture(app), mimeType: 'image/png' };
+}
+
+async function driveApp({ steps = [], picture, rebuilds, device }) {
+  const apps = await live.find();
+  if (apps.length === 0) return NO_APP;
+  const app = device ? apps.find((item) => item.device.toLowerCase().includes(device.toLowerCase())) : apps[0];
+  const devices = apps.map((item) => item.device).join(', ');
+  if (!app) return `The app does not run on "${device}". It runs on ${devices}.`;
+  const requests = new AppRequests(live, app);
+  const counter = rebuilds && new AppRebuilds(live, app);
+  await requests.record();
+  if (counter) await counter.start();
+  const { last } = await live.history(app);
+  const fakes = new AppFakes(live, app);
+  const driver = new AppSteps(live, app, requests, fakes);
+  const parts = [];
+  const given = steps.map((step) => step.trim());
+  const start = await driver.start();
+  let drawn;
+  let faked;
+  try {
+    for await (const part of driver.run(given)) {
+      const news = await live.history(app, parts.at(-1)?.last ?? last);
+      const shown = picture && (await screenPicture(app));
+      parts.push({ ...part, ...news, before: parts.at(-1)?.screen ?? start, picture: shown?.data !== drawn && shown });
+      drawn = shown?.data;
+    }
+    faked = await fakes.report(await requests.since());
+  } finally {
+    await fakes.stop();
+  }
+  const logged = await live.loggedErrors(app, last);
+  const sent = await requests.since();
+  const errors = parts.flatMap((part) => part.errors);
+  const several = parts.length > 1;
+  markTold(root, errors);
+  const answer = [
+    apps.length > 1 && !device && `This is ${app.device}. The app runs on ${devices}: pass \`device\` for another.`,
+    parts.at(-1).problem,
+    ...new Set(driver.notes),
+    ...(parts.at(-1).problem ? [] : faked.unused.filter(({ step }) => given.includes(step))).map(({ step, reason }) => `\`${step}\` answered nothing: ${reason}`),
+    ...parts.flatMap((part, index) => [several ? partReport(part, index === 0) : screenReport(part, given.length > 0), ...newErrors(part), several && part.picture]),
+    faked.answered.length > 0 && list('Answered with made-up replies, which show the UI and not what the server sends:', faked.answered),
+    sent.length > 0 && list('Requests sent meanwhile:', sent.map((request) => requests.line(request))),
+    errors.length === 0 && 'No new runtime errors.',
+    logged.length > 0 && list('The app logged:', logged),
+    counter && (await counter.stop()),
+    !several && parts[0].picture,
+  ];
+  return answer.filter(Boolean);
+}
+
+function looksSame({ before, screen }) {
+  return JSON.stringify(before.items) === JSON.stringify(screen.items);
+}
+
+function screenReport(part, driven) {
+  return list(driven && !part.problem && looksSame(part) ? 'The screen looks the same as before the steps:' : 'On the screen now:', screenLines(part.screen));
+}
+
+function partReport(part, first) {
+  const { title, problem, before, screen } = part;
+  const lines = screenLines(screen);
+  if (problem) return list('On the screen now:', lines);
+  if (first) return list(looksSame(part) ? `${title}, the screen looks the same as before:` : `${title}:`, lines);
+  if (looksSame(part)) return `${title}: the screen looks the same as before.`;
+  const changes = changesOf(lines, screenLines(before));
+  return changes.length > 0 && changes.length <= lines.length / 3 ? list(`${title}, as before except:`, changes) : list(`${title}:`, lines);
+}
+
+function changesOf(lines, before) {
+  const gone = [...before];
+  const added = lines.filter((line) => {
+    const at = gone.indexOf(line);
+    if (at >= 0) gone.splice(at, 1);
+    return at < 0;
+  });
+  return [...added.map((line) => `new: ${line}`), ...gone.map((line) => `gone: ${line}`)];
+}
+
+function newErrors({ errors }) {
+  return errors.length > 0 ? [list('It now reports:', errorLines(errors))] : [];
+}
+
+async function httpRequests({ find }) {
+  const answers = [];
+  for (const { app, on } of await runningApps()) {
+    if (on) answers.push(`Requests${on}:`);
+    answers.push(await new AppRequests(live, app).report(find));
   }
   return answers.join('\n') || NO_APP;
 }
@@ -165,13 +307,23 @@ function send(message) {
 
 function listTools() {
   if (!root && START !== PLUGIN) return [];
-  return TOOLS.map(({ name, description, readOnly = false, properties = {}, required = [] }) => ({
+  return TOOLS.map(({ name, description, readOnly = false, destructive, properties = {}, required = [] }) => ({
     name,
     description,
     inputSchema: { type: 'object', properties, required },
-    annotations: { readOnlyHint: readOnly },
+    annotations: { readOnlyHint: readOnly, ...(destructive && { destructiveHint: true }) },
     _meta: { 'anthropic/alwaysLoad': true },
   }));
+}
+
+function contentOf(answer) {
+  const content = [];
+  for (const part of answer) {
+    if (typeof part !== 'string') content.push(part);
+    else if (content.at(-1)?.type === 'text') content.at(-1).text += `\n${part}`;
+    else content.push({ type: 'text', text: part });
+  }
+  return content;
 }
 
 async function callTool({ name, arguments: args, _meta: meta }) {
@@ -179,7 +331,7 @@ async function callTool({ name, arguments: args, _meta: meta }) {
   try {
     if (!tool) throw new Error(`There is no tool named ${name}.`);
     openProject(meta);
-    return { content: [{ type: 'text', text: await tool.call(args ?? {}) }] };
+    return { content: contentOf([await tool.call(args ?? {})].flat()) };
   } catch (error) {
     return { content: [{ type: 'text', text: `${name} failed: ${error.message}` }], isError: true };
   }
@@ -210,11 +362,11 @@ async function receive(line) {
 }
 
 function stop() {
-  live?.close();
-  dart?.close();
+  useProject(null);
   process.exit(0);
 }
 
+useProject(projectRoot(START));
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
-createInterface({ input: process.stdin }).on('line', receive).on('close', stop);
+eachLine(process.stdin, receive).on('close', stop);

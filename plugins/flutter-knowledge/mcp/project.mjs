@@ -63,20 +63,49 @@ export function changedAfter(root, time) {
   });
 }
 
-function recordFile(root) {
-  return join(tmpdir(), `flutter-knowledge-app-${createHash('sha256').update(root).digest('hex')}.json`);
+function recordFile(key, kind) {
+  return join(tmpdir(), `flutter-knowledge-${kind}-${createHash('sha256').update(key).digest('hex')}.json`);
 }
 
-export function readRecord(root) {
+export function readRecord(key, kind = 'app') {
   try {
-    return JSON.parse(readFileSync(recordFile(root), 'utf8'));
+    return JSON.parse(readFileSync(recordFile(key, kind), 'utf8'));
   } catch {
     return {};
   }
 }
 
-export function writeRecord(root, record) {
+export function writeRecord(key, record, kind = 'app') {
   try {
-    writeFileSync(recordFile(root), JSON.stringify(record), { mode: 0o600 });
+    writeFileSync(recordFile(key, kind), JSON.stringify(record), { mode: 0o600 });
   } catch {}
+}
+
+function isRunning(pid) {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+
+export function runningServers(root) {
+  return (readRecord(root, 'servers').pids ?? []).filter(isRunning);
+}
+
+export function recordServer(root, running) {
+  const others = runningServers(root).filter((pid) => pid !== process.pid);
+  writeRecord(root, { pids: running ? [...others, process.pid] : others }, 'servers');
+}
+
+export function eachLine(stream, receive) {
+  const parts = [];
+  return stream.setEncoding('utf8').on('data', (chunk) => {
+    const [first, ...others] = chunk.split('\n');
+    parts.push(first);
+    for (const start of others) {
+      receive(parts.splice(0).join(''));
+      parts.push(start);
+    }
+  });
 }

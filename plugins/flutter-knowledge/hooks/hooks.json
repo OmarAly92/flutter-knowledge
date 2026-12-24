@@ -1,5 +1,5 @@
 {
-  "description": "Load the Flutter/Dart conventions at session start, refuse or report hand edits to generated Dart files, and when a turn ends format and analyze the changed Dart files, report the conventions a change newly breaks and hot reload the running app, in projects with a pubspec.yaml",
+  "description": "Load the Flutter/Dart conventions at session start, refuse or report hand edits to generated Dart files, name the tool that reads a package when its files are opened by hand, and when a turn ends format and analyze the changed Dart files, report the conventions a change newly breaks and hot reload the running app, in projects with a pubspec.yaml",
   "hooks": {
     "SessionStart": [
       {
@@ -25,6 +25,56 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/guard-generated-dart.mjs\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Read",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(*pub-cache*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/guard-package-files.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(*PUB_CACHE*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/guard-package-files.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(*packages/flutter*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/guard-package-files.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Read(//**/.pub-cache/**)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/guard-package-files.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Read(//**/packages/flutter*/lib/**)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/guard-package-files.mjs"
+            ],
             "timeout": 10
           }
         ]

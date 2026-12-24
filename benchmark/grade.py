@@ -237,6 +237,8 @@ def grade(run_dir, fixture_dir, task):
         v['blocprovider_in_feature'] += count(r'(?<!\.)\bBlocProvider(?:<[^>]*>)?\(|MultiBlocProvider\(', t)
         bb, bw = count(r'BlocBuilder<', t), count(r'buildWhen', t)
         v['blocbuilder_without_buildWhen'] += max(0, bb - bw)
+        v['failed_fetch_in_snackbar'] += count(
+            r'\bif\s*\(\s*\w+\s+is\s+(?:Get|Fetch|Load)[A-Z]\w*FailureState\s*\)\s*\{?\s*context\.show\w*Snack', t)
         v['hardcoded_ui_string'] += sum(
             1 for line in t.splitlines()
             if 'LocaleKeys' not in line and not (task in ('u1', 'u2') and any(s in line for s in U1_SAMPLES)) and re.search(

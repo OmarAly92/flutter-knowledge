@@ -115,7 +115,7 @@ class HarnessDiscoveryTests(unittest.TestCase):
         def declared(events):
             return {(event, Path(script).name, *part)
                     for event, groups in events.items() for group in groups for hook in group['hooks']
-                    for _, script, *part in [shlex.split(hook['command'])]}
+                    for _, script, *part in [[hook['command'], *hook['args']] if 'args' in hook else shlex.split(hook['command'])]}
 
         claude = declared(read_json(PLUGIN / 'hooks/hooks.json')['hooks'])
         codex = declared(read_json(PLUGIN / '.codex-plugin/plugin.json')['hooks'])

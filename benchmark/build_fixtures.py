@@ -2127,7 +2127,6 @@ final class GetTripsFailureState extends TripsState {
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:app/core/helpers/extensions/snackbar_extensions.dart';
 import 'package:app/core/l10n/locale_keys.g.dart';
 import 'package:app/core/widgets/layout/app_scaffold.dart';
 import 'package:app/core/widgets/layout/global_appbar.dart';
@@ -2139,11 +2138,7 @@ class TripsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => BlocListener<TripsCubit, TripsState>(
-        listener: (context, state) {
-          if (state is GetTripsFailureState) {
-            context.showErrorSnackBar(state.failure.message);
-          }
-        },
+        listener: (context, state) {},
         child: AppScaffold(
           appBar: GlobalAppbar.main(titleText: LocaleKeys.trips_title.tr()),
           body: const TripsBody(),

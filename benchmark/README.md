@@ -259,6 +259,52 @@ The fixtures have never run `flutter pub get`, so nothing tells an agent which v
 
 In the three subagent pairs neither version broke a rule on r1 or s2. On g1 both took the same colors, text styles and motion values from the prototype, but the working tree named the font `NordvikSans`, where the skill asks for the design's own family name, `Nordvik Sans`. That makes 5 breaks against 2 over all 23 tasks. The `skin_slot_without_doc` hits on both s2 runs are not counted, because those agents had an instruction to write no comments. Mean tokens were 171k for v2.11.3 and 155k for the working tree, too few pairs to tell from chance.
 
+### Driving the app and reading its requests (2026-12-24)
+
+The working tree of the section above against the same one with `drive_app`, `http_requests`, a `package_source` that reads any file, the hook that refuses package files opened by hand, and a map that puts the tools first. Sonnet 5.6, three subagents at a time. A subagent loads neither the hooks nor the server of a working copy, so each run read the map and the tool list from a brief and called that version's server through a shell command, and the version's `Stop` hook ran after it. How a harness loads the tools is not part of this round.
+
+Four tasks on a small app with a local server, running under `flutter run`: three runs per version on the second one, two on the others.
+
+| Task | before | with the new tools |
+|---|---|---|
+| Fix a list that keeps an item after archiving it | $0.25 | $0.27 |
+| Show two more values from the API | $0.34 | $0.32 |
+| Fix a details screen that fails for one item | $0.28 | $0.24 |
+| Add a button that deletes the saved name | $0.36 | $0.38 |
+| Mean of the tasks | $0.31 | $0.30 |
+
+| Over the 9 runs of a version | before | with the new tools |
+|---|---|---|
+| Result right on the app | 8 | 9 |
+| Opened the changed screen on the app | 0 | 9 |
+| Read the API by hand with `curl` | 4 | 0 |
+
+So the new tools buy a checked result, not a cheaper run: neither the cost nor the tokens (751k and 803k, cache reads included) differ beyond chance (exact permutation test within the tasks, p = 0.77 and 0.37). All 18 runs ended with clean analysis and passing tests, the wrong one too. It named the two values after the other keys of the model, while the API sends them inside two nested objects, so neither line ever shows. It did tell the user that the names were an assumption. `curl` worked in the other runs because the test server needs no sign-in.
+
+The runs led to two fixes. The first button run opened the screen and left the new button untried, because no name was saved, and `drive_app` told agents to leave all deleting to the user. It now has them try it on data they created, and the second run saved a name and deleted it. One run reported a failed request from before the app's last restart, so the tools no longer count anything from before it.
+
+Four standard tasks where the working tree above had opened package files by hand (e1, h2, m1, w1), one run per version: no rule breaks on either side, at $0.50 before and $0.53 with the new tools. The `motion_token_without_doc` hits on both m1 runs are not counted, because those agents had an instruction to write no comments. This time no run of either version opened a package file by hand, so the round does not show what the hook saves. In a normal Claude Code session it refused the listing of a cached package and the reading of one of its files and of a Flutter SDK file, named the `package_source` call for each, and let the same calls through when they were repeated.
+
+### Seeing every state of a screen (2026-12-24)
+
+The working tree of the section above against the same one with the `states` and `fake` steps of `drive_app`, which answer a `dio` request with made-up replies, and a workflow that asks for one `states` step on every screen that shows what a request brings. The setup is the same: Sonnet 5.6, three subagents at a time, on a small app with a local server under `flutter run`. Two runs per task and version.
+
+| Task | before | with `states` |
+|---|---|---|
+| Show the reason the server gives when a trip can't be archived | $0.40 | $0.42 |
+| Add an icon and a button to the empty list | $0.37 | $0.37 |
+| Add a screen with the reviews of a trip | $0.54 | $0.57 |
+| Mean of the tasks | $0.44 | $0.45 |
+
+| Over the 6 runs of a version | before | with `states` |
+|---|---|---|
+| Saw each state it had built on the app | 0 | 6 |
+| Result right on the app | 5 | 6 |
+
+Here too the gain is a checked result, not a cheaper run: the cost does not differ beyond chance and the tokens rose from 886k to 1,014k, cache reads included (exact permutation test within the tasks, p = 0.37 and 0.07). All 12 runs ended with clean analysis and passing tests, the wrong one too: its reviews screen shows a failed request twice, in the body and in a red snack bar. It told the user that it had seen only the loaded list. The runs without the steps could not make the server fail or send an empty list, and rightly did not archive a real trip to find out, so they left the check to the user or wrote a temporary widget test.
+
+Each run with the steps saw all states in one `states` step that took 8 to 20 seconds, and told the user that the replies were made up. Three more runs, on versions in between and not counted here, led to two fixes: one joined two steps with `;`, which `states` did not accept, and one missed a message because the snack bar of an earlier reply was still on the screen.
+
 ### Description discovery: scoped Codex comparison
 
 The pre-change working-tree catalog and shortened catalog were tested on the
@@ -462,6 +508,20 @@ Use the `sonnet` model for every agent, and compare versions only within one rou
 Paste this into Claude Code at the repo root, replacing `<branch>` and `<name>`:
 
 > Run the flutter-knowledge benchmark comparing master with `<branch>`, following benchmark/README.md. Create worktrees ../fk-master and ../fk-`<name>`, and don't change either checkout. Run `python3 benchmark/prepare.py --version master=../fk-master --version <name>=../fk-<name>`. For every line of benchmark/out/agents.jsonl, launch one background general-purpose subagent on the `sonnet` model with exactly that prompt, keeping 3 running at a time and alternating the versions. As each one finishes, append "<run> <subagent tokens>" to benchmark/out/tokens.txt. When all have finished, redo any run that executed a scratch script another run wrote, then run benchmark/grade.py and read the code behind every rule hit. Fix false positives in benchmark/grade.py and say what you changed. Then run `benchmark/compare.py benchmark/out --versions master,<name>`. Report rule breaks per run and the p-value, the rules that differ, translation outcomes, tokens and skill files read, and anything you noticed that the grader can't see.
+
+### Where a failure shows (2026-12-24)
+
+The Screen example of `flutter-screen-ui` showed a failed fetch in a snack bar while its widget list asked for `AppErrorWidget`, and agents did both: 236 of the 330 new screens that fetch in the runs of earlier versions show the same message twice, among them 113 of the 121 from f1, h1, n1 and p1. The skill now says that a failed fetch shows in the Body and a failed action in a snack bar, and the `Stop` hook sends back a failed fetch in a snack bar.
+
+Nine runs with the new text on Sonnet 5.6, three subagents at a time (n1 three times, f1 and p1 twice, f2 and h1 once), in a project whose own `trips_screen` still showed the message twice:
+
+| | |
+|---|---|
+| Failed fetch in the Body alone, with a retry | 8 of 8 screens |
+| Failed delete or save in a snack bar, with the content left in place | 3 of 3 screens |
+| New convention breaks that the scan of the hook finds | 0 |
+
+The hook scans only projects with a `flutter-knowledge.yaml`, and three of the nine runs did not write one, so the scan ran again on all nine results with that file in place. A tenth run was asked for a red snack bar when the list fails to load: it added one, told the user that the message now shows twice, and the scan reports it. No other version ran beside them, so this says nothing about the cost. One n1 run left out the `BlocListener` of a screen that only fetches. The skill now says that such a screen has an empty one, and the three runs after that change have it. `failed_fetch_in_snackbar` in `grade.py` also counted the old `trips_screen` in the p1 runs, which edit that file; the fixtures no longer have the message twice.
 
 ## Reading the results
 

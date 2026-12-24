@@ -96,7 +96,7 @@ class GeneratedGuardTests(unittest.TestCase):
                    'cat > lib/core/l10n/locale_keys.g.dart <<EOF\nx\nEOF\nflutter analyze')
         for command in scripts:
             with self.subTest(command=command):
-                output = self.run_guard(self.shell(command))
+                output = self.run_guard(self.shell(command, duration_ms=30000))
                 self.assertEqual(output['decision'], 'block')
                 self.assertIn('lib/core/l10n/locale_keys.g.dart by hand', output['reason'])
                 self.assertIn('dart run easy_localization:generate', output['reason'])
@@ -130,15 +130,12 @@ class GeneratedGuardTests(unittest.TestCase):
     def test_claude_code_and_codex_declare_the_guard_for_their_edit_tools(self):
         claude = json.loads((PLUGIN / 'hooks/hooks.json').read_text())['hooks']['PreToolUse']
         codex = json.loads((PLUGIN / '.codex-plugin/plugin.json').read_text())['hooks']['PreToolUse']
-        for groups, root in ((claude, '${CLAUDE_PLUGIN_ROOT}'), (codex, '${PLUGIN_ROOT}')):
-            self.assertEqual(len(groups), 1)
-            self.assertEqual([hook['command'] for hook in groups[0]['hooks']],
-                             [f'node "{root}/hooks/guard-generated-dart.mjs"'])
+        for groups, matcher, root in ((claude, 'Edit|Write', '${CLAUDE_PLUGIN_ROOT}'), (codex, 'apply_patch|Edit|Write', '${PLUGIN_ROOT}')):
+            group, = [group for group in groups if group['matcher'] == matcher]
+            self.assertEqual([hook['command'] for hook in group['hooks']], [f'node "{root}/hooks/guard-generated-dart.mjs"'])
         after = json.loads((PLUGIN / 'hooks/hooks.json').read_text())['hooks']['PostToolUse']
         self.assertEqual([(group['matcher'], [hook['command'] for hook in group['hooks']]) for group in after],
                          [('Bash', ['node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-generated-dart.mjs"'])])
-        self.assertEqual(claude[0]['matcher'], 'Edit|Write')
-        self.assertEqual(codex[0]['matcher'], 'apply_patch|Edit|Write')
 
 
 if __name__ == '__main__':

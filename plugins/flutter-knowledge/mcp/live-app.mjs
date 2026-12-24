@@ -12,6 +12,17 @@ const SPACER = /^(?:SizedBox|Spacer|\w*Space|Gap)\b/;
 const SOURCE = /((?:file:\/\/|package:)[^\s()]+?\.dart):(\d+):(\d+)/;
 const RESTART_FILE = /^lib\/main\w*\.dart$|injection\.dart$|^assets\/translations\//;
 const FACTS = new Set(['constraints', 'size']);
+const EVALUATE_IN = 'package:flutter/src/widgets/editable_text.dart';
+const GROUP = 'flutter-knowledge';
+const PICTURE = `() {
+  final done = <Object>[];
+  final view = WidgetsBinding.instance.renderViews.first;
+  (view.debugLayer! as OffsetLayer)
+      .toImage(view.paintBounds, pixelRatio: 1 / view.flutterView.devicePixelRatio)
+      .then((image) => image.toByteData(format: ui.ImageByteFormat.png))
+      .then((data) => done.add(data!.buffer.asUint8List().sublist(0)), onError: (Object error) => done.add('$error'));
+  return done;
+}()`;
 const MAX_ERRORS = 5;
 const START_UP = 10000;
 const COLOR = /\u001b\[[\d;]*m/g;
@@ -83,6 +94,10 @@ function distinct(errors) {
   return [...found.values()];
 }
 
+export function dart(text) {
+  return JSON.stringify(text).replaceAll('$', '\\$');
+}
+
 export function errorLines(errors, details = false) {
   const lines = errors.slice(0, MAX_ERRORS).map(({ line, times, details: text }) => {
     const more = details && text.includes('\n') ? `\n${text.slice(text.indexOf('\n') + 1).replace(/^/gm, '  ')}` : '';
@@ -105,10 +120,14 @@ export class LiveApp {
   #root;
   #name;
   #server;
+  #findLimit;
+  #limits;
 
-  constructor(root) {
+  constructor(root, { find = 15000, ...limits } = {}) {
     this.#root = root;
     this.#name = packageName(root);
+    this.#findLimit = find;
+    this.#limits = limits;
   }
 
   close() {
@@ -116,6 +135,15 @@ export class LiveApp {
   }
 
   async find() {
+    try {
+      return await this.#apps();
+    } catch (error) {
+      if (!error.silent) throw error;
+      return this.#apps();
+    }
+  }
+
+  async #apps() {
     const listed = new Map();
     for (const { wsUri, exact } of await daemonsFor(this.#root)) {
       const answer = await this.#dart('dtd', { command: 'connect', uri: wsUri });
@@ -124,13 +152,16 @@ export class LiveApp {
         listed.set(uri, { uri, device, exact: exact || listed.get(uri)?.exact });
       }
     }
-    const apps = await Promise.all([...listed.values()].map((app) => this.#inspect(app)));
-    return apps.filter(Boolean);
+    const apps = (await Promise.all([...listed.values()].map((app) => this.#inspect(app)))).filter(Boolean);
+    if (apps.length > 0 && apps.every(({ quiet }) => quiet)) {
+      throw new Error(`the app on ${apps.map(({ device }) => device).join(', ')} does not answer. It may be in the background or on a locked device, so ask the user to open it.`);
+    }
+    return apps.filter(({ quiet }) => !quiet);
   }
 
   async reload(app, { restart = false } = {}) {
     const record = readRecord(this.#root);
-    const { errors: before, last, early } = await this.#history(app, record.seen?.[app.uri]);
+    const { errors: before, last, early } = await this.history(app, record.seen?.[app.uri]);
     const changed = changedAfter(this.#root, Math.max(record.at ?? 0, app.started));
     const reloads = !restart && !changed.some((file) => RESTART_FILE.test(file));
     let done = reloads && (await this.#update(app, 'hot_reload'));
@@ -144,20 +175,23 @@ export class LiveApp {
     await sleep(restarted ? 4000 : 1200);
     const { startup = [] } = record;
     const known = new Set([...before.map(({ key }) => key), ...(restarted ? [...startup, ...early] : [])]);
-    const { errors } = await this.#history(app, last);
+    const { errors } = await this.history(app, last);
     const told = Object.fromEntries(errors.map(({ key }) => [key, record.told?.[key] ?? 0]));
     const seen = { ...record.seen, [app.uri]: last };
     writeRecord(this.#root, { at, seen, told, startup: restarted ? Object.keys(told) : startup });
     return { app, restarted, errors: errors.map((error) => ({ ...error, old: known.has(error.key), told: told[error.key] })) };
   }
 
-  async errors(app) {
-    return (await this.#history(app, readRecord(this.#root).seen?.[app.uri])).errors;
+  #lastReload(app) {
+    return Math.max(readRecord(this.#root).seen?.[app.uri] ?? 0, app.started);
   }
 
-  async loggedErrors(app) {
-    const since = readRecord(this.#root).seen?.[app.uri] ?? 0;
-    const streams = await Promise.all(['Stdout', 'Logging'].map((stream) => this.#stream(app, stream)));
+  async errors(app) {
+    return (await this.history(app, this.#lastReload(app))).errors;
+  }
+
+  async loggedErrors(app, since = this.#lastReload(app)) {
+    const streams = await Promise.all(['Stdout', 'Logging'].map((stream) => this.stream(app, stream)));
     const recent = streams.map((history) => history.filter(({ timestamp }) => timestamp > since));
     const text = recent.map((events) =>
       events.map(({ bytes, logRecord }) => (bytes ? Buffer.from(bytes, 'base64').toString() : `${logRecord.message.valueAsString}\n`)).join(''),
@@ -167,59 +201,90 @@ export class LiveApp {
   }
 
   async screen(app) {
-    const inspect = (method, args) => this.#ask(app, `ext.flutter.inspector.${method}`, args);
-    const group = 'flutter-knowledge';
+    const inspect = (method, args) => this.ask(app, `ext.flutter.inspector.${method}`, args);
     const tree = await inspect('getRootWidgetTree', {
-      groupName: group,
+      groupName: GROUP,
       isSummaryTree: 'true',
       withPreviews: 'true',
       fullDetails: 'true',
     });
-    const selected = await inspect('getSelectedSummaryWidget', { objectGroup: group }).catch(() => ({}));
+    const selected = await inspect('getSelectedSummaryWidget', { objectGroup: GROUP }).catch(() => ({}));
     return { widgets: this.#outline(tree.result), selected: selected.result && this.#widget(selected.result) };
   }
 
-  async #dart(name, args) {
-    if (!this.#server || this.#server.closed) this.#server = new DartServer(this.#root);
-    return (await this.#server.call(name, args)).join('\n');
+  async evaluate(app, expression, options) {
+    const answer = await this.run(app, expression, options);
+    return answer.valueAsStringIsTruncated ? (await this.#object(app, answer.id)).valueAsString : answer.valueAsString;
+  }
+
+  async picture(app) {
+    const { id } = await this.run(app, PICTURE);
+    for (let count = 0; count < 100; count += 1) {
+      const [found] = (await this.#object(app, id)).elements;
+      if (found?.kind === 'String') throw new Error(found.valueAsString);
+      if (found) return (await this.#object(app, found.id)).bytes;
+      await sleep(50);
+    }
+    throw new Error('the app drew no picture in 5 seconds');
+  }
+
+  async run(app, expression, { library = app.library, scope } = {}) {
+    const answer = await this.ask(app, 'evaluate', { targetId: library, expression, scope, disableBreakpoints: true });
+    if (answer.type === '@Error') throw new Error(answer.message.split('\n').slice(0, 3).join(' '));
+    return answer;
+  }
+
+  #object(app, objectId) {
+    return this.ask(app, 'getObject', { objectId });
+  }
+
+  async #dart(name, args, limit) {
+    if (!this.#server || this.#server.closed) this.#server = new DartServer(this.#root, this.#limits);
+    return (await this.#server.call(name, args, limit)).join('\n');
   }
 
   async #update(app, tool) {
     return /succeeded/i.test(await this.#dart(tool, { appUri: app.uri }));
   }
 
-  async #ask(app, method, args) {
-    const answer = await this.#dart('vm_service', {
+  async ask(app, method, args, limit) {
+    const given = {
       command: 'callMethod',
       appUri: app.uri,
       method,
       ...(app.isolate && { isolateId: app.isolate }),
       ...(args && { arguments: args }),
-    });
-    return JSON.parse(answer);
+    };
+    const answer = await this.#dart('vm_service', given, limit);
+    try {
+      return JSON.parse(answer);
+    } catch {
+      throw new Error(answer.split('\n')[0].slice(0, 300));
+    }
   }
 
   async #inspect(app) {
     try {
-      const isolate = (await this.#ask(app, 'getVM')).isolates[0].id;
+      const isolate = (await this.ask(app, 'getVM', undefined, this.#findLimit)).isolates[0].id;
       const found = { ...app, isolate };
-      const { rootLib, startTime, extensionRPCs = [] } = await this.#ask(found, 'getIsolate');
+      const { rootLib, startTime, extensionRPCs = [], libraries = [] } = await this.ask(found, 'getIsolate', undefined, this.#findLimit);
       if (!extensionRPCs.includes('ext.flutter.reassemble')) return null;
       const uris = [rootLib.uri, `package:${this.#name}/main.dart`];
-      const files = (await this.#ask(found, 'lookupResolvedPackageUris', { uris, local: true })).uris.filter(Boolean);
-      const ours = files.length === 0 ? app.exact : files.some((uri) => this.#path(uri));
-      return ours ? { ...found, started: startTime } : null;
-    } catch {
-      return null;
+      const files = (await this.ask(found, 'lookupResolvedPackageUris', { uris, local: true })).uris.filter(Boolean);
+      const ours = files.length === 0 ? app.exact : files.some((uri) => this.path(uri));
+      return ours ? { ...found, started: startTime, library: libraries.find(({ uri }) => uri === EVALUATE_IN)?.id, http: extensionRPCs.includes('ext.dart.io.getHttpProfile') } : null;
+    } catch (error) {
+      if (error.silent) throw error;
+      return error.late && app.exact ? { ...app, quiet: true } : null;
     }
   }
 
-  async #stream(app, stream) {
-    return (await this.#ask({ uri: app.uri }, 'getStreamHistory', { stream })).history;
+  async stream(app, stream) {
+    return (await this.ask({ uri: app.uri }, 'getStreamHistory', { stream })).history;
   }
 
-  async #history(app, since = 0) {
-    const history = await this.#stream(app, 'Extension');
+  async history(app, since = 0) {
+    const history = await this.stream(app, 'Extension');
     const reports = history.filter(({ extensionKind }) => extensionKind === 'Flutter.Error');
     const recent = reports.filter(({ timestamp }) => timestamp > since);
     const firstSinceReload = recent.findLastIndex(({ extensionData }) => extensionData.errorsSinceReload === 0);
@@ -231,7 +296,7 @@ export class LiveApp {
     };
   }
 
-  #path(uri) {
+  path(uri) {
     const own = `package:${this.#name}/`;
     if (uri.startsWith(own)) return `lib/${uri.slice(own.length)}`;
     return uri.startsWith('file:') ? pathInside(this.#root, real(fileURLToPath(uri))) : null;
@@ -239,7 +304,7 @@ export class LiveApp {
 
   #place(line) {
     const [, uri, row, column] = SOURCE.exec(line) ?? [];
-    const path = uri && this.#path(uri);
+    const path = uri && this.path(uri);
     return path ? { path, at: `${path}:${row}:${column}` } : null;
   }
 
@@ -284,7 +349,7 @@ export class LiveApp {
 
   #widget(node) {
     const { file, line } = node.creationLocation ?? {};
-    const path = file && this.#path(file);
+    const path = file && this.path(file);
     return path ? { name: node.description.replace(/-\[.*\]$/, ''), text: node.textPreview, path, line } : null;
   }
 

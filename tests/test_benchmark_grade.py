@@ -178,6 +178,13 @@ class BenchmarkPackageTests(unittest.TestCase):
             source = f"part of 'notes_cubit.dart';\n\nfinal class GetNotesSuccessState extends NotesState {body}\n\n{failure}"
             self.assertEqual(self.grade_files('u1', {path: source}).get('data_in_success_state'), hits, body)
 
+    def test_a_failed_fetch_in_a_snackbar_is_counted(self):
+        path = 'lib/feature/notes/presentation/notes_screen/ui/notes_screen.dart'
+        for state, hits in (('GetNotesFailureState', 1), ('DeleteNoteFailureState', None)):
+            for block in ('{{\n            context.showErrorSnackBar(state.failure.message);\n          }}', 'context.showErrorSnackBar(state.failure.message);'):
+                source = f'final listener = (context, state) {{\n          if (state is {state}) {block.format()}\n        }};\n'
+                self.assertEqual(self.grade_files('u1', {path: source}).get('failed_fetch_in_snackbar'), hits, source)
+
     def test_a_repeated_update_must_reach_the_screen(self):
         logic = 'lib/feature/trip_filters/presentation/trip_filters_screen/logic/'
         plain = '{\n  const SelectPeriodSuccessState();\n}'

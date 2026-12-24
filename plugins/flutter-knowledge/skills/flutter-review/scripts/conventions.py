@@ -62,7 +62,9 @@ def feature_placement(parts, relative, code):
 
 NEW_CODE_RULES = frozenset({
     'widget_method', 'builder_filter', 'text_input_action', 'screenutil_import', 'static_constructor', 'untyped_locator',
+    'fetch_failure_snackbar',
 })
+STATE_TEST = r'\w+\s+(?:is|case)\s+\w+\s*(?:\([^()]*\))?'
 
 
 def named_arguments(code, open_at):
@@ -99,6 +101,28 @@ def static_only_constructors(code):
             yield match.start(), name
 
 
+def branch(code, start):
+    depth = 0
+    for index in range(start, len(code)):
+        depth += (code[index] in '([{') - (code[index] in ')]}')
+        if depth < 0 or depth == 0 and code[index] in ';,}':
+            return code[start:index]
+    return code[start:]
+
+
+def fetch_failure_snackbars(code):
+    guards = [(match.start(), match[0], match.end()) for match in re.finditer(r'\b\w+FailureState\s*(?:\([^()]*\)\s*)?(?::|=>)', code)]
+    for match in re.finditer(r'\bif\s*\(', code):
+        end = closing(code, match.end() - 1)
+        condition = code[match.end():end].strip()
+        if re.fullmatch(rf'{STATE_TEST}(?:\s*\|\|\s*{STATE_TEST})*', condition):
+            guards.append((match.start(), condition, end + 1))
+    for start, condition, shown in guards:
+        fetch = re.search(r'\b(?:Get|Fetch|Load)[A-Z]\w*FailureState\b', condition)
+        if fetch and re.search(r'\bshow\w*Snack\w*\s*\(', branch(code, shown)):
+            yield start, fetch[0]
+
+
 def hard_rule_findings(relative, code, strings):
     hits = []
 
@@ -123,6 +147,8 @@ def hard_rule_findings(relative, code, strings):
         for match in re.finditer(r'\b(?:BlocBuilder|BlocConsumer)\s*(?:<\s*(\w+)[^;{}]*?>)?\s*\(', code):
             if match[1] != 'SkinCubit' and 'buildWhen' not in named_arguments(code, match.end() - 1):
                 add('builder_filter', 'Add buildWhen with the exact state types this builder rebuilds on.', match.start())
+        for start, name in fetch_failure_snackbars(code):
+            add('fetch_failure_snackbar', f'{name} is a failed fetch: show it only in the Body, as AppErrorWidget with a retry. A snackbar is for a failed action.', start)
     return hits
 
 
