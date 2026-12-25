@@ -19,20 +19,24 @@ After implementing or changing a screen from HTML or Figma, run this loop in the
 
 Compare the original HTML/Figma reference against the Flutter capture. A passing Flutter-to-Flutter regression test, a successful `--update-goldens`, or a clean analyzer does not establish design fidelity. Preserve the source reference; never regenerate it from Flutter.
 
-Write `docs/design/verification.md` (or update the project's existing equivalent) with one row per screen/state/reference variant:
+`match` in the running app prints both percentages of each screen. Give them in your answer, one line per screen with its status, and that is the record. A report file would only repeat it in the user's project, so write one when the golden harness was the camera, the project already keeps one or the user asks.
+
+The report is `docs/design/verification.md` (or the project's existing equivalent), with one row per screen/state/reference variant:
 
 | Screen / state | Source and reference PNG | Capture profile | Flutter PNG / diff PNG | Overall difference | Worst region | Status / remaining differences |
 | --- | --- | --- | --- | --- | --- | --- |
 
-For the review helper, use stable plain-text screen/state/variant labels in the first column, Markdown links to one local reference PNG in the second and to the Flutter PNG then diff PNG in the fourth, and plain percentage values in the fifth and sixth. Artifact links resolve relative to this report. Supply these labels to `flutter-review` through repeated `--design-screen` arguments, including every required row from task scope.
+For the review helper, use stable plain-text screen/state/variant labels in the first column, Markdown links to one local reference PNG in the second and to the Flutter PNG then diff PNG in the fourth, and plain percentage values in the fifth and sixth. Artifact links resolve relative to this report. Supply these labels to `flutter-review` through repeated `--design-screen` arguments, including every required row from task scope. Copy pictures that `match` took from `build/visual_diff/` next to the report before you link them.
 
-Record the source HTML path/URL and selector/state, or Figma frame/node identity; logical size, DPR, safe-area insets, skin, locale, text scale and deterministic data; the exact comparison command, tolerance, shift, thresholds and any ignored regions with reasons. Link the artifacts and retain the command output. Report both percentages printed by the tool, rounded to two decimals. These measure pixel differences under the recorded settings, not human-perceived quality or a design accuracy score. Ignored pixels are cleared from the difference mask; the overall denominator remains the full canvas.
+In the report, record the source HTML path/URL and selector/state, or Figma frame/node identity; logical size, DPR, safe-area insets, skin, locale, text scale and deterministic data; the exact comparison command, tolerance, shift, thresholds and any ignored regions with reasons. Link the artifacts and retain the command output. Report both percentages printed by the tool, rounded to two decimals. These measure pixel differences under the recorded settings, not human-perceived quality or a design accuracy score. Ignored pixels are cleared from the difference mask; the overall denominator remains the full canvas.
 
-Use **VERIFIED** only when comparison exits 0 and inspection finds no remaining fixable mismatch. Use **DIFF** when thresholds fail or a fixable visual defect remains, even if the command passed. Use **NOT VERIFIED** when a reference, font, capture dependency, SDK or permitted command is unavailable, or capture sizes cannot be aligned; state the blocker and never invent a percentage. A stopped loop is not automatically verified. Summarize every screen's status and measured differences in the final response, with a link to the evidence.
+Use **VERIFIED** only when comparison exits 0 and inspection finds no remaining fixable mismatch. Use **DIFF** when thresholds fail or a fixable visual defect remains, even if the command passed. Use **NOT VERIFIED** when a reference, font, capture dependency, SDK or permitted command is unavailable, or capture sizes cannot be aligned; state the blocker and never invent a percentage. A stopped loop is not automatically verified. Summarize every screen's status and measured differences in the final response, with a link to the report if there is one.
 
 For variants with no supplied design, record source comparison as NOT VERIFIED (no reference); regression/accessibility checks can still run separately. Whole-app planning produces proposed coverage and briefs, not captures of unimplemented Flutter screens or measured results.
 
 ## Preflight and repeatable runs
+
+This section is for the golden harness. While the user runs the app, compare there with [`match`](#the-two-pictures) and skip it.
 
 Before the first screen matrix, run the [core and capture preflight](references/preflight.md): shared-core wiring, expected-state assertions, fonts, shadows, text metrics, inputs, loading frames and the source capture profile on one or two representative rows. Apply the applicable pending-operation, disposal and combined Arabic/large-text/narrow/keyboard checks from it before spending visual rounds on polish.
 
@@ -52,19 +56,25 @@ Both use the same logical viewport, pixel ratio, insets, skin, locale and text s
 
 **The design (reference).** Keep it next to the design files (`design/reference/<screen>_<state>.png`), never in a `goldens/` folder.
 
-- An HTML prototype's first screen — headless Chrome. `$CHROME` is the Chrome binary (`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` on macOS, `google-chrome` on Linux). The iframe gives the page its real width: Chrome lays no window out narrower than 500 px, so `--window-size=375,812` on its own photographs the left part of a 500 px page.
+- HTML pages — [one command](../html-to-widget/SKILL.md#read-the-design-with-one-command) photographs them at their real width, writes what each text measures (`<page>.json`, read by `match` below) and prints the layout:
 
 ```bash
-mkdir -p build/visual_diff
-echo "<body style='margin:0'><iframe src='file://<absolute-prototype-path>' style='display:block;border:0;width:375px;height:812px'>" > build/visual_diff/frame.html
-"$CHROME" --headless=new --disable-gpu --allow-file-access-from-files --hide-scrollbars --window-size=375,812 --force-device-scale-factor=2 --virtual-time-budget=3000 --screenshot=<reference.png> "file://$PWD/build/visual_diff/frame.html"
+python3 "<html-to-widget-directory>/scripts/capture_html.py" <prototype.html> <more.html> --size 375x812 --out design/reference
 ```
 
-- A state reached through the prototype's JS (a tab, a sheet, a filled form) — puppeteer or Playwright: launch Chrome with `args: ['--force-device-scale-factor=2']`, set a 375×812 viewport with `deviceScaleFactor: 2`, drive the JS with `page.evaluate`, then `page.screenshot({ path })`. The launch flag is what makes it a 2x screen: with `deviceScaleFactor` alone, Chrome still rounds `line-height: normal` to whole pixels as on a 1x screen, and the page drifts a pixel or two from what people see. Verify the saved PNG dimensions; a scaled browser preview is not a full-resolution reference.
+- A state reached through the prototype's JS (a tab, a sheet, a filled form) — the same command for one page, with `--run "openSheet()" --name trips_sheet`. A state that needs real clicks or typing: puppeteer or Playwright, launched with `args: ['--force-device-scale-factor=2']` and a viewport with `deviceScaleFactor: 2`. With the viewport's factor alone, Chrome rounds `line-height: normal` to whole pixels as on a 1x screen, and the page drifts a pixel or two from what people see.
 - A Figma frame — export it at 2x.
 - A prototype with a theme switch has a design per skin: capture a reference in each, and compare each skin's golden with its own.
 
-**The screen (actual).** Use [the shared capture harness](../golden-tests/references/capture.md), composed with the configured project APIs and set up in the same state. Run its golden test with:
+**The screen (actual).** While the user runs the app, compare it there, with `match` steps in [the walk through the flow](../flutter-knowledge/references/dart-mcp.md#walk-a-finished-flow-in-one-call):
+
+```json
+["tap Trips", "match design/reference/trips.png", "tap Cairo", "match design/reference/trip.png"]
+```
+
+Each one shows the app at the design's size and answers in a few seconds with the result of `compare.py`, the two pictures, and what is off: a space or a line height that moves everything below it once, and each text with a wrong size, weight, color or horizontal place. Fix everything it names before you compare again, and go on until it says `matches`: the pixel limit alone lets a text sit several pixels off. Where the server's data differs from the design's, `fake` the reply with the design's. The numbers are those of a golden test, so write one only when the user asks for it or the project already keeps goldens of its screens.
+
+Without a running app, a golden test is the camera. Use [the shared capture harness](../golden-tests/references/capture.md), composed with the configured project APIs and set up in the same state, and run it with:
 
 ```bash
 flutter test --reporter failures-only --update-goldens <path/to/screen_golden_test.dart>
@@ -106,7 +116,7 @@ The output is the capture, faded, with differing pixels in red. The script also 
 ## The loop
 
 1. Capture both pictures.
-2. Compare, and read the diff image.
+2. Compare, and read the diff image. With `match`, the list of texts that are off comes first.
 3. Sort what is red into what the code can fix and what it cannot or must not:
    - **The code cannot fix** a renderer difference whose cause has been verified after checking typography and capture setup.
    - **The code must not fix without revisiting the decision** a difference from an agreed scale-preserving mapping (a 28px padding built as 24, a 26px title built as 24). Follow the early design decision: exact-source authorization permits measured role tokens, never presentation literals.
@@ -119,7 +129,7 @@ A size mismatch stops the script: rescaling one image to fit the other buries th
 
 For comparison-only work, stop with the source/Flutter/diff artifacts, measurements and inspection report. Do not promote a regression baseline, generate regression variants or start fixes unless that additional work is authorized.
 
-For authorized design implementation, after the source comparison and PNG review pass, use `golden-tests` and its [coverage/handoff contract](../golden-tests/references/coverage-handoff.md) to preserve prior baselines, promote eligible inspected candidates and pass the ordinary regression check without `--update-goldens`. Compare each design-backed variant against its own reference; the others establish regression coverage only. Do not finish with candidates alone or treat a skipped/empty regression suite as a pass. Commit only when authorized. Later baseline updates need an intentional UI change and inspection of every changed PNG.
+For authorized design implementation that used the golden harness, or in a project that already keeps goldens of these screens, after the source comparison and PNG review pass, use `golden-tests` and its [coverage/handoff contract](../golden-tests/references/coverage-handoff.md) to preserve prior baselines, promote eligible inspected candidates and pass the ordinary regression check without `--update-goldens`. Compare each design-backed variant against its own reference; the others establish regression coverage only. Do not finish with candidates alone or treat a skipped/empty regression suite as a pass. Commit only when authorized. Later baseline updates need an intentional UI change and inspection of every changed PNG.
 
 ## What this does not catch
 

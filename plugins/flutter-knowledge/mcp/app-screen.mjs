@@ -10,23 +10,69 @@ export const WALK = `
   final items = <List<String>>[];
   final elements = <Element>[];
   var ready = true;
-  bool reachable(RenderBox box, Offset point) {
+  var behind = 0;
+  Iterable<RenderObject> touchedAt(Offset point) {
     final result = HitTestResult();
     try {
       binding.hitTestInView(result, point, view.flutterView.viewId);
     } catch (_) {
       ready = false;
     }
-    return result.path.any((entry) => entry.target == box);
+    return result.path.map((entry) => entry.target).whereType<RenderObject>();
   }
+  bool reachable(RenderBox box, Offset point) => touchedAt(point).contains(box);
   Rect areaOf(RenderBox box) => MatrixUtils.transformRect(box.getTransformTo(null), Offset.zero & box.size);
+  Rect shownOf(RenderBox box) {
+    var area = areaOf(box).intersect(screen);
+    for (RenderObject child = box; child.parent != null; child = child.parent!) {
+      final clip = child.parent!.describeApproximatePaintClip(child);
+      if (clip != null) area = area.intersect(MatrixUtils.transformRect(child.parent!.getTransformTo(null), clip));
+    }
+    return area;
+  }
+  bool solid(RenderObject target) {
+    if (target is RenderBlockSemantics) return target.blocking;
+    if (target is RenderParagraph || target is RenderImage) return true;
+    final decoration = target is RenderDecoratedBox ? target.decoration as dynamic : null;
+    if (decoration is BoxDecoration || decoration is ShapeDecoration) {
+      if (decoration.gradient != null || decoration.image != null) return true;
+      return decoration.color != null && decoration.color.a > 0.3;
+    }
+    final painted = target is RenderPhysicalModel || target is RenderPhysicalShape || target.runtimeType.toString() == '_RenderColoredBox';
+    return painted && (target as dynamic).color.a > 0.3;
+  }
+  bool covered(RenderBox box, Offset point) {
+    final path = touchedAt(point);
+    if (path.contains(box)) return false;
+    final own = <RenderObject>{for (RenderObject? part = box; part != null; part = part.parent) part};
+    return path.any((target) => !own.contains(target) && solid(target));
+  }
+  Iterable<String> flawsOf(RenderObject? paragraph) sync* {
+    if (paragraph is! RenderParagraph || paragraph.debugNeedsLayout) return;
+    if (paragraph.didExceedMaxLines || paragraph.textSize.height > paragraph.size.height + 1) yield 'cut off';
+    final text = paragraph.text.toPlainText();
+    List<Rect> boxesOf(int start, int end) => [for (final box in paragraph.getBoxesForSelection(TextSelection(baseOffset: start, extentOffset: end))) box.toRect()];
+    for (final word in RegExp(r'[\\p{L}\\p{M}\\p{N}]+(?:[.,:]\\p{N}+)*', unicode: true).allMatches(text)) {
+      if (RegExp(r'[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}]', unicode: true).hasMatch(word[0]!)) continue;
+      final boxes = boxesOf(word.start, word.end);
+      if (boxes.length > 1 && (boxes.last.center.dy - boxes.first.center.dy).abs() > boxes.first.height / 2) yield 'splits \${word[0]!.replaceAll(',', '')}';
+    }
+    if (paragraph.textDirection != TextDirection.rtl) return;
+    Rect? boxOf(int start, int end) => boxesOf(start, end).firstOrNull;
+    for (final match in RegExp(r'(\\d[\\d.,:]*)\\s+([\\u0600-\\u06ff]+)').allMatches(text)) {
+      final number = boxOf(match.start, match.start + match[1]!.length);
+      final word = boxOf(match.end - match[2]!.length, match.end);
+      if (number == null || word == null || (number.center.dy - word.center.dy).abs() > number.height / 2) continue;
+      if ((number.left - word.right).abs() > number.height) yield '\${match[1]!.replaceAll(',', '')} is drawn away from \${match[2]}';
+    }
+  }
   List<String>? add(Element element, String kind, String text, Iterable<String> marks, [String value = '']) {
     final box = element.findRenderObject();
     if (box is! RenderBox || !box.attached || !box.hasSize || box.size.isEmpty) return null;
-    final area = areaOf(box);
-    final seen = area.overlaps(screen);
-    final at = (seen ? area.intersect(screen) : area).center;
-    final place = !seen ? 'off' : reachable(box, at) ? '' : 'covered';
+    final shown = shownOf(box);
+    final seen = shown.width > 0 && shown.height > 0;
+    final at = (seen ? shown : areaOf(box)).center;
+    final place = !seen ? 'off' : covered(box, at) ? 'covered' : '';
     final item = [kind, text, marks.toSet().join(','), '\${at.dx.round()}', '\${at.dy.round()}', place, value];
     items.add(item);
     elements.add(element);
@@ -48,7 +94,10 @@ export const WALK = `
     final render = element is RenderObjectElement ? element.renderObject : null;
     if (render is RenderOpacity && render.opacity == 0 || render is RenderAnimatedOpacity && render.opacity.value == 0) return;
     final name = widget.runtimeType.toString();
-    if (name == 'ModalBarrier') return;
+    if (name == 'ModalBarrier') {
+      behind = items.length;
+      return;
+    }
     if (name.endsWith('ProgressIndicator') || name.endsWith('ActivityIndicator')) {
       add(element, 'progress indicator', '', marks);
       return;
@@ -74,6 +123,12 @@ export const WALK = `
     } else if (name == 'InputDecorator') {
       final decoration = (widget as dynamic).decoration;
       told = [for (final text in [decoration.labelText, decoration.hintText]) if (text is String) text];
+      void seek(Element child, bool inside) {
+        inside = inside || identical(child.widget, decoration.label) || identical(child.widget, decoration.hint);
+        if (inside && child.widget is RichText) told = [...told, (child.widget as RichText).text.toPlainText()];
+        child.visitChildren((next) => seek(next, inside));
+      }
+      element.visitChildren((child) => seek(child, false));
     } else if (name == 'CupertinoTextField') {
       final text = (widget as dynamic).placeholder;
       told = [if (text is String) text];
@@ -94,7 +149,7 @@ export const WALK = `
       if (icon && label == null) add(element, 'icon', '', marks);
       if (icon && label != null && label[0].isEmpty) label[0] = 'icon';
       if (!icon && text.isNotEmpty && label != null && label[0].isEmpty) label[0] = 'read aloud';
-      if (!icon && text.isNotEmpty && !told.contains(text)) add(element, 'text', text, marks);
+      if (!icon && text.isNotEmpty && !told.contains(text)) add(element, 'text', text, [...marks, ...flawsOf(render)]);
     }
     final first = items.length;
     final children = <Element>[];
@@ -116,22 +171,53 @@ export const WALK = `
 const REPORT = `
   final scheduler = SchedulerBinding.instance;
   final busy = !ready || scheduler.transientCallbackCount > 0 || scheduler.hasScheduledFrame;
-  final head = [busy ? 'busy' : '', '\${view.size.width}', '\${view.size.height}', further.join(' and ')];
+  final head = [busy ? 'busy' : '', '\${view.size.width}', '\${view.size.height}', further.join(' and '), '\$behind', '\${DateTime.now().millisecondsSinceEpoch}'];
   return [head, ...items].map((parts) => parts.join('\\u{1f}')).join('\\u{1e}');
 `;
 
 export const LOOK = `() { if (SchedulerBinding.instance.schedulerPhase != SchedulerPhase.idle) return 'busy'; ${WALK} ${REPORT} }()`;
 
 export function readScreen(report) {
-  const [[state, width, height, further], ...items] = report.split(ITEM).map((item) => item.split(PART));
+  const [[state, width, height, further, behind = 0, at = 0], ...items] = report.split(ITEM).map((item) => item.split(PART));
   return {
     drawn: width !== undefined,
     busy: state === 'busy',
     width: Number(width),
     height: Number(height),
     further,
+    behind: Number(behind),
+    at: Number(at),
     items: items.map(([kind, text, marks, x, y, place, value], index) => ({ index, kind: kind || 'label', text, marks: marks ? marks.split(',') : [], x, y, place, value })),
   };
+}
+
+const letters = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+function onStage(widgets, texts) {
+  const shown = new Set(texts.map(letters));
+  const known = new Map();
+  const isShown = (text) => {
+    if (!known.has(text)) known.set(text, shown.has(letters(text)) || (letters(text).length > 3 && [...shown].some((one) => one.includes(letters(text)))));
+    return known.get(text);
+  };
+  const kept = [];
+  const visit = (from, to) => {
+    for (let index = from, end; index < to; index = end) {
+      end = index + 1;
+      while (end < to && widgets[end].depth > widgets[index].depth) end += 1;
+      const named = widgets.slice(index, end).flatMap(({ text }) => (text && letters(text) ? [text] : []));
+      if (named.filter(isShown).length < named.length / 2) continue;
+      kept.push(widgets[index]);
+      visit(index + 1, end);
+    }
+  };
+  visit(0, widgets.length);
+  return kept.length > 0 ? kept : widgets;
+}
+
+export async function screenOf(live, app) {
+  const [{ widgets, selected }, { items }] = await Promise.all([live.screen(app), live.repeat(app, LOOK).then(readScreen, () => ({ items: [] }))]);
+  return { widgets: items.length > 0 ? onStage(widgets, items.map(({ text }) => text)) : widgets, selected };
 }
 
 function fieldValue({ marks, value }) {
@@ -144,27 +230,29 @@ export function quoted(text) {
   return `"${line.length > 200 ? `${line.slice(0, 200)}…` : line}"`;
 }
 
-function line(item) {
+function line(item, aside) {
   const { kind, text, marks, x, y } = item;
   const name = [kind === 'text' ? '' : kind, text && quoted(text)].filter(Boolean).join(' ');
   const state = marks.filter((mark) => mark !== 'obscured');
-  const place = text || kind === 'field' ? '' : `at ${x},${y}`;
+  const place = aside || text || kind === 'field' ? '' : `at ${x},${y}`;
   return [[name, place].filter(Boolean).join(' '), kind === 'field' && fieldValue(item), ...state].filter(Boolean).join(', ');
 }
 
-export function screenLines({ items, further }) {
+export function screenLines({ items, further, behind }, aside = false) {
   const lines = [];
   for (const item of items.filter(({ kind, place }) => place === '' && kind !== 'read aloud')) {
-    const text = line(item);
+    const text = line(item, aside);
     if (lines.at(-1)?.text === text) lines.at(-1).times += 1;
     else lines.push({ text, times: 1 });
   }
   const shown = lines.slice(0, MAX_ITEMS).map(({ text, times }) => (times > 1 ? `${text}, ${times} times` : text));
-  const hidden = items.filter(({ kind, place, text }) => place === 'covered' && text && kind !== 'read aloud').map(({ text }) => quoted(text)).join(' ');
+  const covered = items.filter(({ kind, place, text }) => place === 'covered' && text && kind !== 'read aloud');
+  const hidden = covered.filter(({ index }) => index >= behind).map(({ text }) => quoted(text)).join(' ');
   return [
     ...shown,
     ...(lines.length > MAX_ITEMS ? [`…and ${lines.length - MAX_ITEMS} more`] : []),
-    ...(hidden ? [`Covered, clipped or not taking touches: ${hidden.length > MAX_HIDDEN ? `${hidden.slice(0, MAX_HIDDEN)}…` : hidden}`] : []),
+    ...(hidden ? [`Hidden behind something else: ${hidden.length > MAX_HIDDEN ? `${hidden.slice(0, MAX_HIDDEN)}…` : hidden}`] : []),
+    ...(covered.some(({ index }) => index < behind) ? ['A sheet, dialog or menu is open over the rest.'] : []),
     ...(further ? [`It scrolls further ${further}.`] : []),
   ];
 }

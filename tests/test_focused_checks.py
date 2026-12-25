@@ -31,10 +31,14 @@ class FocusedCheckSelectionTests(unittest.TestCase):
             'golden-tests/references/new-notes.md': {'harness_compatibility'},
             'golden-tests/scripts/state_coverage.py': {'golden_handoff'},
             'html-to-widget/scripts/layout-tree.js': {'layout_tree', 'html_to_theme', 'calibration'},
+            'html-to-widget/scripts/capture_html.py': {'layout_tree', 'html_to_theme', 'calibration'},
+            'html-to-widget/scripts/page_outline.py': {'layout_tree', 'html_to_theme', 'calibration'},
+            'html-to-widget/scripts/read-page.js': {'layout_tree', 'html_to_theme', 'calibration'},
+            'html-to-widget/scripts/symbol_font.py': {'layout_tree', 'html_to_theme', 'calibration'},
             'set-theme-from-html/scripts/audit_fonts.py': {'html_to_theme', 'calibration'},
             'visual-verification/SKILL.md': {'harness_compatibility', 'skill_selection', 'layout_tree'},
             'visual-verification/scripts/stage_usage.py': {'stage_usage'},
-            'visual-verification/scripts/compare.py': CHECKS.VISUAL | {'html_to_theme'},
+            'visual-verification/scripts/compare.py': CHECKS.VISUAL | {'html_to_theme', 'running_app'},
             'visual-verification/scripts/design_cache.py': CHECKS.VISUAL | {'html_to_theme'},
         }
         for relative, expected in cases.items():

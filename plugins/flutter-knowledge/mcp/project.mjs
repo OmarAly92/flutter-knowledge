@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const WINDOWS = process.platform === 'win32';
+const NOT_SEARCHED = new Set(['node_modules', 'build', 'Pods']);
+const MOST_FOLDERS = 500;
 
 export function folderAbove(start, name) {
   let dir = resolve(start);
@@ -17,8 +19,35 @@ export function folderAbove(start, name) {
   return null;
 }
 
+function foldersIn(folder) {
+  try {
+    return readdirSync(folder, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && !NOT_SEARCHED.has(entry.name))
+      .map(({ name }) => join(folder, name));
+  } catch {
+    return [];
+  }
+}
+
+function isApp(folder) {
+  try {
+    const flutter = /^\s+sdk:\s*["']?flutter\b/m.test(readFileSync(join(folder, 'pubspec.yaml'), 'utf8'));
+    return flutter && readdirSync(join(folder, 'lib')).some((file) => /^main\w*\.dart$/.test(file));
+  } catch {
+    return false;
+  }
+}
+
+function onlyAppBelow(top) {
+  if (top === homedir() || !existsSync(join(top, '.git'))) return null;
+  const near = foldersIn(top);
+  const apps = near.filter(isApp);
+  const found = apps.length > 0 ? apps : near.flatMap(foldersIn).slice(0, MOST_FOLDERS).filter(isApp);
+  return found.length === 1 ? found[0] : null;
+}
+
 export function projectFolder(start) {
-  return folderAbove(start, 'pubspec.yaml');
+  return folderAbove(start, 'pubspec.yaml') ?? onlyAppBelow(resolve(start));
 }
 
 export function projectRoot(start) {
@@ -54,13 +83,40 @@ export function pathInside(root, file) {
 }
 
 export function changedAfter(root, time) {
-  return ['lib', 'assets'].flatMap((folder) => {
+  const files = ['lib', 'assets'].flatMap((folder) => {
     if (!existsSync(join(root, folder))) return [];
     return readdirSync(join(root, folder), { recursive: true })
-      .map((file) => join(folder, file))
-      .filter((file) => (folder === 'assets' || file.endsWith('.dart')) && statSync(join(root, file), { throwIfNoEntry: false })?.mtimeMs > time)
-      .map((file) => file.split(sep).join('/'));
+      .filter((file) => folder === 'assets' || file.endsWith('.dart'))
+      .map((file) => join(folder, file).split(sep).join('/'));
   });
+  return ['pubspec.yaml', ...files].filter((file) => statSync(join(root, file), { throwIfNoEntry: false })?.mtimeMs > time);
+}
+
+export function standIns(root, files) {
+  const made = files.flatMap((file) => {
+    const path = join(root, file);
+    try {
+      const folder = mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '', { flag: 'wx' });
+      return [{ path, folder }];
+    } catch {
+      return [];
+    }
+  });
+  return () => {
+    for (const { path } of made) if (statSync(path, { throwIfNoEntry: false })?.size === 0) rmSync(path);
+    for (const { path, folder } of made) {
+      for (let dir = dirname(path); folder && dir.startsWith(folder); dir = dirname(dir)) removeIfEmpty(dir);
+    }
+  };
+}
+
+function removeIfEmpty(folder) {
+  try {
+    rmdirSync(folder);
+  } catch {
+    return;
+  }
 }
 
 function recordFile(key, kind) {

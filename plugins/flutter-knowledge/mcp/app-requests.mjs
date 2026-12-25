@@ -1,11 +1,14 @@
 import { gunzipSync } from 'node:zlib';
+import { sendGet } from './app-dio.mjs';
 
 const SECRET = /pass(?:word|code|phrase|wd)|token|secret|api_?key|authorization|session|cookie|card_?number|iban|(?:^|_)(?:otp|pin|cvv|cvc)(?:_|$)/;
+const NOT_RECORDED = 'The requests of this app cannot be recorded. That works for apps with dart:io, so not on the web.';
 const MAX_KEPT = 200;
 const MAX_LISTED = 30;
 const MAX_BODIES = 3;
 const MAX_BODY = 6000;
 const MAX_TEXT = 200;
+const MAX_FAILURE = 300;
 
 function isSecret(key) {
   return SECRET.test(key.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase());
@@ -88,6 +91,12 @@ export class AppRequests {
     return this.possible ? (await this.#ask('getHttpProfile')).requests : [];
   }
 
+  async failed(since, most) {
+    if (!this.possible || (await this.record())) return [];
+    const failed = (await this.all()).filter(({ startTime, request, response }) => startTime > since && (request?.error || response?.error || response?.statusCode >= 400));
+    return Promise.all(failed.slice(-most).map(async (request) => (await this.bodies(request)).replace(/\s+/g, ' ').slice(0, MAX_FAILURE)));
+  }
+
   async since() {
     if (!this.possible) return [];
     const { requests } = await this.#ask('getHttpProfile', { updatedSince: `${this.#since}` });
@@ -98,11 +107,21 @@ export class AppRequests {
     return (await this.since()).filter(({ request, response }) => !request?.error && !response?.error && !response?.endTime).map(({ id }) => id);
   }
 
-  line({ method, uri, startTime, endTime, request = {}, response = {} }) {
+  line(sent) {
+    const { startTime, endTime, request = {}, response = {} } = sent;
+    const answered = response.statusCode && !(request.error ?? response.error);
+    return `${this.#outcome(sent)}${answered ? `, ${Math.round(((response.endTime ?? endTime) - startTime) / 1000)} ms` : ''}`;
+  }
+
+  lines(requests) {
+    const alike = new Map();
+    for (const sent of requests) alike.set(this.#outcome(sent), [...(alike.get(this.#outcome(sent)) ?? []), sent]);
+    return [...alike].map(([outcome, sent]) => (sent.length > 1 ? `${outcome}, ${sent.length} times` : this.line(sent[0])));
+  }
+
+  #outcome({ method, uri, request = {}, response = {} }) {
     const failure = request.error ?? response.error;
-    const end = response.endTime ?? endTime;
-    const result = failure ? `failed: ${failure}` : response.statusCode ? `${response.statusCode}, ${Math.round((end - startTime) / 1000)} ms` : 'no answer yet';
-    return `${method} ${address(uri)} ${result}`;
+    return `${method} ${address(uri)} ${failure ? `failed: ${failure}` : response.statusCode || 'no answer yet'}`;
   }
 
   async bodies(request) {
@@ -114,8 +133,17 @@ export class AppRequests {
     ].join('\n');
   }
 
+  async send(path) {
+    if (!this.possible) return NOT_RECORDED;
+    await this.record();
+    const note = await sendGet(this.#live, this.#app, path);
+    const wanted = path.split('?')[0].replace(/\/$/, '');
+    const sent = (await this.since()).findLast(({ method, uri }) => method === 'GET' && new URL(uri).pathname.replace(/\/$/, '').endsWith(wanted));
+    return sent ? `${note}${await this.bodies(sent)}` : `The app answered \`${path}\` without a request that could be recorded, from a cache or a native client.`;
+  }
+
   async report(find) {
-    if (!this.possible) return 'The requests of this app cannot be recorded. That works for apps with dart:io, so not on the web.';
+    if (!this.possible) return NOT_RECORDED;
     if (await this.record()) return 'Recording the requests of the app from now on. Repeat what sends the request, with `drive_app` or by asking the user, and call this again.';
     const all = await this.all();
     if (all.length === 0) return 'The app has sent no request since the recording started, or it uses a native client, which cannot be recorded.';

@@ -8,25 +8,15 @@
  * decide to invoke the skill on its own.
  */
 
-import { existsSync, readFileSync } from 'fs';
+import { readFileSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { projectFolder } from '../../plugins/flutter-knowledge/mcp/project.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const skillsDir = path.resolve(__dirname, '../../plugins/flutter-knowledge/skills');
 const flutterSkillPath = path.join(skillsDir, 'flutter-knowledge', 'SKILL.md');
 const mcpServerPath = path.resolve(__dirname, '../../plugins/flutter-knowledge/mcp/server.mjs');
-
-function isFlutterProject(startDir) {
-  let dir = startDir;
-  for (let i = 0; i < 25; i++) {
-    if (existsSync(path.join(dir, 'pubspec.yaml'))) return true;
-    const parent = path.dirname(dir);
-    if (parent === dir) return false;
-    dir = parent;
-  }
-  return false;
-}
 
 function loadSkillBody() {
   const raw = readFileSync(flutterSkillPath, 'utf8');
@@ -45,14 +35,14 @@ export const FlutterKnowledgePlugin = async (ctx) => {
       if (!config.skills.paths.includes(skillsDir)) {
         config.skills.paths.push(skillsDir);
       }
-      if (isFlutterProject(projectDir)) {
+      if (projectFolder(projectDir)) {
         config.mcp = config.mcp || {};
-        config.mcp.flutter ??= { type: 'local', command: ['node', mcpServerPath] };
+        config.mcp.flutter ??= { type: 'local', command: ['node', mcpServerPath], timeout: 300_000 };
       }
     },
 
     'experimental.chat.system.transform': async (input, output) => {
-      if (isFlutterProject(projectDir)) {
+      if (projectFolder(projectDir)) {
         output.system.push(loadSkillBody());
       }
     },

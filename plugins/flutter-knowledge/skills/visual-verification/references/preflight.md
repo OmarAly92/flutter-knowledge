@@ -31,7 +31,7 @@ Fix in-scope harness and shared-widget defects found here once, before they mult
 
 ## Behavior checks before polish
 
-Run the checks the feature actually has, before spending visual rounds:
+Run the checks the feature actually has, before spending visual rounds. While the user runs the app, [one walk through it](../../flutter-knowledge/references/dart-mcp.md#walk-a-finished-flow-in-one-call) covers the routed screens, their states, Arabic and a small phone with large text, on the real app: don't write a widget test for what it showed. Without a running app, or for what a walk cannot show, such as a late answer, use a focused test:
 
 - Pending operations: overlapping taps/submissions, a response arriving after a newer request, and the owner closed while a request is pending. No state is emitted after close; controllers and subscriptions are disposed.
 - Drive the actual routed screens and controls: typing must update enabled/send actions, submission must show its pending state, and completion must show the new message or destination screen. Assert each visible transition; seeded owner state in a capture alone does not prove that descendants rebuild or route effects work.

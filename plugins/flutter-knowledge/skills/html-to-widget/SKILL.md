@@ -36,30 +36,23 @@ For requested whole-design theme/asset preparation, use [set-theme-from-html](..
 
 Before repeating source extraction, check the [source/profile cache](../visual-verification/references/design-cache.md) and reuse only what it validates for the exact screen, state, profile and current dependencies; unknown freshness is a miss. Current source facts override stale briefs; report disagreements. Cached facts never replace live project API/component discovery, token decisions, current Flutter captures or comparisons.
 
-## Prerequisite
+## Read the design with one command
 
-Open the prototype in a browser you can drive (a browser tool with JS eval, or headless Chrome) at the design's viewport: 375×812, or the inner size of the device frame the prototype draws. Check that `innerWidth` is that width before you measure: [a Chrome window stops at 500 px](../visual-verification/SKILL.md#the-two-pictures) unless its viewport is emulated or framed. Prototypes are often one file with many screens switched by JS — call its functions or `element.click()` to reach the screen and state you are building. If you only have a screenshot, say so before starting: every value read off pixels is a guess. Ask for the HTML.
+```bash
+python3 "<skill-directory>/scripts/capture_html.py" <page.html> <more.html> --size 390x844 --out design/reference
+```
 
-For foundation extraction or whole-app planning, read [source-extraction.md](references/source-extraction.md) for computed themes, embedded fonts, motion and component states.
+Run it before you open the HTML. `--size` is the design's viewport: 375x812, or the inner size of the device frame the prototype draws. It prints the layout of each page, one line per element, with sizes that already hold the padding and border and with the text styles the browser computed. Then come the fonts, text styles, colors, radii, shadows and gaps of all the pages together: your list for the tokens. It also writes:
 
-## Read the layout with the script
+- `<page>.png` and `<page>.json`, the reference picture and its texts, for [`match`](../visual-verification/SKILL.md#the-two-pictures), which gives the app the safe area of that phone: 47 at the top and 34 at the bottom at 390x844;
+- `icons/`, every inline SVG as a file `flutter_svg` can draw;
+- `symbols-<weight>.ttf`, a small font with the characters, such as `→` and `★`, that the design's font lacks.
 
-`scripts/layout-tree.js` walks an element and returns its subtree as compact JSON. Defaults are left out, so every key present is a decision in the design:
+Read the HTML itself only for what its scripts do and for what the layout leaves out, such as an animation. Measuring elements, extracting icons or drawing symbols with a script of your own repeats this command.
 
-- `tag`, `id`, `cls` (the classes), `hidden`; the border box `x`, `y` (relative to the root), `w`, `h`; `text`, the element's own text (80 characters at most); `children` (an `<svg>` has none).
-- Layout: `display`; flex `dir`, `wrap`, `justify`, `align`; grid `columns`; `gap`, or `rowGap` and `colGap`; on a child, `grow`, `shrink` (only when `0`), `basis`, `self`.
-- Position: `position`, with `top`/`bottom` and `left`/`right` (for absolute or fixed, the nearer of each pair), and `z`; `transform`.
-- Box: `padding` and `margin` as `[top, right, bottom, left]`; `border` (`"1px #3a3936"`, or one per side); `radius` (one value or `[top-left, top-right, bottom-right, bottom-left]`, a percentage kept as a string such as `"50%"`); `bg`, `bgImage`, `shadow`, `opacity`, `overflow`.
-- Text: `color` and `font` (`family`, `size`, `weight`, `lineHeight`, `letterSpacing`, `align`, `transform`). An input's `type`, `placeholder` and `value` (a password masked); an image's `src`; `before`/`after` pseudo-elements (`content`, `w`, `h`, `bg`, `radius`).
-Sizes are px numbers. Colors are `#rrggbb` (`#rrggbbaa` with alpha), inside `shadow` and `bgImage` too.
+Prototypes are often one file with many screens switched by JS. Take each screen and state with the call that shows it, one per command: `prototype.html --run "openSheet()" --name trips_sheet`. If you only have a screenshot, say so before starting: every value read off pixels is a guess. Ask for the HTML.
 
-- Browser tool: evaluate the file's contents in the page, then `JSON.stringify(layoutTree('<selector>'))`.
-- Headless Chrome (puppeteer or Playwright), launched with the scale flag of [the reference picture](../visual-verification/SKILL.md#the-two-pictures) so the measured lines match it: `await page.addScriptTag({ path: '<skill-dir>/scripts/layout-tree.js' })`, then `await page.evaluate(() => layoutTree('<selector>'))`.
-- `layoutTree(selector, { hidden: true })` also returns `display: none` subtrees, flagged `hidden: true` — the states the JS reveals; a hidden box measures 0, so measure hidden elements in the state that shows them.
-
-- `captureComposition(selector, { captureTarget })` returns the same tree plus the capture boundary and visible content outside the screen subtree (drawer handles, app-shell navigation, overlays, generated decoration). Run it on every state you will compare so the Flutter composition includes what the reference PNG shows; see [source-extraction.md](references/source-extraction.md#capture-boundary-and-visible-composition).
-
-Run it on the screen's root, then on each sheet, dialog and state. Do not reimplement it or read styles by hand.
+A state that needs real clicks or typing, a single element, and content outside the screen such as a drawer handle or an app shell need `scripts/layout-tree.js` in a browser you drive. [source-extraction.md](references/source-extraction.md#the-layout-script) has its calls, and what to read for foundation extraction or whole-app planning: computed themes, embedded fonts, motion and component states.
 
 ## The mapping
 
@@ -77,15 +70,17 @@ Run it on the screen's root, then on each sheet, dialog and state. Do not reimpl
 | `flex-wrap: wrap` | `Wrap` |
 | `display: grid` | `GridView` (`SliverGrid` inside a scroll view) |
 | `overflow: auto` / `scroll` | `SingleChildScrollView`; repeated rows → `ListView.builder` |
-| `position: absolute` | `Stack` + `Positioned` — only where boxes overlap |
-| `position: fixed` / `sticky` bar at the bottom | `AppScaffold(bottomNavigationBar: …)` |
+| `position: absolute` | `Stack` + `Positioned` — only where boxes overlap. A `Stack` is only as large as its children that are not `Positioned`, so put one that fills the screen in `SizedBox.expand`; without it, a sheet held at the bottom ends where the map ends |
+| A button or bar held at the bottom (`fixed`, `sticky`, or `absolute` with `bottom`), also with a fade behind it or on a panel over a map | `AppScaffold(bottomNavigationBar: …)`, a parameter you add when the wrapper lacks it. A snackbar then shows above the button instead of covering it. Inside a modal sheet: the last child of a `Column` under an `Expanded` with the scrolling content. The fade goes over the end of that content, whose bottom padding is the fade's height. A `Positioned` button needs a guessed padding instead, and with large text it hides what the user came to read |
 | `border-radius` / `overflow: hidden` | `tokens.radius.<step>` / `ClipRRect` with it |
 | `box-shadow` | `tokens.elevation.low` / `.high` |
+| `border: … dashed` / `dotted` | Flutter draws only solid borders: a `CustomPaint` with a `foregroundPainter`, because a `painter` lies under the child's fill. A browser's dash is twice as long as the border is wide, and its gap as long as it is wide |
 | `color`, `background` (`var(--…)`) | `tokens.skin.<slot>` |
 | `font-*` | `tokens.text.<style>` + `.copyWith(color: …)` |
 | `transition`, `@keyframes` | `tokens.motion` |
 | `<button>`, `<input>`, `<img>`, `<svg>` | the project's core button, input and image widgets |
-| A symbol typed as text (`★`, `✓`, `→`) that the design's font has no glyph for | an SVG in a `WidgetSpan`, as wide as that character measures in the page (a DOM `Range` around it). The browser takes it from a system font and a phone from a different one, and its width decides where the text after it starts |
+| `line-height: normal`, `letter-spacing: normal` | `height: kTextHeightNone` and `letterSpacing: 0` in the text style. Left out, both come from the theme's body text, 1.43 and 0.25 in Material 3 |
+| A symbol typed as text (`★`, `✓`, `→`) that the design's font has no glyph for | the `DesignSymbols` font the command wrote, in the `fontFamilyFallback` of the design's text styles. A phone would take it from another font than the browser did, and its width decides where the text after it starts |
 | An `<input>`'s `height` / `min-height` | the core text field's vertical content padding, (height − line height) ÷ 2, as a spacing step like any padding. `InputDecoration.constraints` lays out at that height but paints the fill and border only around the text |
 | Repeated sibling markup | one item widget + `ListView.builder` |
 | Class variants (`.btn--primary`, `.btn--ghost`) | one widget with a parameter |
@@ -94,9 +89,9 @@ Run it on the screen's root, then on each sheet, dialog and state. Do not reimpl
 
 ## Rules
 
-**Flex first.** Flex and normal flow become `Row` and `Column`. `Stack` only where boxes overlap — a badge on an avatar, a floating button over content. Check `x`/`y`/`w`/`h` before reaching for one.
+**Flex first.** Flex and normal flow become `Row` and `Column`. `Stack` only where boxes overlap — a badge on an avatar, a sheet over a map — and not for a button held at the bottom, which has its row above. Check `x`/`y`/`w`/`h` before reaching for one.
 
-**Never hardcode the viewport.** 375 is the artboard, not the screen. Fixed sizes only for things fixed on every screen: an icon, an avatar, a dot.
+**Never hardcode the viewport.** 375 is the artboard, not the screen. Fixed sizes only for things fixed on every screen: an icon, an avatar, a dot. The same goes for its height: a sheet that starts 300 px down an 812 px artboard starts at that share of the screen's height, or a small phone has no room left for its content.
 
 **Every value goes through a token.** Match each color, size, radius, shadow and duration to the tokens in `lib/core/theme/` by value. List what does not match and report it before writing code; `flutter-app-theme`'s "When a value becomes a token" decides whether each one is built with the nearest step or added as a token.
 
@@ -165,8 +160,8 @@ Apply the [early design decision](../flutter-app-theme/SKILL.md#early-design-dec
 
 ## Source handoff
 
-1. Open the prototype at its viewport; drive its JS to the screen and state.
-2. Run `captureComposition` (and `layoutTree`) on the screen's root against the real capture boundary, and on each sheet, dialog and state; carry visible outside-screen content into the plan.
+1. Run the command for every screen, sheet, dialog and state in scope.
+2. Where the page has content outside the screen, run `captureComposition` against the real capture boundary and carry what is visible into the plan.
 3. Match every value to a token; report unmatched and off-scale values before writing code.
 4. Mark which nodes are existing core widgets and find each one.
 5. Return source facts and reusable-component mappings to the selected workflow. Planning records these in briefs; implementation invokes the mapped convention skills and finishes with per-screen visual verification. Do not write Dart during planning.

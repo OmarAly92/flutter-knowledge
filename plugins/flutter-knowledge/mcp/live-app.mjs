@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
-import { realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, realpathSync, utimesSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { DartServer } from './dart-server.mjs';
-import { WINDOWS, changedAfter, dartCommand, packageName, pathInside, readRecord, writeRecord } from './project.mjs';
+import { WINDOWS, changedAfter, dartCommand, packageName, pathInside, readRecord, standIns, writeRecord } from './project.mjs';
 
 const CORE_WIDGETS = 'lib/core/widgets/';
 const APP_WIDGET = /^(?:Material|Cupertino|Widgets)App\b/;
@@ -14,13 +14,20 @@ const RESTART_FILE = /^lib\/main\w*\.dart$|injection\.dart$|^assets\/translation
 const FACTS = new Set(['constraints', 'size']);
 const EVALUATE_IN = 'package:flutter/src/widgets/editable_text.dart';
 const GROUP = 'flutter-knowledge';
-const PICTURE = `() {
+const picture = (scale) => `() {
   final done = <Object>[];
   final view = WidgetsBinding.instance.renderViews.first;
   (view.debugLayer! as OffsetLayer)
-      .toImage(view.paintBounds, pixelRatio: 1 / view.flutterView.devicePixelRatio)
+      .toImage(view.paintBounds, pixelRatio: ${scale} / view.flutterView.devicePixelRatio)
       .then((image) => image.toByteData(format: ui.ImageByteFormat.png))
       .then((data) => done.add(data!.buffer.asUint8List().sublist(0)), onError: (Object error) => done.add('$error'));
+  return done;
+}()`;
+const BUNDLED = `() {
+  final done = <Object>[];
+  AssetManifest.loadFromAssetBundle(rootBundle)
+      .then((manifest) => rootBundle.loadString('FontManifest.json').then((fonts) => done.add([...manifest.listAssets(), fonts].join('\\n'))))
+      .then((_) {}, onError: (Object error) => done.add('$error'));
   return done;
 }()`;
 const MAX_ERRORS = 5;
@@ -80,6 +87,13 @@ function logBlocks(text) {
     else blocks.push([line]);
   }
   return box ? [...blocks, box] : blocks;
+}
+
+const isError = ({ extensionKind }) => extensionKind === 'Flutter.Error';
+
+function valid(answer) {
+  if (answer.type === '@Error') throw new Error(answer.message.split('\n').slice(0, 3).join(' '));
+  return answer;
 }
 
 function distinct(errors) {
@@ -143,7 +157,7 @@ export class LiveApp {
     }
   }
 
-  async #apps() {
+  async listed() {
     const listed = new Map();
     for (const { wsUri, exact } of await daemonsFor(this.#root)) {
       const answer = await this.#dart('dtd', { command: 'connect', uri: wsUri });
@@ -152,25 +166,27 @@ export class LiveApp {
         listed.set(uri, { uri, device, exact: exact || listed.get(uri)?.exact });
       }
     }
-    const apps = (await Promise.all([...listed.values()].map((app) => this.#inspect(app)))).filter(Boolean);
+    return [...listed.values()];
+  }
+
+  async #apps() {
+    const apps = (await Promise.all((await this.listed()).map((app) => this.#inspect(app)))).filter(Boolean);
+    writeRecord(this.#root, { apps: apps.map(({ uri, device, exact }) => ({ uri, device, exact })) }, 'found');
     if (apps.length > 0 && apps.every(({ quiet }) => quiet)) {
       throw new Error(`the app on ${apps.map(({ device }) => device).join(', ')} does not answer. It may be in the background or on a locked device, so ask the user to open it.`);
     }
     return apps.filter(({ quiet }) => !quiet);
   }
 
+  changed(app) {
+    return changedAfter(this.#root, Math.max(readRecord(this.#root).at ?? 0, app.started));
+  }
+
   async reload(app, { restart = false } = {}) {
     const record = readRecord(this.#root);
     const { errors: before, last, early } = await this.history(app, record.seen?.[app.uri]);
-    const changed = changedAfter(this.#root, Math.max(record.at ?? 0, app.started));
-    const reloads = !restart && !changed.some((file) => RESTART_FILE.test(file));
-    let done = reloads && (await this.#update(app, 'hot_reload'));
-    const restarted = !done;
-    if (restarted) {
-      const broken = await compileErrors(this.#root);
-      done = broken.length === 0 && (await this.#update(app, 'hot_restart'));
-      if (!done) return { app, broken, errors: [] };
-    }
+    const { done, restarted, broken } = await this.#bringIn(app, this.changed(app), restart);
+    if (!done) return { app, broken, errors: [] };
     const at = Date.now();
     await sleep(restarted ? 4000 : 1200);
     const { startup = [] } = record;
@@ -180,6 +196,39 @@ export class LiveApp {
     const seen = { ...record.seen, [app.uri]: last };
     writeRecord(this.#root, { at, seen, told, startup: restarted ? Object.keys(told) : startup });
     return { app, restarted, errors: errors.map((error) => ({ ...error, old: known.has(error.key), told: told[error.key] })) };
+  }
+
+  async #bringIn(app, changed, restart) {
+    const newBundle = changed.includes('pubspec.yaml');
+    const broken = newBundle ? await compileErrors(this.#root) : [];
+    if (broken.length > 0) return { broken };
+    const gone = newBundle ? await this.#goneAssets(app) : [];
+    const assets = changed.filter((file) => file.startsWith('assets/'));
+    const removeStandIns = standIns(this.#root, gone);
+    try {
+      const kept = restart || changed.some((file) => RESTART_FILE.test(file)) || (await this.#keepsDrawing(app, assets));
+      if (!kept && (await this.#update(app, 'hot_reload', assets))) return { done: true, restarted: false };
+      if (await this.#update(app, 'hot_restart', assets)) return { done: true, restarted: true };
+      const reasons = await compileErrors(this.#root);
+      return { broken: reasons, done: reasons.length === 0 && (await this.#update(app, 'hot_restart', assets)), restarted: true };
+    } finally {
+      removeStandIns();
+      if (gone.length > 0) await this.#update(app, 'hot_reload');
+    }
+  }
+
+  async #bundled(app) {
+    const bundled = await this.#later(app, BUNDLED).then((found) => this.#text(app, found)).catch(() => '');
+    return [...new Set(bundled.match(/(?<![^\n"])assets\/[^\n"]+/g))];
+  }
+
+  async #goneAssets(app) {
+    return (await this.#bundled(app)).filter((file) => !existsSync(join(this.#root, file)));
+  }
+
+  async #keepsDrawing(app, assets) {
+    const drawings = assets.filter((file) => file.endsWith('.svg'));
+    return drawings.length > 0 && (await this.#bundled(app)).some((file) => drawings.includes(file));
   }
 
   #lastReload(app) {
@@ -213,25 +262,39 @@ export class LiveApp {
   }
 
   async evaluate(app, expression, options) {
-    const answer = await this.run(app, expression, options);
-    return answer.valueAsStringIsTruncated ? (await this.#object(app, answer.id)).valueAsString : answer.valueAsString;
+    return this.#text(app, await this.run(app, expression, options));
   }
 
-  async picture(app) {
-    const { id } = await this.run(app, PICTURE);
+  async repeat(app, expression, options) {
+    app.kept ??= new Map();
+    if (!app.kept.has(expression)) app.kept.set(expression, (await this.run(app, `() => ${expression}`, options)).id);
+    const given = { targetId: app.kept.get(expression), selector: 'call', argumentIds: [], disableBreakpoints: true };
+    return this.#text(app, valid(await this.ask(app, 'invoke', given)));
+  }
+
+  async picture(app, scale = 1) {
+    const found = await this.#later(app, picture(scale));
+    if (!found) throw new Error('the app drew no picture in 5 seconds');
+    if (found.kind === 'String') throw new Error(found.valueAsString);
+    return (await this.#object(app, found.id)).bytes;
+  }
+
+  async #later(app, expression) {
+    const { id } = await this.run(app, expression);
     for (let count = 0; count < 100; count += 1) {
       const [found] = (await this.#object(app, id)).elements;
-      if (found?.kind === 'String') throw new Error(found.valueAsString);
-      if (found) return (await this.#object(app, found.id)).bytes;
+      if (found) return found;
       await sleep(50);
     }
-    throw new Error('the app drew no picture in 5 seconds');
+    return null;
   }
 
   async run(app, expression, { library = app.library, scope } = {}) {
-    const answer = await this.ask(app, 'evaluate', { targetId: library, expression, scope, disableBreakpoints: true });
-    if (answer.type === '@Error') throw new Error(answer.message.split('\n').slice(0, 3).join(' '));
-    return answer;
+    return valid(await this.ask(app, 'evaluate', { targetId: library, expression, scope, disableBreakpoints: true }));
+  }
+
+  async #text(app, { id, valueAsString, valueAsStringIsTruncated }) {
+    return valueAsStringIsTruncated ? (await this.#object(app, id)).valueAsString : valueAsString;
   }
 
   #object(app, objectId) {
@@ -243,8 +306,11 @@ export class LiveApp {
     return (await this.#server.call(name, args, limit)).join('\n');
   }
 
-  async #update(app, tool) {
-    return /succeeded/i.test(await this.#dart(tool, { appUri: app.uri }));
+  async #update(app, tool, assets = []) {
+    if (/succeeded/i.test(await this.#dart(tool, { appUri: app.uri }))) return true;
+    const now = new Date();
+    for (const file of assets) if (existsSync(join(this.#root, file))) utimesSync(join(this.#root, file), now, now);
+    return false;
   }
 
   async ask(app, method, args, limit) {
@@ -285,15 +351,21 @@ export class LiveApp {
 
   async history(app, since = 0) {
     const history = await this.stream(app, 'Extension');
-    const reports = history.filter(({ extensionKind }) => extensionKind === 'Flutter.Error');
-    const recent = reports.filter(({ timestamp }) => timestamp > since);
-    const firstSinceReload = recent.findLastIndex(({ extensionData }) => extensionData.errorsSinceReload === 0);
-    const describe = (events) => events.map(({ extensionData }) => this.#describe(extensionData));
+    const reports = history.filter(isError);
     return {
-      errors: distinct(describe(recent.slice(Math.max(firstSinceReload, 0)))),
-      early: describe(reports.filter(({ timestamp }) => timestamp < app.started + START_UP)).map(({ key }) => key),
+      errors: this.distinctErrors(reports.filter(({ timestamp }) => timestamp > since)),
+      early: reports.filter(({ timestamp }) => timestamp < app.started + START_UP).map(({ extensionData }) => this.#describe(extensionData).key),
       last: history.at(-1)?.timestamp ?? 0,
     };
+  }
+
+  async errorReports(app) {
+    return (await this.stream(app, 'Extension')).filter(isError);
+  }
+
+  distinctErrors(reports) {
+    const firstSinceReload = reports.findLastIndex(({ extensionData }) => extensionData.errorsSinceReload === 0);
+    return distinct(reports.slice(Math.max(firstSinceReload, 0)).map(({ extensionData }) => this.#describe(extensionData)));
   }
 
   path(uri) {

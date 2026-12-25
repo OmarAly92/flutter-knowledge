@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 
 from checks import finding
-from dart_source import read_source, scan_dart
+from dart_source import expression_end, read_source, scan_dart
 from token_audit import arguments, closing
 
 
@@ -62,8 +62,10 @@ def feature_placement(parts, relative, code):
 
 NEW_CODE_RULES = frozenset({
     'widget_method', 'builder_filter', 'text_input_action', 'screenutil_import', 'static_constructor', 'untyped_locator',
-    'fetch_failure_snackbar',
+    'fetch_failure_snackbar', 'joined_text', 'stale_const',
 })
+STATE_BUILDER = re.compile(r'\bBloc(?:Builder|Consumer|Selector)\s*<[^;{}]*?>\s*\(')
+CONSTANT = re.compile(r'\bconst\s+(?:<\w+>\s*)?(?:[A-Z][\w.]*\s*\(|\[)')
 STATE_TEST = r'\w+\s+(?:is|case)\s+\w+\s*(?:\([^()]*\))?'
 
 
@@ -123,6 +125,59 @@ def fetch_failure_snackbars(code):
             yield start, fetch[0]
 
 
+def class_file(project, path, text, name):
+    imports = re.findall(r"""^import\s+['"]([^'"]+\.dart)['"]""", text, re.MULTILINE)
+    for place in (path, *(project / 'lib' / uri.partition('/')[2] if uri.startswith('package:') else path.parent / uri for uri in imports)):
+        source = text if place == path else read_source(place) if place.is_file() else ''
+        code, _ = scan_dart(source)
+        if re.search(rf'\bclass\s+{name}\b', code):
+            return place, source, code
+    return None
+
+
+def without_callbacks(code):
+    kept, cursor = '', 0
+    for match in re.finditer(r'\bon[A-Z]\w*\s*:', code):
+        if match.start() >= cursor:
+            kept += code[cursor:match.start()]
+            cursor = match.end() + len(branch(code, match.end()))
+    return kept + code[cursor:]
+
+
+def changing_data(project, path, text, code):
+    shown = without_callbacks(code)
+    uses = re.findall(r'\bcontext\.read<(\w+)>\(\)\s*\.\s*(\w+)', shown)
+    for name, owner in re.findall(r'\b(\w+)\s*=\s*context\.read<(\w+)>\(\)\s*;', shown):
+        uses += [(owner, member) for member in re.findall(rf'\b{name}\s*\.\s*(\w+)', shown)]
+    for owner, member in dict.fromkeys(uses):
+        found = class_file(project, path, text, owner)
+        declared = rf'^  (?:late )?(?!(?:late|final|static|const)\b)[\w<>?,.() ]+ {member}(?: =|;)|^  [\w<>?,.() ]+ get {member}\b'
+        if found and (member == 'state' or re.search(declared, found[2], re.MULTILINE)):
+            return f'{owner}.{member}'
+    return None
+
+
+def stale_constants(project, relative, text, code):
+    seen = set()
+    for builder in STATE_BUILDER.finditer(code):
+        for constant in CONSTANT.finditer(code, builder.end(), closing(code, builder.end() - 1)):
+            for child in re.compile(r'\b([A-Z]\w*)\s*\(').finditer(code, constant.start(), closing(code, constant.end() - 1)):
+                found = child.start() not in seen and class_file(project, project / relative, text, child[1])
+                seen.add(child.start())
+                if found and not re.search(rf'{STATE_BUILDER.pattern}|\bcontext\.(?:watch|select)\b', found[2]):
+                    data = changing_data(project, *found)
+                    if data:
+                        yield child.start(), child[1], data
+
+
+def joins_values(literal):
+    kept, cursor = '', 0
+    while literal.interpolated and (value := re.compile(r'(?<!\\)\$(?:\{|\w+)').search(literal.text, cursor)):
+        kept += literal.text[cursor:value.start()] + '$'
+        cursor = expression_end(literal.text, value.end()) + 1 if value[0] == '${' else value.end()
+    return cursor > 0 and bool(re.search(r'[·•→←–—]| - ', kept + literal.text[cursor:]))
+
+
 def hard_rule_findings(relative, code, strings):
     hits = []
 
@@ -149,13 +204,23 @@ def hard_rule_findings(relative, code, strings):
                 add('builder_filter', 'Add buildWhen with the exact state types this builder rebuilds on.', match.start())
         for start, name in fetch_failure_snackbars(code):
             add('fetch_failure_snackbar', f'{name} is a failed fetch: show it only in the Body, as AppErrorWidget with a retry. A snackbar is for a failed action.', start)
+        for literal in strings:
+            if '/logic/' not in relative and joins_values(literal):
+                add('joined_text', f'`{literal.text[:60]}` joins values in Dart: make the line one translation key with a placeholder for each, and put a name in it between \\u2068 and \\u2069, so that Arabic keeps them in order.', literal.start)
     return hits
 
 
 def source_findings(project, scope):
     role_layout = (project / 'lib/feature/global').is_dir()
-    return [hit for relative in scope if relative.startswith('lib/')
-            for hit in text_findings(relative, read_source(project / relative), role_layout)]
+    sources = {relative: read_source(project / relative) for relative in scope if relative.startswith('lib/')}
+    return [hit for relative, text in sources.items() for hit in text_findings(relative, text, role_layout) + linked_findings(project, relative, text)]
+
+
+def linked_findings(project, relative, text):
+    code, _ = scan_dart(text)
+    return [finding('stale_const', 'review', f'{name} shows {data}, and Flutter does not rebuild a child that is the same const widget as before, so the old data stays. '
+                    'Write it without const here, or give it its own BlocBuilder.', relative, code.count('\n', 0, start) + 1)
+            for start, name, data in stale_constants(project, relative, text, code)]
 
 
 def text_findings(relative, text, role_layout=False):
@@ -216,6 +281,25 @@ def text_findings(relative, text, role_layout=False):
     return hits
 
 
+PLURAL_FORMS = ('zero', 'one', 'two', 'few', 'many', 'other')
+
+
+def catalog_keys(value, plurals, prefix=''):
+    if not isinstance(value, dict):
+        raise ValueError('Translation catalog must be a JSON object')
+    result = set()
+    for key, item in value.items():
+        name = prefix + key
+        if isinstance(item, dict) and 'other' in item and set(item) <= set(PLURAL_FORMS):
+            plurals[name] = set(item)
+            result.add(name + '.other')
+        elif isinstance(item, dict):
+            result |= catalog_keys(item, plurals, name + '.')
+        else:
+            result.add(name)
+    return result
+
+
 def translation_findings(project, config, changes, all_files):
     if config['packages'].get('localization') != 'easy_localization':
         return [], 'manual: configured localization requires accessor/catalog inspection'
@@ -224,22 +308,21 @@ def translation_findings(project, config, changes, all_files):
         return [], 'skipped: translation catalogs unchanged'
     if not any(path.exists() for path in paths):
         return [], 'manual: default catalogs absent; inspect project localization locations'
-    def keys(value, prefix=''):
-        if not isinstance(value, dict):
-            raise ValueError('Translation catalog must be a JSON object')
-        result = set()
-        for key, item in value.items():
-            name = prefix + key
-            result.update(keys(item, name + '.') if isinstance(item, dict) else {name})
-        return result
+    english, arabic = {}, {}
     try:
-        sets = [keys(json.loads(path.read_text(encoding='utf-8'))) for path in paths]
+        sets = [catalog_keys(json.loads(path.read_text(encoding='utf-8')), plurals) for path, plurals in zip(paths, (english, arabic))]
     except (OSError, ValueError) as error:
         return [finding('translation_keys', 'blocking', str(error), 'assets/translations')], 'failed'
     missing = sets[0] ^ sets[1]
     if missing:
         return [finding('translation_keys', 'blocking', 'English/Arabic key mismatch: ' + ', '.join(sorted(missing)), 'assets/translations')], 'failed'
-    return [], 'passed: English/Arabic leaf keys match'
+    short = []
+    for name, forms in sorted(arabic.items()):
+        left_out = ({'one', 'two', 'few', 'many'} | english.get(name, set())) - forms
+        if left_out:
+            short.append(f"{name} ({', '.join(form for form in PLURAL_FORMS if form in left_out)})")
+    hits = [finding('translation_plurals', 'review', 'Arabic texts without a form that Arabic or the English text has: ' + '; '.join(short), 'assets/translations/ar.json')] if short else []
+    return hits, 'passed: English/Arabic leaf keys match'
 
 
 def package_findings(pubspec, config):

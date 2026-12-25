@@ -5,6 +5,11 @@ function layoutTree(target, options) {
   const origin = root.getBoundingClientRect();
   const SIDES = ['top', 'right', 'bottom', 'left'];
   const SKIP = ['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'LINK', 'META'];
+  const EFFECTS = {
+    filter: 'none', 'backdrop-filter': 'none', 'mix-blend-mode': 'normal', 'clip-path': 'none', 'mask-image': 'none', 'object-fit': 'fill', 'background-size': 'auto', 'background-position': '0% 0%',
+    'text-overflow': 'clip', '-webkit-line-clamp': 'none', 'text-shadow': 'none', 'font-variant-numeric': 'normal', rotate: 'none', scale: 'none', translate: 'none',
+  };
+  const INHERITED = ['text-shadow', 'font-variant-numeric'];
 
   const px = (v) => {
     const n = parseFloat(v);
@@ -19,6 +24,12 @@ function layoutTree(target, options) {
   const hex = (c) => {
     if (!c) return null;
     if (!CSS.supports('color', c)) return c;
+    const plain = /^rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)$/.exec(c);
+    if (plain) {
+      const alpha = Math.round(Number(plain[4] ?? 1) * 255);
+      if (alpha === 0) return null;
+      return '#' + plain.slice(1, 4).map((part) => byte(Number(part))).join('') + (alpha < 255 ? byte(alpha) : '');
+    }
     ctx.clearRect(0, 0, 1, 1);
     ctx.fillStyle = c;
     ctx.fillRect(0, 0, 1, 1);
@@ -28,7 +39,11 @@ function layoutTree(target, options) {
   };
 
   const COLOR_FN = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)/g;
-  const colorsIn = (v) => v.replace(COLOR_FN, (c) => hex(c) || '#00000000');
+  const clear = (c) => {
+    const parts = /^rgba\((\d+), (\d+), (\d+), 0\)$/.exec(c);
+    return parts ? '#' + parts.slice(1).map((part) => byte(Number(part))).join('') + '00' : '#00000000';
+  };
+  const colorsIn = (v) => v.replace(COLOR_FN, (c) => hex(c) || clear(c));
 
   const sides = (s, prop) => SIDES.map((k) => px(s.getPropertyValue(`${prop}-${k}`)));
 
@@ -36,7 +51,7 @@ function layoutTree(target, options) {
     const parts = SIDES.map((k) => {
       const w = px(s.getPropertyValue(`border-${k}-width`));
       const style = s.getPropertyValue(`border-${k}-style`);
-      return w && style !== 'none' ? `${w}px ${hex(s.getPropertyValue(`border-${k}-color`))}` : null;
+      return w && style !== 'none' ? [`${w}px`, ...(style === 'solid' ? [] : [style]), hex(s.getPropertyValue(`border-${k}-color`)) ?? 'transparent'].join(' ') : null;
     });
     if (!parts.some(Boolean)) return null;
     if (parts.every((p) => p === parts[0])) return parts[0];
@@ -71,14 +86,31 @@ function layoutTree(target, options) {
     if (s.textTransform !== 'none') n.font.transform = s.textTransform;
   };
 
-  const pseudo = (el, which) => {
+  const looks = (n, s) => {
+    const b = border(s);
+    if (b) n.border = b;
+    const r = radius(s);
+    if (r) n.radius = r;
+    const bg = hex(s.backgroundColor);
+    if (bg) n.bg = bg;
+    if (s.backgroundImage !== 'none') n.bgImage = colorsIn(s.backgroundImage);
+    if (s.boxShadow !== 'none') n.shadow = colorsIn(s.boxShadow);
+    if (parseFloat(s.opacity) < 1) n.opacity = parseFloat(s.opacity);
+  };
+
+  const pseudo = (el, which, s) => {
     const p = getComputedStyle(el, which);
-    if (!p.content || p.content === 'none' || p.content === 'normal') return null;
+    if (!p.content || p.content === 'none' || p.content === 'normal' || p.display === 'none') return null;
     const out = { content: p.content, w: px(p.width), h: px(p.height) };
-    const bg = hex(p.backgroundColor);
-    if (bg) out.bg = bg;
-    const r = radius(p);
-    if (r) out.radius = r;
+    if (p.position === 'absolute' || p.position === 'fixed') {
+      const frame = s.position === 'static' ? el.offsetParent ?? document.body : el;
+      const box = frame.getBoundingClientRect();
+      out.x = px(box.left - origin.left + frame.clientLeft + parseFloat(p.left));
+      out.y = px(box.top - origin.top + frame.clientTop + parseFloat(p.top));
+    }
+    if (p.transform !== 'none') out.transform = p.transform;
+    looks(out, p);
+    if (p.content !== '""') typography(out, p);
     return out;
   };
 
@@ -134,16 +166,14 @@ function layoutTree(target, options) {
     if (padding.some(Boolean)) n.padding = padding;
     const margin = sides(s, 'margin');
     if (margin.some(Boolean)) n.margin = margin;
-    const b = border(s);
-    if (b) n.border = b;
-    const r = radius(s);
-    if (r) n.radius = r;
-    const bg = hex(s.backgroundColor);
-    if (bg) n.bg = bg;
-    if (s.backgroundImage !== 'none') n.bgImage = colorsIn(s.backgroundImage);
-    if (s.boxShadow !== 'none') n.shadow = colorsIn(s.boxShadow);
-    if (parseFloat(s.opacity) < 1) n.opacity = parseFloat(s.opacity);
+    looks(n, s);
     if (s.overflow !== 'visible') n.overflow = s.overflow;
+    const above = el.parentElement && getComputedStyle(el.parentElement);
+    const effects = Object.entries(EFFECTS)
+      .map(([name, usual]) => [name, s.getPropertyValue(name), INHERITED.includes(name) && above ? above.getPropertyValue(name) : usual])
+      .filter(([, value, usual]) => value && value !== usual);
+    if (s.outlineStyle !== 'none' && px(s.outlineWidth)) effects.push(['outline', `${s.outlineWidth} ${s.outlineColor}`]);
+    if (effects.length) n.effects = Object.fromEntries(effects.map(([name, value]) => [name, colorsIn(value)]));
 
     const text = ownText(el);
     if (text) {
@@ -153,15 +183,21 @@ function layoutTree(target, options) {
     if (n.tag === 'input' || n.tag === 'textarea') {
       n.type = el.type;
       if (el.placeholder) n.placeholder = el.placeholder;
-      if (el.value) n.value = el.type === 'password' ? '\u2022'.repeat(el.value.length) : el.value;
+      if (['checkbox', 'radio'].includes(el.type)) n.checked = el.checked;
+      else if (el.value) n.value = el.type === 'password' ? '\u2022'.repeat(el.value.length) : el.value;
+      typography(n, s);
+    }
+    if (n.tag === 'select') {
+      n.value = el.selectedOptions[0]?.textContent.trim() ?? '';
       typography(n, s);
     }
     if (n.tag === 'img') n.src = el.getAttribute('src');
     for (const which of ['::before', '::after']) {
-      const p = pseudo(el, which);
+      const p = pseudo(el, which, s);
       if (p) n[which.slice(2)] = p;
     }
-    if (n.tag === 'svg') return n;
+    opts.note?.(el, n);
+    if (n.tag === 'svg' || n.tag === 'select') return n;
 
     const children = [...el.children].filter((c) => !SKIP.includes(c.tagName)).map(walk).filter(Boolean);
     if (children.length) n.children = children;

@@ -13,8 +13,12 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from PIL import Image
+
+
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / 'plugins/flutter-knowledge/mcp/server.mjs'
+STATE_HOOK = ROOT / 'plugins/flutter-knowledge/hooks/app-state.mjs'
 START_LIMIT = 240
 
 
@@ -31,6 +35,8 @@ class Backend(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path.startswith('/stops'):
+            return self.answer(200, {'data': [{'id': 1}, {'id': 2}, {'id': 3}]})
         if self.path.startswith('/mine'):
             return self.answer(200, {'data': [{'id': 1, 'stops': [1, 2]}, {'id': 2, 'stops': []}], 'page': 1})
         time.sleep(1.5)
@@ -67,6 +73,7 @@ class Check:
     def __init__(self, tools):
         self.tools = tools
         self.failed = 0
+        self.count = 0
 
     def __call__(self, title, name, *expected, absent=(), **arguments):
         start = time.monotonic()
@@ -77,6 +84,7 @@ class Check:
         return answer
 
     def that(self, title, holds, details=''):
+        self.count += 1
         self.failed += not holds
         print(f'ok  {title}' if holds else f'FAIL  {title}\n{details}', flush=True)
 
@@ -106,22 +114,24 @@ def drive(check, project):
 
     steps('starts with the title', expect=('On the screen now:\n- "Trips"\n',))
     steps('reads the screen', expect=('- "Trips"', '- icon "Filter", button', '- icon at ', '- "Off", button, disabled', '- "Trip 1"', '- "Archive", button', '- It scrolls further down.'))
-    steps('does not take a part of a word', 'tap Arch', expect=('Step 1, `tap Arch`: nothing on the screen has that text. The screen scrolls further down, so try `scroll to Arch` before it.',))
+    steps('does not take a part of a word', 'tap Arch', expect=('Step 1, `tap Arch`: nothing on the screen has that text, and scrolling did not bring it up.',))
     steps('taps the second match', 'tap Archive #2', expect=('"Trip 2 archived"',), absent=('"Trip 1 archived"',))
     steps('scrolls to a row that is not built yet', 'scroll to Trip 47', 'hold Trip 47', expect=('"Trip 47 held"',))
+    steps('scrolls by itself to what it holds', 'hold Trip 21', expect=('"Trip 21 held"',))
     steps('goes back up', 'scroll to Trip 1', expect=('"Trip 1"',))
     steps('swipes a row away', 'swipe left Trip 3', expect=('"Removed 3"',))
-    steps('opens a sheet and closes it', 'tap Filter', expect=('On the screen now:\n- "Only mine"\n', 'Covered, clipped or not taking touches: "Trips"'))
+    steps('opens a sheet and closes it', 'tap Filter', expect=('On the screen now:\n- "Only mine"\n- A sheet, dialog or menu is open over the rest.\n',), absent=('Hidden behind',))
     steps('goes back from a sheet', 'back', absent=('Only mine',))
-    screen = steps('says that there is nothing to go back from', 'back', 'tap Dead', expect=('Step 1, `back`: there is no screen', 'The step after it did not run.'))
+    screen = steps('says that there is nothing to go back from', 'back', 'tap Dead', expect=('`back` did nothing: this is the first screen.',))
     place = next(line.removeprefix('- icon at ') for line in screen[0].splitlines() if line.startswith('- icon at '))
     steps('taps a place', f'tap {place}', expect=('"Plain icon"',))
     steps('says when nothing changed', 'back', 'tap Dead', expect=('- "Dead", button',))
     steps('notices a button that does nothing', 'tap Dead', expect=('The screen looks the same as before the steps:',))
     steps('counts rebuilds', 'tap Count 0', 'tap Count 1', rebuilds=True, expect=('"Count 2"', 'Widgets rebuilt meanwhile:', '- Text, 2 times (lib/counter.dart:17)'), absent=('HomeScreen',))
     steps('reports an exception with its line', 'tap Throw', expect=('It now reports:', 'No trip is selected (lib/main.dart:'))
-    steps('reports an overflow', 'tap Wide', expect=('overflowed by', 'lib/main.dart:'))
-    steps('fills a form', 'back', 'tap Add trip', 'tap Save', 'scroll to Name', expect=('"Write a name"', 'field "Password", empty', 'field "Date", empty, read-only'), absent=('used "Not saved"',))
+    steps('reads a screen whose layout failed', 'tap Broken', expect=('- "Still here"', 'It now reports:', 'No room'))
+    steps('reports an overflow', 'back', 'tap Wide', expect=('overflowed by', 'lib/main.dart:'))
+    steps('fills a form', 'back', 'tap Add trip', 'tap Save', 'scroll to Name', expect=('"Write a name"', 'field "Password", empty', 'field "Date", empty, read-only', 'field "City", empty\n- switch'), absent=('used "Not saved"',))
     steps('types by label and by the text above', 'enter Name: Cairo $1 "x" رحلة', 'enter Phone: 0100', 'submit', expect=('has "Cairo $1 "x" رحلة"', 'has "0100"'))
     steps('reports an exception from a field', 'enter Phone: !', expect=('It now reports:', 'Not a phone number (lib/main.dart:'))
     steps('submits the focused field', 'enter name: Giza', 'submit', expect=('"Saved Giza"',))
@@ -136,18 +146,117 @@ def drive(check, project):
           absent=('body-secret', 'answer-secret', 'header-secret', 'authorization'), find='422')
     check('shortens a list and names its empty fields', 'http_requests', '…3 more. Null or missing in some of the 5: note', find='/trips')
     states(check, steps)
+    again(steps)
     _, *pictures = steps('takes a picture', 'back', 'tap Count 0', 'tap Count 1', picture=True)
     size = [int.from_bytes(picture[start:start + 4], 'big') for picture in pictures for start in (16, 20)]
     check.that('gives it the size of the screen', size == [800, 600], size)
+    fit(check, steps)
     check('finds the code behind a text', 'widget_inspector', 'TextButton lib/counter.dart:15\nText "Count 2" :17', find='Count')
     source = project / 'lib/counter.dart'
     source.write_text(source.read_text().replace("'Count $count'", "'Total $count'"))
     check('reloads a change', 'hot_reload', 'Hot reloaded the app. No runtime errors.')
     steps('keeps the state', expect=('"Total 2"',))
+    source.write_text(source.read_text().replace("'Total $count'", "'Sum $count'"))
+    steps('loads a change by itself', 'tap Sum 2', expect=('Hot reloaded the app. No runtime errors.\nOn the screen now:\n', '"Sum 3"'))
+    source.write_text(source.read_text().replace("'Sum $count'", "'Total $count' +"))
+    steps('names the error in code that does not compile', 'tap Dead', expect=('still runs the old code, because the project does not compile:\n- ', 'lib/counter.dart:17:'), absent=('On the screen now:',))
+    source.write_text(source.read_text().replace("'Total $count' +", "'Total $count'"))
     check('restarts', 'hot_restart', 'Hot restarted the app.')
     steps('starts again', expect=('"Total 0"',))
+    new_assets(check, project, source, steps)
     steps('opens the first screen again', 'tap Total 0', 'tap Add trip', 'reopen', expect=('- "Trips"\n', '"Total 0"', '"Trip 1"'), absent=('New trip',))
+    start = project / 'lib/main.dart'
+    start.write_text(start.read_text().replace('const easy = true;', 'const easy = false;'))
+    steps('restarts by itself for a change that needs it', expect=('so this restarted the app. No runtime errors.\nOn the screen now:\n- "Trips"\n', '"Total 0"'))
+    check('sends a request with the client that is only registered', 'http_requests', '/mine 200, ', 'Received: {"data":[{"id":1,"stops":[1,2]}', send='/mine')
+    fit(check, steps)
     freeze(check, steps)
+
+
+def new_assets(check, project, source, steps):
+    pubspec = project / 'pubspec.yaml'
+    old, new = project / 'assets/words/old.txt', project / 'assets/texts/new.txt'
+    before, listed = source.read_text(), pubspec.read_text()
+
+    def shows(path):
+        loads = f"rootBundle.loadString('{path}').then((text) => AssetManifest.loadFromAssetBundle(rootBundle).then((all) => '$text ${{all.listAssets().contains('{path}')}}'))"
+        return before.replace("import 'package:flutter/material.dart';", "import 'package:flutter/material.dart';\nimport 'package:flutter/services.dart';").replace(
+            "Text('Total $count')", f"FutureBuilder(future: {loads}, builder: (context, found) => Text('${{found.data}} $count'))")
+
+    (project / 'assets/translations/note.txt').write_text('A note')
+    source.write_text(shows('assets/translations/note.txt').replace('int count = 0;', 'int count = ;'))
+    steps('leaves a new asset until the code compiles', expect=('still runs the old code, because the project does not compile:',))
+    source.write_text(shows('assets/translations/note.txt'))
+    steps('brings in the asset that the failed reload lost', expect=('No runtime errors.\n', '"A note '))
+    shutil.rmtree(old.parent)
+    new.parent.mkdir()
+    new.write_text('New words')
+    pubspec.write_text(listed.replace('assets/words/old.txt', 'assets/texts/'))
+    source.write_text(shows('assets/texts/new.txt'))
+    steps('brings in a listed asset although the old one is gone', expect=('No runtime errors.\n', '"New words true 0"'))
+    check.that('leaves nothing in the place of the old one', not old.parent.exists())
+    steps('counts', 'tap New words true 0', expect=('"New words true 1"',))
+    source.write_text(before)
+    steps('reloads after that and keeps the state', expect=('Hot reloaded the app', '"Total 1"'))
+    (project / 'assets/translations/note.txt').unlink()
+    source.write_text(before + '\n')
+    steps('goes on after a file is deleted', expect=('No runtime errors.\n', '"Total 0"'))
+    drawing = new.with_name('mark.svg')
+    drawing.write_text('<svg/>')
+    steps('reloads for a new drawing', 'tap Total 0', expect=('Hot reloaded the app', '"Total 1"'))
+    drawing.write_text('<svg></svg>')
+    steps('restarts for a drawing the app already has', expect=('so this restarted the app. No runtime errors.\n', '"Total 0"'))
+
+
+def fit(check, steps):
+    english = '- "Mona 4.9 · 3 orders"\n- "السبت 17 أكتوبر"\n- "Reservation", splits Reservation\n- "We go"\n- "Nobody is here"\n- "Invite", button'
+    normal = f'- "Wide"\n- "A name that is too long for one line of a small phone"\n{english}'
+    answer = steps('shows a screen on a small phone and in the other language', 'look', 'tap Tight', 'fit', 'back', picture=True, expect=(
+        'At the start:\n- "Trips"\n', f'After `tap Tight`:\n{normal}\n',
+        'On a 320x568 phone with text at 1.3:\n- "A name that is too long for one line of a small phone", cut off\n- "Mona 4.9 · 3 orders"\n- "السبت 17 أكتوبر"\n- "Reservation", splits Reservation\n- "We go"\n- "Invite", button\n- Hidden behind something else: "Nobody is here"\n',
+        'It now reports:\n- A RenderFlex overflowed by', 'In `ar`:\n', '- "Mona 4.9 · 3 طلبات", 3 is drawn away from طلبات\n- "السبت 17 أكتوبر"\n- "Reservation", splits Reservation\n- "We go"\n- "لا أحد هنا"\n', 'After `back`:\n- "Trips"\n'))
+    sizes = [tuple(int.from_bytes(part[start:start + 4], 'big') for start in (16, 20)) for part in answer if isinstance(part, bytes)]
+    check.that('gives each its own picture', sizes == [(800, 600), (800, 600), (320, 568), (800, 600), (800, 600)], sizes)
+    steps('puts the size and the language back', 'tap Tight', expect=(normal,))
+    prompt(check)
+    match(steps)
+    steps('leaves the screen', 'back', expect=('- "Trips"\n',))
+    steps('closes a message that the design does not show', 'tap Mine', 'fake POST /mine/*/book: 409 {"message": "Closed"}', 'tap Book', 'match design/tight.png', 'back', expect=('A snackbar was showing before `match design/tight.png`.', 'After `back`:\n- "Trips"\n'))
+
+
+def prompt(check):
+    project = os.environ['CHECKED_PROJECT']
+    session = f'session {check.count}'
+
+    def told():
+        start = time.monotonic()
+        done = subprocess.run(['node', str(STATE_HOOK)], cwd=project, text=True, capture_output=True, input=json.dumps({'cwd': project, 'session_id': session}))
+        text = json.loads(done.stdout)['hookSpecificOutput']['additionalContext'] if done.stdout else ''
+        return text, f'{time.monotonic() - start:.1f}s'
+
+    text, took = told()
+    check.that(f'tells with a message which screen is open ({took})', '- On the screen, from lib/: ' in text and 'tight.dart ("Wide" :' in text and 'Trip 1' not in text, text)
+    text, took = told()
+    check.that(f'says nothing when nothing is new ({took})', text == '', text)
+
+
+def match(steps):
+    project = Path(os.environ['CHECKED_PROJECT'])
+    design = project / 'design/tight.png'
+    design.parent.mkdir(exist_ok=True)
+    Image.new('RGB', (780, 1688), 'green').save(design)
+    steps('compares a screen with a picture', 'match design/tight.png', expect=('`match design/tight.png`: does not match, ', 'Insets 47/34.'))
+    shutil.copy(project / 'build/visual_diff/tight.png', design)
+    def drawn(text, x, y, right, line=20, size=14, weight=400, lines=1):
+        return {'text': text, 'x': x, 'y': y, 'right': right, 'bottom': y + 16, 'lines': lines, 'size': size, 'weight': weight, 'color': '', 'line': line}
+
+    def shows(*texts):
+        design.with_suffix('.json').write_text(json.dumps({'width': 390, 'height': 844, 'scale': 2, 'texts': texts}))
+
+    shows(drawn('Mona 4.9 · 3 orders', 0, 0, 10, size=30, weight=700), drawn('Nothing here', 0, 0, 10), drawn('We go', 120, 300, 148, lines=2))
+    steps('finds the same screen again and names what is off', 'match design/tight.png', 'look', expect=(
+        ', 0.00 % of the pixels differ', ' still to fix', 'Space above "Mona 4.9 · 3 orders": ', '- "Mona 4.9 · 3 orders": size 14 instead of 30, weight 400 instead of 700',
+        '- "We go": 1 lines instead of 2\n- Not on the screen: "Nothing here"\nNow: the screen looks the same as before.\n'))
 
 
 def states(check, steps):
@@ -181,8 +290,19 @@ def states(check, steps):
     steps('reports an exception that follows a reply', 'fake /mine: 200 {"data": {"id": 1}}', 'tap Again', expect=('It now reports:', 'is not a subtype of type', '(lib/mine.dart:'))
     steps('gives a repeated request back to the server', 'fake /mine?page=1: 500', *['tap Again'] * 6, expect=(f'''{shown('"2 trips"')}\nAnswered''', '/mine?page=1: 500 without a body (5 times), left to the server after 5 answers\n', '/mine?page=1 200,'))
     steps('never sends a change it held back', 'fake /book: loading', 'tap Book', expect=(shown('"2 trips"', 'Booking'), '/mine/7/book: loading'))
-    steps('fails that change', expect=(shown('"2 trips"', 'Not booked', 'connectionError'),))
+    steps('fails that change', expect=('- "Not booked"\n',), absent=('"Booking"',))
     check.that('sends no booking to the server', Backend.changed == ['/login'], Backend.changed)
+    steps('sends the change itself after its states', 'states POST /mine/*/book: tap Book', 'tap Book', expect=('After `tap Book`', '- new: "Wrong phone"', '/mine/7/book 422,'))
+    check.that('sends that one booking', Backend.changed == ['/login', '/mine/7/book'], Backend.changed)
+
+
+def again(steps):
+    def shown(title, bus='', metro=''):
+        found = [('loading', 'Searching'), ('empty', 'No stops'), ('failed with a 500', 'Failed: badResponse'), ('offline', 'Failed: connectionError'), ('without a fake', '3 stops')]
+        return [f'`{title}`, {state}:\n- field "Find a stop", has "cai", focused\n- "Bus", button{bus}\n- "Metro", button{metro}\n- "{text}"\n' for state, text in found]
+
+    steps('types a search again for each state', 'back', 'tap Stops', 'states /stops: enter Find a stop: cai', expect=shown('/stops', bus=', selected'))
+    steps('takes back a choice before each state', 'states /stops?kind=Metro: tap Metro', expect=shown('/stops?kind=Metro', metro=', selected'))
 
 
 def start(project, env, log):
@@ -213,6 +333,7 @@ def main():
         shutil.copytree(ROOT / 'tests/fixtures/running-app', project)
         env = {**os.environ, 'BACKEND': f'http://127.0.0.1:{backend.server_port}', 'CLAUDE_PROJECT_DIR': str(project)}
         subprocess.run(['flutter', 'pub', 'get', *([] if fetch else ['--offline'])], cwd=project, env=env, check=True, stdout=subprocess.DEVNULL)
+        os.environ['CHECKED_PROJECT'] = str(project)
         app = start(project, env, Path(folder) / 'run.log')
         tools = Tools(project, env)
         check = Check(tools)

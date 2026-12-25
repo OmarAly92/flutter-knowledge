@@ -36,7 +36,7 @@ Check whether a connected Figma tool is available. If it is, pull the frame and 
 | Fill container | `Expanded` on the main axis, `CrossAxisAlignment.stretch` on the cross axis |
 | Fixed width/height | `SizedBox`, only when the design is fixed on every screen |
 | Wrap | `Wrap` |
-| Absolute position | `Stack` + `Positioned` — last resort only |
+| Absolute position | `Stack` + `Positioned` — last resort only. [The mapping for HTML](../html-to-widget/SKILL.md#the-mapping) has its size, and the way to hold a button or bar at the bottom instead |
 | Frame with clip content | `ClipRRect` with `tokens.radius.<step>` |
 | Color variable or color style | `tokens.skin.<slot>` |
 | Text style | `tokens.text.<style>` + `.copyWith(color: …)` |
@@ -49,9 +49,9 @@ Check whether a connected Figma tool is available. If it is, pull the frame and 
 
 ## Rules
 
-**Auto Layout first.** If a frame uses Auto Layout, the output uses `Row` or `Column`. Reach for `Stack` only when layers genuinely overlap — an avatar badge, a floating button over content. Overlap is the only valid reason.
+**Auto Layout first.** If a frame uses Auto Layout, the output uses `Row` or `Column`. Reach for `Stack` only when layers genuinely overlap — an avatar badge, a sheet over a map. Overlap is the only valid reason.
 
-**Never hardcode the artboard width.** A 375pt frame is a reference, not a target. Fixed sizes appear only where the design is fixed regardless of screen: an icon, an avatar, a fixed-size chip.
+**Never hardcode the artboard width or height.** A 375pt frame is a reference, not a target. Fixed sizes appear only where the design is fixed regardless of screen: an icon, an avatar, a fixed-size chip. A distance from the top follows [the rule for HTML](../html-to-widget/SKILL.md#rules).
 
 **Every value goes through a token.** Match each variable, style and raw value to the tokens in `lib/core/theme/` by value; the Figma name is only a hint. List what does not match and report it before writing code; `flutter-app-theme`'s "When a value becomes a token" decides whether each one is built with the nearest step or added as a token.
 

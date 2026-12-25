@@ -2,7 +2,13 @@
 
 The shape and naming to mirror when you create `lib/core/theme/motion/app_motion.dart` or add a token to it.
 
-**The numbers below are one app's design, not defaults to copy.** Before you write a value, look for this project's own, even when the task mentions no design: search `design/`, `docs/` and any HTML prototype for `transition`, `animation`, `@keyframes`, `cubic-bezier` and motion variables. Every duration, curve, offset, scale and stagger it defines comes from there, as [Adding a token](../SKILL.md#motion--tokensmotion) describes. Use the numbers below only when the search finds nothing, and say so in your report.
+**The numbers below are one app's design, not defaults to copy.** Before you write a value, look for this project's own, even when the task mentions no design. Run this in the project's root:
+
+```bash
+grep -rlE "transition|animation|@keyframes|cubic-bezier" . --include="*.html" --include="*.css" --include="*.js" --include="*.md" --exclude-dir=build --exclude-dir=node_modules
+```
+
+Every duration, curve, offset, scale and stagger the files it names define comes from there, as [Adding a token](../SKILL.md#motion--tokensmotion) describes. Use the numbers below only when it names none, and say so in your report.
 
 ```dart
 @immutable

@@ -1,21 +1,17 @@
 #!/usr/bin/env node
 
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { WINDOWS, changedAfter, dartCommand, projectRoot, readRecord, writeRecord } from '../mcp/project.mjs';
+import { join, sep } from 'node:path';
+import { changedAfter, dartCommand, projectRoot, readRecord, writeRecord } from '../mcp/project.mjs';
+import { analysisFindings, conventionFindings, isAuthored, notToldYet, run } from '../mcp/source-check.mjs';
 
 const SOURCE_DIRS = ['lib', 'test', 'integration_test', 'test_driver'];
-const GENERATED = ['.g.dart', '.freezed.dart', '.mocks.dart', '.gr.dart', '.gen.dart'];
-const BLOCKING = new Set(['ERROR', 'WARNING']);
+const BLOCKING = new Set(['error', 'warning']);
 const MAX_ISSUES = 25;
 const STARTED = Date.now();
 const TIME_LIMIT = 110000;
-const HOOKS = dirname(fileURLToPath(import.meta.url));
-const CONVENTIONS = resolve(HOOKS, '..', 'skills', 'flutter-review', 'scripts', 'new_findings.py');
 const RELOAD_LIMIT = 40000;
 
 function readInput() {
@@ -26,26 +22,26 @@ function readInput() {
   }
 }
 
-function run(command, args, cwd, limit) {
-  const timeout = Math.max(1, Math.min(limit, STARTED + TIME_LIMIT - Date.now()));
-  return spawnSync(command, args, { cwd, encoding: 'utf8', timeout, maxBuffer: Infinity, shell: WINDOWS && command === 'dart' });
+function within(limit) {
+  return { timeout: Math.max(1, Math.min(limit, STARTED + TIME_LIMIT - Date.now())) };
 }
 
-function gitLines(root, args) {
-  const result = run('git', args, root, 20000);
-  if (result.error || result.status !== 0) return null;
-  return result.stdout.split('\0').filter(Boolean);
+async function gitLines(root, args) {
+  const { failed, status, stdout } = await run('git', args, root, within(20000));
+  return failed || status !== 0 ? null : stdout.split('\0').filter(Boolean);
 }
 
-function changedDartFiles(root) {
-  const unstaged = gitLines(root, ['ls-files', '-z', '--modified', '--others', '--exclude-standard']);
-  const staged = gitLines(root, ['diff', '-z', '--name-only', '--cached', '--relative']);
+async function changedDartFiles(root) {
+  const [unstaged, staged] = await Promise.all([
+    gitLines(root, ['ls-files', '-z', '--modified', '--others', '--exclude-standard']),
+    gitLines(root, ['diff', '-z', '--name-only', '--cached', '--relative']),
+  ]);
   if (unstaged === null || staged === null) return [];
   const files = new Set();
   for (const file of [...unstaged, ...staged]) {
     const path = file.split('/').join(sep);
     if (!SOURCE_DIRS.some((folder) => path.startsWith(folder + sep))) continue;
-    if (!path.endsWith('.dart') || GENERATED.some((suffix) => path.endsWith(suffix))) continue;
+    if (!isAuthored(path)) continue;
     const absolute = join(root, path);
     if (!existsSync(absolute) || lstatSync(absolute).isSymbolicLink()) continue;
     files.add(file);
@@ -53,54 +49,20 @@ function changedDartFiles(root) {
   return [...files].sort();
 }
 
-function blockingIssues(output, root) {
-  const issues = [];
-  for (const line of output.split('\n')) {
-    const fields = line.split('|');
-    if (fields.length < 8 || !BLOCKING.has(fields[0])) continue;
-    const [severity, , , file, row, column] = fields;
-    const message = fields.slice(7).join('|').trim();
-    const path = relative(root, file).split(sep).join('/');
-    issues.push(`${path}:${row}:${column} ${severity.toLowerCase()}: ${message}`);
-  }
-  return issues;
-}
-
-function analysisIssues(root, dart, files) {
-  if (!existsSync(join(root, '.dart_tool', 'package_config.json'))) return [];
-  const analysis = run(dart, ['analyze', '--format=machine', ...files], root, 100000);
-  return analysis.error ? [] : blockingIssues(`${analysis.stdout}\n${analysis.stderr}`, root);
-}
-
 function notRaisedYet(findings, root, session) {
   if (!session) return findings;
   const id = createHash('sha256').update(`${session}\n${root}`).digest('hex');
   const record = join(tmpdir(), `flutter-knowledge-${id}.json`);
   if (findings.length === 0 && !existsSync(record)) return [];
-  const kind = ({ path, rule, message }) => [path, rule, message].join('\n');
-  const counts = {};
-  for (const finding of findings) counts[kind(finding)] = (counts[kind(finding)] ?? 0) + 1;
   let raised = {};
   try {
     raised = JSON.parse(readFileSync(record, 'utf8'));
   } catch {}
+  const { counts, fresh } = notToldYet(findings, raised);
   try {
     writeFileSync(record, JSON.stringify(counts), { mode: 0o600 });
   } catch {}
-  return findings.filter((finding) => counts[kind(finding)] > (raised[kind(finding)] ?? 0));
-}
-
-function conventionIssues(root, files, session) {
-  if (process.env.FLUTTER_KNOWLEDGE_CONVENTION_SCAN === '0') return [];
-  if (!existsSync(join(root, 'flutter-knowledge.yaml'))) return [];
-  const result = run('python3', ['-B', CONVENTIONS, '--project', root, ...files], root, 20000);
-  if (result.error || result.status !== 0) return [];
-  try {
-    const findings = notRaisedYet(JSON.parse(result.stdout), root, session);
-    return findings.map(({ path, line, rule, message }) => `${path}:${line} ${rule}: ${message}`);
-  } catch {
-    return [];
-  }
+  return fresh;
 }
 
 function worthTelling({ told, old }) {
@@ -116,7 +78,7 @@ async function reloadApps(root) {
   const limit = setTimeout(() => live.close(), Math.min(RELOAD_LIMIT, STARTED + TIME_LIMIT - Date.now()));
   try {
     for (const app of await live.find()) {
-      if (changedAfter(root, Math.max(at, app.started)).length === 0) continue;
+      if (live.changed(app).length === 0) continue;
       const { broken = [], errors, restarted } = await live.reload(app);
       const known = new Set(found.errors.map(({ key }) => key));
       found.broken = broken;
@@ -139,9 +101,12 @@ function section(intro, issues) {
   return [[intro, ...shown, ...more].join('\n')];
 }
 
-function sourceSections(root, dart, files, session) {
-  const conventions = conventionIssues(root, files, session);
-  const analysis = analysisIssues(root, dart, files);
+async function sourceSections(root, files, session) {
+  const [analyzed, scanned] = await Promise.all([analysisFindings(root, files, within(100000)), conventionFindings(root, files, within(20000))]);
+  const analysis = (analyzed ?? [])
+    .filter(({ severity }) => BLOCKING.has(severity))
+    .map(({ path, line, column, severity, message }) => `${path}:${line}:${column} ${severity}: ${message}`);
+  const conventions = scanned ? notRaisedYet(scanned, root, session).map(({ path, line, rule, message }) => `${path}:${line} ${rule}: ${message}`) : [];
   return {
     compiles: !analysis.some((issue) => issue.includes(' error: ')),
     sections: [
@@ -187,11 +152,10 @@ async function main() {
   const input = readInput();
   const root = projectRoot(input.cwd || process.cwd());
   if (!root) return;
-  const dart = dartCommand(root);
-  const files = changedDartFiles(root);
-  if (files.length > 0) run(dart, ['format', ...files], root, 30000);
+  const files = await changedDartFiles(root);
+  if (files.length > 0) await run(dartCommand(root), ['format', ...files], root, within(30000));
   const again = input.stop_hook_active === true;
-  const source = files.length === 0 || again ? { compiles: true, sections: [] } : sourceSections(root, dart, files, input.session_id);
+  const source = files.length === 0 || again ? { compiles: true, sections: [] } : await sourceSections(root, files, input.session_id);
   const app = source.compiles ? await appSections(root) : { sections: [] };
   const reason = [...source.sections, ...app.sections].join('\n\n');
   const output = { ...(app.notice && { systemMessage: app.notice }), ...(reason && { decision: 'block', reason }) };

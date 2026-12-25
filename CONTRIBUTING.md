@@ -29,9 +29,9 @@ CI has no Flutter, so it can't compile Dart. When it prints
 - `python3 tests/check_state_references.py` for the state recipes (Dart 3.9+).
   `--riverpod-version 2.6.1` covers the older API, and `--fetch` works the same way.
 - `python3 tests/check_running_app.py` for the MCP server. It runs a small app on
-  Flutter's test device and uses the tools on it, in about three minutes. The server
-  sends Dart code to the app and to `dio`, and only a real app compiles it. `--fetch`
-  downloads `dio` when the pub cache has none.
+  Flutter's test device and uses the tools on it, in about four minutes. The server
+  sends Dart code to the app and to its packages, and only a real app compiles it.
+  `--fetch` downloads the packages the pub cache doesn't have.
 
 ## Change a skill
 
@@ -98,32 +98,57 @@ ignores.
 | Kimi | `.kimi-plugin/plugin.json` | nothing; the skill descriptions do the routing |
 | Other agents | `install.sh` links the skills into `~/.claude/skills/` | nothing; the skill descriptions do the routing |
 
-- `hooks/force-flutter-knowledge.mjs`, the OpenCode plugin and the Pi extension
-  each detect a Flutter project themselves, because their hook APIs differ.
-  Change that logic in all three. They read the map when they run, so its text
-  needs no syncing.
+- `projectFolder` in `mcp/project.mjs` decides what the Flutter project of a session is,
+  for the hooks, the MCP server, the OpenCode plugin and the Pi extension: the folder with
+  a `pubspec.yaml` at or above the session's own, or the only app one or two folders below
+  the top of a git repository. Without the second, a session opened at the top of a
+  repository with a backend beside the app got neither the map nor the tools. The hooks and
+  the two plugins read the map when they run, so its text needs no syncing.
 - Claude Code cuts the text of one hook at 10,000 characters and shows the agent
   only a preview of it, so the map arrives in two halves from two `SessionStart`
   handlers, cut at the `## ` heading nearest the middle.
   `tests/test_harness_compatibility.py` fails when a half comes close to the limit.
+- A third `SessionStart` handler gives the layout of the project, from
+  `mcp/snapshot.mjs`. It replaces the listing of folders that nearly every session began
+  with. OpenCode and Pi add the map again with each request, where a layout would go
+  stale or break the prompt cache, so they don't get it.
+- A subagent starts without the map. `SubagentStart` gives it the `Tools first`
+  section and the layout, and names the skill to load before it writes Dart, so keep
+  that heading and let the section stand on its own.
 - Codex uses the hooks in its own manifest instead of `hooks/hooks.json`, so
   declare a new hook in both.
 - Claude Code and Codex also get `hooks/dart-stop-check.mjs` (`Stop`),
   `hooks/guard-generated-dart.mjs` (`PreToolUse`, and `PostToolUse` for shell
-  commands in Claude Code) and `hooks/guard-package-files.mjs` (`PreToolUse`).
-  OpenCode and Pi have no equivalent. A hook that can't run must stay silent and
-  let the agent go on: it runs in other people's projects.
+  commands in Claude Code) and `hooks/guard-package-files.mjs` (`PreToolUse`), and
+  Claude Code alone gets `hooks/guard-waiting-cat.mjs`: Codex starts its commands
+  without an input, so a `cat` ends there. OpenCode and Pi have no equivalent. A hook
+  that can't run must stay silent and let the agent go on: it runs in other people's
+  projects.
+- `hooks/app-state.mjs` (`UserPromptSubmit`) runs before every message, also before one
+  that has nothing to do with the app, so it must stay fast and say only what is new. It
+  asks the app it knows directly (`mcp/near-app.mjs`, about 0.2 seconds) and looks for one
+  through Dart only when that app is gone.
 - `hooks/guard-package-files.mjs` sends the agent to `package_source` only while a
   server for that project is running, which the server records in the temporary
   folder, and lets a repeated call through, so an agent without the tool is never
   stuck. In Claude Code the `if` of each handler keeps it from starting for other
-  commands.
+  commands. `Bash(cat)` stands for a `cat` without a file to read, whatever it writes to,
+  since the pattern is matched without the redirections.
 - The MCP server in `plugins/flutter-knowledge/mcp/` is declared in the Claude Code
   manifest, the Codex manifest and the OpenCode plugin. Both manifests hold it
   inline, because Codex also reads a `.mcp.json` at the plugin root and doesn't fill
-  in `${CLAUDE_PLUGIN_ROOT}` there. The `Stop` hook reloads the app through the same
-  files. Each tool answers in a few lines and is always in the agent's context, so
-  add one only when it saves more than it costs.
+  in `${CLAUDE_PLUGIN_ROOT}` there. Codex and OpenCode stop a tool after 60 seconds by
+  default, too soon for a long walk through the app, so both declarations raise that
+  limit. The `Stop` hook reloads the app through the same files, and both check changed
+  Dart files through `mcp/source-check.mjs`. Each tool answers in
+  a few lines and is always in the agent's context, so add one only when it saves more
+  than it costs.
+- When a reload or restart fails, Flutter still marks the new assets and fonts as sent,
+  and the app never gets them. It fails on code that doesn't compile and on a bundled
+  file that is gone. `mcp/live-app.mjs` therefore dates such assets anew, checks the code
+  before it loads a changed `pubspec.yaml`, and puts empty files in the place of the
+  deleted ones for the moment of the update. `flutter_svg` keeps the drawing it has
+  under a name, so a change to an SVG that the app already has restarts it.
 - `tests/test_harness_compatibility.py` runs the hooks locally. It doesn't start
   the real harnesses.
 

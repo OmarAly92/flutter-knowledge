@@ -1,16 +1,13 @@
 #!/usr/bin/env node
-// SessionStart hook (Claude Code + Codex share this file — both harnesses use
-// the same stdin JSON input and hookSpecificOutput.additionalContext schema).
-// Detects a Flutter project (pubspec.yaml anywhere above cwd) and, if found,
-// force-injects skills/flutter-knowledge/SKILL.md as session context instead
-// of relying on the model to trigger the skill from its description.
 
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { folderAbove, pathInside, projectFolder } from '../mcp/project.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const skillPath = resolve(scriptDir, '..', 'skills', 'flutter-knowledge', 'SKILL.md');
+const NEVER_IN_THE_PROJECT = new Set(['claude-code-guide', 'statusline-setup', 'web-fetch']);
 
 function readStdin() {
   try {
@@ -20,15 +17,9 @@ function readStdin() {
   }
 }
 
-function folderAbove(startDir, name) {
-  let dir = startDir;
-  for (let i = 0; i < 25; i++) {
-    if (existsSync(join(dir, name))) return dir;
-    const parent = dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
-  }
-  return null;
+function placeOf(root) {
+  const place = pathInside(resolve(cwd), root);
+  return place ? `The Flutter project of this repository is in \`${place}/\`.` : 'This is a Flutter project (pubspec.yaml detected).';
 }
 
 function loadSkillBody() {
@@ -48,7 +39,7 @@ function halves(body) {
 function firstHalf(half, root) {
   const checked = process.env.FLUTTER_KNOWLEDGE_STOP_HOOK !== '0' && folderAbove(root, '.git');
   return [
-    'This is a Flutter project (pubspec.yaml detected). The following ' +
+    `${placeOf(root)} The following ` +
       'Flutter/Dart conventions are the source of truth for this session — ' +
       'apply them to any .dart file or pubspec.yaml work, overriding default ' +
       'behavior and any conflicting legacy patterns in the codebase.',
@@ -71,6 +62,36 @@ function secondHalf(half) {
   return `Second half of the \`flutter-knowledge\` map for this Flutter project:\n\n${half}`;
 }
 
+async function layout(root) {
+  try {
+    const { projectSnapshot } = await import('../mcp/snapshot.mjs');
+    return projectSnapshot(root, resolve(cwd));
+  } catch {
+    return '';
+  }
+}
+
+function forSubagent(body, project, root) {
+  const tools = body.split(/\n(?=## )/).find((section) => section.startsWith('## Tools first'));
+  return [
+    `${placeOf(root)} Before you write, change or ` +
+      'review Dart in it, invoke the `flutter-knowledge` skill, or read ' +
+      `${skillPath} without a Skill tool: its conventions override the older code ` +
+      'around, and it names the skill for each kind of code. The links below are ' +
+      'relative to its folder.',
+    tools.trim(),
+    ...(project ? [project] : []),
+  ].join('\n\n');
+}
+
+async function textFor(part, root) {
+  if (part === 'project') return layout(root);
+  const body = loadSkillBody();
+  if (part === 'subagent') return forSubagent(body, await layout(root), root);
+  const [first, second] = halves(body);
+  return part === '2' ? secondHalf(second) : firstHalf(first, root);
+}
+
 let input = {};
 try {
   input = JSON.parse(readStdin() || '{}');
@@ -80,18 +101,19 @@ try {
 
 const cwd = input.cwd || process.cwd();
 
-const root = folderAbove(cwd, 'pubspec.yaml');
+const root = projectFolder(cwd);
+const part = process.argv[2];
 
-if (root) {
-  const [first, second] = halves(loadSkillBody());
-  const additionalContext = process.argv[2] === '2' ? secondHalf(second) : firstHalf(first, root);
-
-  process.stdout.write(
-    JSON.stringify({
-      hookSpecificOutput: {
-        hookEventName: 'SessionStart',
-        additionalContext,
-      },
-    }),
-  );
+if (root && !NEVER_IN_THE_PROJECT.has(input.agent_type)) {
+  const additionalContext = await textFor(part, root);
+  if (additionalContext) {
+    process.stdout.write(
+      JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: part === 'subagent' ? 'SubagentStart' : 'SessionStart',
+          additionalContext,
+        },
+      }),
+    );
+  }
 }

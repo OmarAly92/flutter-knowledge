@@ -1,22 +1,12 @@
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { projectFolder } from "../../plugins/flutter-knowledge/mcp/project.mjs";
 
 const extensionDir = dirname(fileURLToPath(import.meta.url));
 const skillsDir = resolve(extensionDir, "../..", "plugins", "flutter-knowledge", "skills");
 const flutterSkillPath = join(skillsDir, "flutter-knowledge", "SKILL.md");
-
-function isFlutterProject(startDir: string): boolean {
-  let dir = startDir;
-  for (let i = 0; i < 25; i++) {
-    if (existsSync(join(dir, "pubspec.yaml"))) return true;
-    const parent = dirname(dir);
-    if (parent === dir) return false;
-    dir = parent;
-  }
-  return false;
-}
 
 function loadSkillBody(): string {
   const raw = readFileSync(flutterSkillPath, "utf8");
@@ -39,7 +29,7 @@ export default function flutterKnowledgePiExtension(pi: ExtensionAPI) {
   let isFlutter = false;
 
   pi.on("session_start", async (_event, ctx) => {
-    isFlutter = isFlutterProject(ctx.cwd);
+    isFlutter = projectFolder(ctx.cwd) !== null;
   });
 
   pi.on("before_agent_start", async (event) => {

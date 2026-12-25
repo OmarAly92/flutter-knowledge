@@ -10,15 +10,15 @@ from collections import Counter
 from pathlib import Path
 
 from checks import has_tokens, print_findings, token_findings
-from conventions import NEW_CODE_RULES, text_findings
+from conventions import NEW_CODE_RULES, linked_findings, text_findings
 from dart_source import GENERATED_SUFFIXES, read_source, scan_dart
 
 OLDER_VERSIONS = ('HEAD', 'MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD')
 
 
-def enforced_findings(relative, text, tokens):
+def enforced_findings(project, relative, text, tokens):
     code, _ = scan_dart(text)
-    hits = text_findings(relative, text) + print_findings(relative, code) + token_findings(relative, text, tokens)
+    hits = text_findings(relative, text) + linked_findings(project, relative, text) + print_findings(relative, code) + token_findings(relative, text, tokens)
     return [hit for hit in hits if 'line' in hit and (hit['severity'] == 'blocking' or hit['rule'] in NEW_CODE_RULES)]
 
 
@@ -95,14 +95,14 @@ def new_findings(project, files):
     if not sources:
         return []
     tokens = has_tokens(project)
-    found = [hit for path, text in sources.items() for hit in enforced_findings(path, text, tokens)]
+    found = [hit for path, text in sources.items() for hit in enforced_findings(project, path, text, tokens)]
     found.sort(key=place)
     if not found or not has_commits(project):
         return found
     added = Counter(map(kind, found))
     older = {}
     for path, text in older_texts(project, older_names(renames_from_head(project), sources)):
-        added.subtract(map(kind, enforced_findings(path, text, tokens)))
+        added.subtract(map(kind, enforced_findings(project, path, text, tokens)))
         older.setdefault(path, []).append(squeeze(text))
     everywhere = [text for texts in older.values() for text in texts]
     candidates = [hit for hit in found if added[kind(hit)] > 0]

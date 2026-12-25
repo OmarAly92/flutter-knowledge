@@ -57,6 +57,11 @@ class HarnessDiscoveryTests(unittest.TestCase):
             (root / 'a.md').write_text('[ok](b.md#a-real-heading) [file](gone.md) [anchor](b.md#gone) [web](https://example.invalid/x)\n```\n[code](gone.md)\n```\n')
             self.assertEqual(broken_links(root), ['a.md: gone.md', 'a.md: b.md#gone'])
 
+    def test_scripts_named_by_a_relative_path_exist(self):
+        named = [(source, path) for source in sorted(SKILLS.rglob('*.md')) for path in re.findall(r'python3 (\.\./\S+\.py)', source.read_text(encoding='utf-8'))]
+        self.assertIn('../flutter-init/scripts/init_config.py', [path for _, path in named])
+        self.assertEqual([(source.name, path) for source, path in named if not (source.parent / path).is_file()], [])
+
     def test_the_map_names_every_other_skill(self):
         body = map_body()
         missing = [path.parent.name for path in skill_files(SKILLS)
@@ -119,7 +124,7 @@ class HarnessDiscoveryTests(unittest.TestCase):
 
         claude = declared(read_json(PLUGIN / 'hooks/hooks.json')['hooks'])
         codex = declared(read_json(PLUGIN / '.codex-plugin/plugin.json')['hooks'])
-        self.assertEqual(claude - codex, {('PostToolUse', 'guard-generated-dart.mjs')})
+        self.assertEqual(claude - codex, {('PostToolUse', 'guard-generated-dart.mjs'), ('PreToolUse', 'guard-waiting-cat.mjs')})
         self.assertEqual(codex - claude, set())
         self.assertEqual({name for _, name, *_ in claude}, {path.name for path in (PLUGIN / 'hooks').glob('*.mjs')})
 
@@ -127,14 +132,14 @@ class HarnessDiscoveryTests(unittest.TestCase):
         claude = read_json(PLUGIN / '.claude-plugin/plugin.json')['mcpServers']
         codex = read_json(PLUGIN / '.codex-plugin/plugin.json')['mcpServers']
         self.assertEqual(claude, {'flutter': {'command': 'node', 'args': ['${CLAUDE_PLUGIN_ROOT}/mcp/server.mjs']}})
-        self.assertEqual(codex, {'flutter': {'command': 'node', 'args': ['./mcp/server.mjs'], 'cwd': '.'}})
+        self.assertEqual(codex, {'flutter': {'command': 'node', 'args': ['./mcp/server.mjs'], 'cwd': '.', 'tool_timeout_sec': 300}})
         self.assertFalse((PLUGIN / '.mcp.json').exists(), 'Codex would read it next to its own manifest')
 
     def test_the_map_and_its_reference_name_the_tools_the_server_has(self):
         tools = set(re.findall(r"^    name: '(\w+)'", (PLUGIN / 'mcp/server.mjs').read_text(), re.MULTILINE))
         reference = (SKILLS / 'flutter-knowledge/references/dart-mcp.md').read_text().split('## The official server')[0]
         self.assertEqual({tool for tool in tools if f'`{tool}`' not in reference}, set())
-        self.assertEqual({tool for tool in tools if f'`{tool}`' not in map_body()}, {'hot_restart'})
+        self.assertEqual({tool for tool in tools if f'`{tool}`' not in map_body()}, {'hot_reload', 'hot_restart'})
 
     def test_gemini_context_includes_every_skill_and_existing_references(self):
         manifest = read_json(ROOT / 'gemini-extension.json')
@@ -208,20 +213,108 @@ class HarnessRuntimeTests(unittest.TestCase):
         ]
         for harness, events in hooks.items():
             commands = [hook['command'] for group in events['SessionStart'] for hook in group['hooks'] if hook['type'] == 'command']
-            self.assertEqual(len(commands), 2)
+            self.assertEqual(len(commands), 3)
             for scenario, payload, cwd, inject in scenarios:
                 with self.subTest(harness=harness, scenario=scenario):
-                    halves = [self.run_session_hook(command, payload, cwd) for command in commands]
+                    *halves, project = [self.run_session_hook(command, payload, cwd) for command in commands]
                     if not inject:
-                        self.assertEqual(halves, [None, None])
+                        self.assertEqual([*halves, project], [None] * 3)
                         continue
+                    self.assertIn('\n- compatibility_fixture\n', project)
                     second = halves[1].split('\n\n', 1)[1]
                     self.assertTrue(second.startswith('## '))
                     self.assertTrue(map_body().endswith('\n' + second))
                     self.assertTrue(halves[0].endswith('\n\n' + map_body()[:-len(second)].strip()))
                     self.assertLess(max(map(len, halves)), 9500, 'Claude Code cuts the text of one hook at 10,000 characters')
 
-    def run_session_hook(self, command, payload, cwd, env=None):
+    def repository(self, *apps, git=True):
+        top = Path(tempfile.mkdtemp(dir=self.root))
+        (top / 'server').mkdir()
+        if git:
+            (top / '.git').mkdir()
+        for app in apps:
+            (top / app / 'lib').mkdir(parents=True)
+            (top / app / 'pubspec.yaml').write_text('name: mobile_app\ndependencies:\n  flutter:\n    sdk: flutter\n')
+            (top / app / 'lib/main.dart').write_text('')
+        return top
+
+    def test_a_session_at_the_top_of_a_repository_finds_its_only_app(self):
+        with_package = self.repository('apps/mobile', 'packages/ui')
+        (with_package / 'packages/ui/lib/main.dart').rename(with_package / 'packages/ui/lib/ui.dart')
+        cases = [(self.repository('app'), 'app'), (with_package, 'apps/mobile'), (self.repository('app', 'admin'), None),
+                 (self.repository('app', git=False), None), (self.repository('a/b/app'), None), (self.repository(), None)]
+        script = "const { projectFolder } = await import(process.argv[1]); console.log(JSON.stringify(process.argv.slice(2).map(projectFolder)))"
+        found = self.node_json(script, (PLUGIN / 'mcp/project.mjs').as_uri(), *(top for top, _ in cases))
+        self.assertEqual(found, [app and str(top / app) for top, app in cases])
+
+        top = cases[1][0]
+        first, second, project = [hook['command'] for hook in read_json(PLUGIN / 'hooks/hooks.json')['hooks']['SessionStart'][0]['hooks']]
+        told = [self.run_session_hook(command, json.dumps({'cwd': str(top)}), self.plain) for command in (first, second, project)]
+        self.assertTrue(told[0].startswith('The Flutter project of this repository is in `apps/mobile/`. '))
+        self.assertTrue(told[2].startswith('The project in `apps/mobile/` when this session started'))
+        self.assertIn('\n- mobile_app\n', told[2])
+
+    def test_a_subagent_gets_the_tools_and_the_name_of_the_map(self):
+        manifests = {'${CLAUDE_PLUGIN_ROOT}': PLUGIN / 'hooks/hooks.json', '${PLUGIN_ROOT}': PLUGIN / '.codex-plugin/plugin.json'}
+        tools = re.search(r'^## Tools first\n.*?(?=^## )', map_body(), re.MULTILINE | re.DOTALL)[0].strip()
+        for folder, manifest in manifests.items():
+            with self.subTest(manifest=manifest.name):
+                group, = read_json(manifest)['hooks']['SubagentStart']
+                hook, = group['hooks']
+                self.assertIn(folder, hook['command'])
+
+                def told(cwd, **more):
+                    return self.run_session_hook(hook['command'], json.dumps({'cwd': str(cwd), **more}), self.plain, event='SubagentStart')
+
+                text = told(self.nested, agent_type='general-purpose')
+                self.assertIn('`flutter-knowledge` skill', text)
+                before, project = text.split('\n\n' + tools + '\n\n')
+                self.assertLess(len(before + tools), 4000)
+                self.assertIn('\n- compatibility_fixture\n', project)
+                self.assertIsNone(told(self.nested, agent_type='web-fetch'))
+                self.assertIsNone(told(self.plain, agent_type='general-purpose'))
+
+    def write(self, files):
+        for path, text in files.items():
+            file = self.flutter / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text)
+
+    def layout(self):
+        command = read_json(PLUGIN / 'hooks/hooks.json')['hooks']['SessionStart'][0]['hooks'][2]['command']
+        return self.run_session_hook(command, json.dumps({'cwd': str(self.nested)}), self.plain)
+
+    def test_the_session_starts_with_the_layout_of_the_project(self):
+        sdk = self.root / 'sdk'
+        shutil.rmtree(self.flutter / 'lib')
+        self.nested.mkdir(parents=True)
+        self.write({
+            '../sdk/bin/cache/flutter.version.json': '{"frameworkVersion": "3.50.0", "dartSdkVersion": "3.14.0 (build 1)"}',
+            '.dart_tool/package_config.json': json.dumps({'flutterRoot': sdk.as_uri(), 'packages': []}),
+            'pubspec.yaml': 'name: trips\nversion: 1.2.0+3\n\ndependencies:\n  flutter:\n    sdk: flutter\n  dio: ^5.0.0\n  get_it: any # locator\n\ndev_dependencies:\n  mocktail: ^1.0.0\n\nflutter:\n  assets:\n    - assets/\n',
+            'pubspec.lock': 'packages:\n  dio:\n    dependency: "direct main"\n    description:\n      name: dio\n    version: "5.11.1"\n  get_it:\n    version: "9.3.0"\n',
+            'flutter-knowledge.yaml': 'version: 1\npackages:\n  http_client: dio\n  local_database: drift\n  serialization: manual # by hand\n',
+            **dict.fromkeys(['lib/main.dart', 'lib/core/router/app_router.dart', 'lib/core/router/app_router.g.dart', 'lib/core/widgets/buttons/primary_button.dart', 'lib/feature/login/login_injection.dart',
+                             'lib/feature/login/data/login_repository.dart', 'assets/translations/en.json', 'assets/translations/ar.json', 'assets/icons/back.svg', 'test/login_test.dart', 'design/login.html'], '')})
+        self.assertEqual(self.layout().split('\n')[1:], [
+            '- trips 1.2.0+3, Flutter 3.50.0, Dart 3.14.0',
+            '- flutter-knowledge.yaml: http_client: dio 5.11.1, local_database: drift (not in pubspec.yaml), serialization: manual',
+            '- Other packages: get_it 9.3.0, mocktail',
+            '- lib/main', '- lib/core/router/app_router', '- lib/core/widgets/buttons/primary_button', '- lib/feature/login/{data/login_repository,login_injection}',
+            '- test/: login_test.dart', '- assets/: icons/ (1), translations/{ar.json,en.json}', '- design/: login.html',
+            '- One command of `html-to-widget` reads the HTML in design/ and prints its layout, so run it before you open a page.'])
+
+    def test_the_layout_of_a_large_project_stays_short(self):
+        for number in range(150):
+            area = f'lib/feature/area_{number}'
+            self.write(dict.fromkeys([f'{area}/data/repository/area_repository.dart', f'{area}/data/model/area_model.dart', f'{area}/presentation/area_screen/ui/area_screen.dart'], ''))
+        self.write({'pubspec.yaml': 'name: large\ndependencies:\n' + ''.join(f'  package_{number}: any\n' for number in range(200))})
+        text = self.layout()
+        self.assertLess(len(text), 4000)
+        self.assertIn('area_0/', text)
+        self.assertIn(', …', text)
+
+    def run_session_hook(self, command, payload, cwd, env=None, event='SessionStart'):
         argv = shlex.split(command.replace('${CLAUDE_PLUGIN_ROOT}', str(PLUGIN)).replace('${PLUGIN_ROOT}', str(PLUGIN)))
         self.assertEqual(argv[0], 'node')
         result = subprocess.run([NODE, *argv[1:]], input=payload, cwd=cwd, env={**os.environ, **(env or {})},
@@ -230,8 +323,42 @@ class HarnessRuntimeTests(unittest.TestCase):
         if not result.stdout:
             return None
         output = json.loads(result.stdout)['hookSpecificOutput']
-        self.assertEqual(output['hookEventName'], 'SessionStart')
+        self.assertEqual(output['hookEventName'], event)
         return output['additionalContext']
+
+    def test_a_cat_that_would_wait_for_input_is_refused(self):
+        (matcher, handler), = [(group['matcher'], hook) for group in read_json(PLUGIN / 'hooks/hooks.json')['hooks']['PreToolUse'] for hook in group['hooks'] if 'guard-waiting-cat.mjs' in str(hook)]
+        self.assertEqual((matcher, handler['if']), ('Bash', 'Bash(cat)'))
+
+        def refused(command, cwd=self.nested, env=None):
+            script = handler['args'][0].replace('${CLAUDE_PLUGIN_ROOT}', str(PLUGIN))
+            result = subprocess.run([NODE, script], input=json.dumps({'cwd': str(cwd), 'tool_name': 'Bash', 'tool_input': {'command': command}}),
+                                    text=True, capture_output=True, env={**os.environ, 'CLAUDE_PROJECT_DIR': '', **(env or {})}, timeout=20)
+            self.assertEqual((result.returncode, result.stderr), (0, ''))
+            if not result.stdout:
+                return ''
+            output = json.loads(result.stdout)['hookSpecificOutput']
+            self.assertEqual((output['hookEventName'], output['permissionDecision']), ('PreToolUse', 'deny'))
+            return output['permissionDecisionReason'].split('`')[1]
+
+        edit = "python3 - <<'EOF'\nprint(1)\ncat > inside.txt\nEOF"
+        for command, waiting in {
+            f'cd app && cat > /dev/null && {edit}': 'cat > /dev/null',
+            f'cat > /tmp/x 2>/dev/null; {edit}': 'cat > /tmp/x 2>/dev/null',
+            f'mkdir -p lib/{{a,b}}\ncat >> "my notes.txt"\n{edit}': 'cat >> "my notes.txt"',
+            f'{edit}\ncat > after.txt 2>&1': 'cat > after.txt 2>&1',
+            f'for name in a b; do cp $name $(pwd)/c; done\ncat > /dev/null; {edit}': 'cat > /dev/null',
+        }.items():
+            with self.subTest(command=command):
+                self.assertEqual(refused(command), waiting)
+        for command in (edit, 'cat > /dev/null; ls', f'cat notes.txt > copy.txt; {edit}', "cat > a.txt <<'EOF'\ntext\nEOF", "cat <<-EOF > a.txt\n\ttext\n\tEOF",
+                        f'ls | cat > a.txt; {edit}', f'cat < a.txt > b.txt; {edit}', f'echo "; cat > a.txt"; {edit}', f'ls | while read name; do cat > $name; done; {edit}',
+                        f'keep() {{ cat > $1; }}; ls | keep a.txt; {edit}', f'case $1 in a) cat > a.txt;; esac < b.txt; {edit}',
+                        f'(cat > a.txt) < b.txt; {edit}', f'cat > a.txt & {edit}', "cat > run.sh <<'EOF'\ncat > out.txt\nEOF\nsh run.sh"):
+            with self.subTest(command=command):
+                self.assertEqual(refused(command), '')
+        self.assertEqual(refused(f'cat > a.txt; {edit}', cwd=self.plain), '')
+        self.assertEqual(refused(f'cat > a.txt; {edit}', env={'FLUTTER_KNOWLEDGE_INPUT_GUARD': '0'}), '')
 
     def test_the_map_names_the_checks_of_the_stop_hook_only_where_it_runs(self):
         first = read_json(PLUGIN / 'hooks/hooks.json')['hooks']['SessionStart'][0]['hooks'][0]['command']
@@ -246,7 +373,7 @@ class HarnessRuntimeTests(unittest.TestCase):
         script = '''
 const { FlutterKnowledgePlugin } = await import(process.argv[1]);
 const results = [];
-for (const ctx of [{directory: process.argv[2]}, {worktree: process.argv[2]}, {directory: process.argv[3]}]) {
+for (const ctx of [{directory: process.argv[2]}, {worktree: process.argv[2]}, {directory: process.argv[4]}, {directory: process.argv[3]}]) {
   const hooks = await FlutterKnowledgePlugin(ctx);
   const config = {skills: {paths: ['existing-skills'], urls: ['https://example.invalid/skills']}, other: 7};
   await hooks.config(config);
@@ -262,7 +389,7 @@ await (await FlutterKnowledgePlugin({directory: process.argv[3]})).config(emptyC
 console.log(JSON.stringify({results, chosen, emptyConfig}));
 '''
         package = read_json(ROOT / 'package.json')
-        output = self.node_json(script, (ROOT / package['main']).as_uri(), self.nested, self.plain)
+        output = self.node_json(script, (ROOT / package['main']).as_uri(), self.nested, self.plain, self.repository('app'))
         for index, result in enumerate(output['results']):
             with self.subTest(context=index):
                 self.assertEqual(result['config']['other'], 7)
@@ -271,9 +398,9 @@ console.log(JSON.stringify({results, chosen, emptyConfig}));
                 self.assertEqual(skills['paths'][0], 'existing-skills')
                 self.assertEqual(skills['paths'].count(str(SKILLS)), 1)
                 self.assert_registered_catalog(skills['paths'][1:])
-                self.assertEqual(result['output']['system'], ['host context', map_body()] if index < 2 else ['host context'])
-                server = {'flutter': {'type': 'local', 'command': ['node', str(PLUGIN / 'mcp/server.mjs')]}}
-                self.assertEqual(result['config'].get('mcp'), server if index < 2 else None)
+                self.assertEqual(result['output']['system'], ['host context', map_body()] if index < 3 else ['host context'])
+                server = {'flutter': {'type': 'local', 'command': ['node', str(PLUGIN / 'mcp/server.mjs')], 'timeout': 300_000}}
+                self.assertEqual(result['config'].get('mcp'), server if index < 3 else None)
         self.assertTrue((PLUGIN / 'mcp/server.mjs').is_file())
         self.assertEqual(output['chosen']['mcp']['flutter']['type'], 'remote')
         self.assert_registered_catalog(output['emptyConfig']['skills']['paths'])
@@ -292,16 +419,17 @@ const handlers = new Map();
 extension({on: (event, handler) => handlers.set(event, handler)});
 const resources = await handlers.get('resources_discover')({}, {});
 const sessions = [];
-for (const cwd of [process.argv[3], process.argv[2], process.argv[3]]) {
+for (const cwd of [process.argv[3], process.argv[2], process.argv[3], process.argv[4]]) {
   await handlers.get('session_start')({}, {cwd});
   sessions.push(await handlers.get('before_agent_start')({systemPrompt: 'host context'}, {cwd}) ?? null);
 }
 console.log(JSON.stringify({events: [...handlers.keys()], resources, sessions}));
 '''
-        output = self.node_json(script, extension.as_uri(), self.nested, self.plain, flags=('--experimental-strip-types',))
+        output = self.node_json(script, extension.as_uri(), self.nested, self.plain, self.repository('app'), flags=('--experimental-strip-types',))
         self.assertEqual(set(output['events']), {'resources_discover', 'session_start', 'before_agent_start'})
         self.assert_registered_catalog(output['resources']['skillPaths'])
-        self.assertEqual(output['sessions'], [None, {'systemPrompt': 'host context\n\n' + map_body()}, None])
+        told = {'systemPrompt': 'host context\n\n' + map_body()}
+        self.assertEqual(output['sessions'], [None, told, None, told])
 
 
 if __name__ == '__main__':

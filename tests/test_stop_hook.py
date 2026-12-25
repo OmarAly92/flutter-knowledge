@@ -268,6 +268,8 @@ class StopHookTests(unittest.TestCase):
     def test_every_enforced_convention_reaches_the_agent(self):
         self.adopt_conventions()
         logic = 'lib/feature/home/presentation/home_screen/logic/'
+        self.write(self.FORM.replace('home_form', 'home_count'), 'class HomeCubit {\n  int count = 0;\n}\n\nclass HomeCount extends StatelessWidget {\n'
+                   '  Widget build(BuildContext context) => AppText(context.read<HomeCubit>().count);\n}\n')
         samples = {
             'widget_method': (self.FORM, 'class HomeForm {\n  Widget _buildNew() => const AppText();\n}\n'),
             'builder_filter': (self.FORM, 'final view = BlocBuilder<XCubit, XState>(builder: (context, state) => const XRow());\n'),
@@ -275,6 +277,8 @@ class StopHookTests(unittest.TestCase):
             'screenutil_import': (self.FORM, "import 'package:flutter_screenutil/flutter_screenutil.dart';\n"),
             'static_constructor': ('lib/core/helpers/x_strings.dart', "class XStrings {\n  XStrings._();\n  static const String a = 'a';\n}\n"),
             'fetch_failure_snackbar': (self.FORM, 'void listen() {\n  if (state is GetHomeFailureState) context.showErrorSnackBar(state.failure.message);\n}\n'),
+            'joined_text': (self.FORM, "final line = AppText('$name · $minutes');\n"),
+            'stale_const': (self.FORM, "import 'home_count.dart';\n\nfinal view = BlocBuilder<HomeCubit, HomeState>(buildWhen: wanted, builder: (context, state) => const HomeCount());\n"),
             'untyped_locator': ('lib/feature/home/home_injection.dart', 'void registerHome() => sl.registerFactory<XCubit>(() => XCubit(sl()));\n'),
             'token': (self.FORM, 'final padding = EdgeInsets.all(16);\n'),
             'print': (self.FORM, 'void show() => print(name);\n'),

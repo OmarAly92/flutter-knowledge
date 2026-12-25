@@ -42,7 +42,7 @@ KNOWN_HELPERS = {
     'flutter-review': {'checks.py', 'conventions.py', 'design_evidence.py', 'new_findings.py', 'review.py'},
     'flutter-app-theme': {'token_audit.py'},
     'golden-tests': {'golden_handoff.py', 'state_coverage.py'},
-    'html-to-widget': {'layout-tree.js'},
+    'html-to-widget': {'capture_html.py', 'layout-tree.js', 'page_outline.py', 'read-page.js', 'symbol_font.py'},
     'set-theme-from-html': {'audit_fonts.py', 'audit_handoff.py', 'foundation-snapshot.js', 'import_assets.py'},
 }
 DEPENDENCIES = {
@@ -135,6 +135,8 @@ def select(paths):
                     elif name in {'compare.py', 'design_cache.py', 'calibrate.py', 'run_verification.py'}:
                         selected.update(VISUAL)
                         selected.add('html_to_theme')
+                        if name == 'compare.py':
+                            selected.add('running_app')
                     else:
                         selected.update(SUITES)
                         fallback.append(path)

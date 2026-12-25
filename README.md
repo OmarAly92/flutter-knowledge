@@ -24,9 +24,14 @@ the mini skills and helpers load on demand through those descriptions, the
 selection depends on the host and agent; it does not guarantee invocation.
 
 The configured Claude Code and Codex `SessionStart` hooks check for
-`pubspec.yaml` and inject the map and hard rules. OpenCode adds them through
+`pubspec.yaml`, also when you open the top of a repository with one app in a folder below,
+and inject the map and hard rules, with the layout of your project: its
+package choices and the Dart files in each folder, in about 3,000 characters at most, so
+the agent goes to the right file without listing folders first. A subagent starts without
+all that, so a `SubagentStart` hook gives it the layout and the part about the tools, and
+names the skill to load before it writes Dart. OpenCode adds the map through
 `experimental.chat.system.transform`; Pi detects the project at `session_start`
-and adds them through `before_agent_start`. Cursor and Kimi rely on descriptions.
+and adds it through `before_agent_start`. Cursor and Kimi rely on descriptions.
 Gemini's `GEMINI.md` includes all 22 skills and shared references, so its context
 loading differs from the on-demand hosts. These loading paths alone establish
 neither prompt-cache behavior nor measured token savings.
@@ -36,18 +41,25 @@ In Claude Code, Codex and OpenCode the plugin also connects a small MCP server n
 
 | Tool | What the agent gets |
 | --- | --- |
-| `hot_reload`, `hot_restart` | Your running app with the new code, and the runtime errors that follow |
-| `drive_app` | The running app after several taps, texts and scrolls in one call: what the screen shows, new errors, the requests it sent and, on request, a picture and the widgets that were rebuilt. One step also shows a screen in every state, loading, empty, failed and offline, by answering its `dio` request with made-up replies |
+| `hot_reload`, `hot_restart` | Your running app with the new code, the runtime errors that follow, and what analysis and the conventions find in the changed files |
+| `drive_app` | The running app with the new code after a whole flow of taps, texts and scrolls in one call: what each screen shows, new errors, what analysis and the conventions find in the changed files, the requests it sent and, on request, pictures and the widgets that were rebuilt. One kind of step shows a screen on a small phone with large text and in the app's other languages. Another compares it with the picture of its design and names each text that is off. Another shows it in every state, loading, empty, failed and offline, by answering its `dio` request with made-up replies |
 | `get_runtime_errors` | Exceptions, overflows and logged errors in the running app, one line each with file and line |
-| `http_requests` | What the running app sent and what the server answered, with passwords, tokens and other secrets hidden |
+| `http_requests` | What the running app sent and what the server answered, with passwords, tokens and other secrets hidden, and the reply to a GET that no screen sends yet |
 | `widget_inspector` | The widgets on the current screen, with the file and line that creates each |
-| `package_source` | The code of classes, functions and members, any file, or the versions, requirements and changes of a package at the version your project resolves, Flutter included |
-| `pub_dev_search` | Packages on pub.dev with their version, likes and points |
+| `package_source` | The code of classes, functions and members, any file, or the versions, requirements and changes of a package at the version your project resolves, Flutter included. A package your project does not have is fetched into the pub cache first, and your project stays as it is |
+| `pub_dev_search` | Packages on pub.dev with their version, its date, the Dart and Flutter it needs, likes and points |
 
 Run your app as usual, with `flutter run` or from the IDE, and the server finds it. It
 works through the Dart SDK's own `dart mcp-server`, so it needs Dart 3.13 or newer, and
 `node` like the hooks. Nothing is added to your app. In Gemini CLI, Cursor, Kimi and Pi, connect the official server
 yourself with the command `dart mcp-server`; the skills cover it too.
+
+In Claude Code and Codex the agent also gets the state of the running app with each of
+your messages, from a `UserPromptSubmit` hook: the screen that is open with the files
+behind it, the widget you selected in the inspector, and the runtime errors and failed
+requests since your last message. "Fix this" is then enough, with no first look at the
+app. It brings only what is new, takes about 0.2 seconds, and leaves out passwords,
+tokens and other secrets. Set `FLUTTER_KNOWLEDGE_APP_STATE=0` to turn it off.
 
 In Claude Code and Codex a `Stop` hook also runs when the agent finishes a turn in a
 Flutter project: it runs `dart format` on the Dart files changed under `lib/`, `test/`,
@@ -80,6 +92,11 @@ agent reads the version your project uses. The same call goes through when the a
 sends it again, and the hook stays silent while the server is not running. Set
 `FLUTTER_KNOWLEDGE_PACKAGE_GUARD=0` to turn it off.
 
+A third one, in Claude Code only, refuses a `cat > file` that has nothing to read. In a
+command with a heredoc Claude Code keeps the input open, so such a `cat` waits until the
+command runs out of time. Agents wrote one in 10 of 116 benchmark runs, and most of those
+stood still for two minutes or more. Set `FLUTTER_KNOWLEDGE_INPUT_GUARD=0` to turn it off.
+
 Codex runs plugin hooks only after you trust them. OpenCode, Pi and the other harnesses
 have none of these hooks.
 
@@ -99,7 +116,7 @@ The agent also checks the foundation before implementation. It automatically pre
 
 ## Start with an existing Flutter project
 
-After installing the plugin, open your Flutter project's root folder in your coding agent—the folder containing `pubspec.yaml`. The examples below are **agent-chat commands and requests**. Replace `./design/app.html` with your actual HTML design path; it may contain the whole app.
+After installing the plugin, open your Flutter project's root folder in your coding agent—the folder containing `pubspec.yaml`. The top of the git repository also works while it holds only one app. The examples below are **agent-chat commands and requests**. Replace `./design/app.html` with your actual HTML design path; it may contain the whole app.
 
 ### 1. Initialize the project configuration
 
@@ -376,7 +393,7 @@ Run `python3 scripts/focused_checks.py --base master` for the suites your change
 affects, and the benchmark in `benchmark/README.md` before merging a skill change.
 [`CONTRIBUTING.md`](./CONTRIBUTING.md#check-a-change) covers the checks that need Flutter.
 
-Single-screen design requests build immediately and verify against the original HTML/Figma reference. Whole-app design planning produces foundation and per-screen briefs; explicit implementation continues through them. Every implemented design-backed screen/state gets its own comparison report, including overall pixel difference, worst-region difference and artifact links. Missing references or capture blockers are reported as not verified. See the [completion contract](plugins/flutter-knowledge/skills/visual-verification/SKILL.md#required-completion-contract).
+Single-screen design requests build immediately and verify against the original HTML/Figma reference. Whole-app design planning produces foundation and per-screen briefs; explicit implementation continues through them. Every implemented design-backed screen/state is compared on its own, and the final answer gives its overall and worst-region pixel difference. A report file with artifact links is written only when the captures came from golden tests, the project already keeps one or you ask for it. Missing references or capture blockers are reported as not verified. See the [completion contract](plugins/flutter-knowledge/skills/visual-verification/SKILL.md#required-completion-contract).
 
 Task routing and completion are defined once in [task workflows](plugins/flutter-knowledge/skills/flutter-knowledge/references/workflows.md); the steps only a design source needs are in [design-driven work](plugins/flutter-knowledge/skills/flutter-knowledge/references/design-work.md). Source inspection belongs to HTML/Figma readers; conventions to implementation skills; comparison to visual verification; capture/regression to golden tests; and findings to review.
 

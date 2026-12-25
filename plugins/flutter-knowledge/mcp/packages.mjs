@@ -3,7 +3,8 @@ import { homedir } from 'node:os';
 import { join, posix, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { TYPE, declaredNames, functionSource, headerOf, memberSource, outline } from './dart-source.mjs';
-import { WINDOWS, folderAbove, packageConfig, pathInside } from './project.mjs';
+import { WINDOWS, dartCommand, folderAbove, packageConfig, pathInside } from './project.mjs';
+import { run } from './source-check.mjs';
 
 const SEVERAL = /^\s*[\w$./:@-]+(?:\s*,\s*[\w$./:@-]+)+\s*$/;
 const FILE = /^(.+\.(\w+)|LICENSE)(?::(\d+)(?:-(\d+))?)?$/;
@@ -11,6 +12,9 @@ const FILE_TYPES = /^(?:dart|md|ya?ml|json|txt|xml|gradle|kts?|java|swift|mm?|h|
 const LIMIT = 6000;
 const TOTAL = 12000;
 const MANY_FILES = 400;
+const PUB_DEV = (process.env.PUB_HOSTED_URL || 'https://pub.dev').replace(/\/$/, '');
+const MAX_FOUND = 8;
+const fetched = new Set();
 
 function filesIn(folder, part, extension) {
   const start = join(folder, part);
@@ -58,6 +62,24 @@ function cachedVersions(name) {
   return { versions, folderOf: (version) => join(hosted, `${name}-${version}`) };
 }
 
+async function pubDevPage(name) {
+  try {
+    return await (await fetch(`${PUB_DEV}/api/packages/${name}`, { signal: AbortSignal.timeout(5000) })).json();
+  } catch {
+    return {};
+  }
+}
+
+async function fetchNewest(root, config, name) {
+  const known = config?.packages.some((item) => item.name === name) || new RegExp(`^  ${name}:`, 'm').test(readFileSync(join(root, 'pubspec.yaml'), 'utf8'));
+  if (known || fetched.has(name) || !/^[a-z_]\w*$/.test(name)) return;
+  const { latest } = await pubDevPage(name);
+  if (!latest) return;
+  fetched.add(name);
+  if (cachedVersions(name).versions.includes(latest.version)) return;
+  await run(dartCommand(root), ['pub', 'cache', 'add', name, '--version', latest.version], root, { timeout: 40000 });
+}
+
 function packageFolder(root, config, name) {
   const entry = config?.packages.find((item) => item.name === name);
   if (entry) return { folder: resolve(fileURLToPath(new URL(entry.rootUri, pathToFileURL(config.file)))), note: '' };
@@ -73,18 +95,20 @@ function packageFolder(root, config, name) {
   return { folder: folderOf(version), note: ` (${choice}; ${config ? missing : 'this project has not run `flutter pub get`'})` };
 }
 
+function needsOf(environment = {}) {
+  return [['sdk', 'Dart'], ['flutter', 'Flutter']].flatMap(([key, label]) => (environment[key] ? [`${label} ${environment[key]}`] : [])).join(', ');
+}
+
 function pubspecIn(folder) {
   const [{ source: pubspec = '' } = {}] = load(folder, ['pubspec.yaml']);
   const field = (name) => {
     const [, value = ''] = new RegExp(`^${name}:[ \\t]*(?:[>|][+-]?(?=[ \\t]*\\r?\\n))?(.*(?:\\r?\\n[ \\t]+\\S.*)*)`, 'm').exec(pubspec) ?? [];
     return value.replace(/\s+/g, ' ').trim().replace(/^(["'])(.*?)\1.*$/, '$2');
   };
-  const environment = /^environment:[ \t]*\r?\n((?:[ \t]+.*\r?\n?)+)/m.exec(pubspec)?.[1] ?? '';
-  const needs = [['sdk', 'Dart'], ['flutter', 'Flutter']].flatMap(([key, label]) => {
-    const version = new RegExp(`^[ \\t]+${key}:[ \\t]*["']?([^"'#\\r\\n]+)`, 'm').exec(environment)?.[1].trim();
-    return version ? [`${label} ${version}`] : [];
-  });
-  return { version: field('version').split(' ')[0], description: field('description'), needs: needs.join(', ') };
+  const block = (name) => new RegExp(`^${name}:[ \\t]*\\r?\\n((?:(?:[ \\t]+.*)?\\r?\\n?)+?)(?=\\S|$(?![\\s\\S]))`, 'm').exec(pubspec)?.[1] ?? '';
+  const environment = Object.fromEntries([...block('environment').matchAll(/^[ \t]+(\w+):[ \t]*["']?([^"'#\r\n]+)/gm)].map(([, key, version]) => [key, version.trim()]));
+  const others = [...block('dependencies').matchAll(/^ {2}(\w+):[ \t]*["']?([^"'#\r\n]*)/gm)].filter(([, item]) => item !== 'flutter').map(([, item, version]) => `${item} ${version}`.trim());
+  return { version: field('version').split(' ')[0], description: field('description'), needs: needsOf(environment), others };
 }
 
 function publicNames(name, library) {
@@ -131,7 +155,7 @@ function otherVersions(name, { version, needs }) {
   return groups.map((group) => `${group.items.join(', ')} (${group.needs === needs ? 'same needs' : `needs ${group.needs}`})`).join('; ');
 }
 
-function overview(name, folder, config, library) {
+function overview(name, folder, config, library, added) {
   const pubspec = pubspecIn(folder);
   const others = otherVersions(name, pubspec);
   const project = [['Dart', config?.generatorVersion], ['Flutter', config?.flutterVersion]].flatMap(([label, own]) => (own ? [`${label} ${own}`] : []));
@@ -142,6 +166,7 @@ function overview(name, folder, config, library) {
   return [
     pubspec.description.slice(0, 300),
     [pubspec.needs && `Needs ${pubspec.needs}.`, project.length > 0 && `This project has ${project.join(', ')}.`].filter(Boolean).join(' '),
+    !added && pubspec.others.length > 0 && `Brings ${pubspec.others.join(', ')}.`,
     others && `Also in the pub cache: ${others}.`,
     names.length > 0 ? `Declares ${listed(names, 1500)}.` : library.length > 0 && 'It declares too much to list: `find` a class or function by its name.',
     change && `Newest changes: ${change}`,
@@ -223,14 +248,15 @@ function titleOf(root, name, config, { folder, note }) {
   return `${name}${version ? ` ${version}` : ''}${note}${fetched ? '' : `, in ${folder}`}`;
 }
 
-export function packageSource(root, name, find) {
+export async function packageSource(root, name, find) {
   const config = packageConfig(root);
+  await fetchNewest(root, config, name);
   const found = packageFolder(root, config, name);
-  if (!found) return `Neither this project nor the pub cache has a package named ${name}. It can be read once \`flutter pub get\` has fetched it.`;
+  if (!found) return `Neither this project nor the pub cache has a package named ${name}, and pub.dev did not give one. One of your own can be read once \`flutter pub get\` has fetched it.`;
   const { folder } = found;
   const library = load(folder, filesIn(folder, 'lib', '.dart'));
   const title = titleOf(root, name, config, found);
-  if (!find?.trim()) return `${title}\n${overview(name, folder, config, library)}`;
+  if (!find?.trim()) return `${title}\n${overview(name, folder, config, library, !found.note)}`;
   const wanted = SEVERAL.test(find) ? [...new Set(find.split(',').map((item) => item.trim()))] : [find.trim()];
   const answers = [];
   const left = [];
@@ -243,15 +269,33 @@ export function packageSource(root, name, find) {
   return `${title}\n${answers.join('\n\n')}`;
 }
 
-export function packageList(answer) {
-  return answer.split('\n').flatMap((line) => {
+async function releases(name) {
+  const { latest, versions, isDiscontinued, replacedBy } = await pubDevPage(name);
+  if (!latest) return [];
+  const day = ({ published }) => published.slice(0, 10);
+  const before = versions.filter(({ version }) => version !== latest.version && !version.includes('-')).at(-1);
+  const needs = needsOf(latest.pubspec.environment);
+  return [
+    `released ${day(latest)}`,
+    before && `before it ${before.version} on ${day(before)}`,
+    needs && `needs ${needs}`,
+    isDiscontinued && `discontinued${replacedBy ? `, replaced by ${replacedBy}` : ''}`,
+  ];
+}
+
+export async function packageList(answer) {
+  const found = answer.split('\n').flatMap((line) => {
     try {
-      const { packageName, latestVersion, description = '', scores = {}, publisher = '' } = JSON.parse(line);
-      const points = `${scores.pubPoints}/${scores.maxPubPoints} points`;
-      const facts = [`${scores.likes} likes`, `${scores.downloadCount} downloads`, points, publisher.replace('publisher:', '')];
-      return [`${packageName} ${latestVersion} (${facts.filter(Boolean).join(', ')}): ${description.slice(0, 160)}`];
+      return [JSON.parse(line)];
     } catch {
       return [];
     }
   });
+  return Promise.all(
+    found.slice(0, MAX_FOUND).map(async ({ packageName, latestVersion, description, scores, publisher }) => {
+      const known = scores ? [`${scores.likes} likes`, `${scores.downloadCount} downloads`, `${scores.pubPoints}/${scores.maxPubPoints} points`] : [];
+      const facts = [...known, publisher?.replace('publisher:', ''), ...(await releases(packageName))].filter(Boolean);
+      return `${packageName} ${latestVersion} (${facts.join(', ')}): ${(description ?? '').slice(0, 160)}`;
+    }),
+  );
 }

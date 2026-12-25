@@ -32,7 +32,7 @@ Constraints go down, sizes go up. Read the first layout exception with [`get_run
 | A RenderFlex overflowed by N pixels | Children of a `Row`/`Column` need more than the parent gives | Let the text-bearing child flex (`Expanded`/`Flexible` around `AppText`, using the wrapper's max-lines/overflow parameters where it has them), wrap instead of row when content can grow, or make the Body scrollable. Never fix it with a smaller literal size or by clipping. |
 | Incorrect use of ParentDataWidget | `Expanded`/`Flexible` not directly inside a `Row`/`Column`/`Flex`, or `Positioned` not directly inside a `Stack` | Move it to be the direct child, or remove the wrapper between them. |
 
-Call `hot_reload` and open the screen with `drive_app` (or have the user reload) to confirm that the error, the stripes or the red screen are gone, then check the smallest supported width and large text as below. The fix stays in the widget that owns the layout; do not add a scaffold or scroll view to a Body that already has one.
+Open the screen with `drive_app` and end with a `fit` step (or have the user reload): it confirms that the error, the stripes or the red screen are gone, and shows the screen on a small phone with large text. The fix stays in the widget that owns the layout; do not add a scaffold or scroll view to a Body that already has one.
 
 ## Check the changed behavior
 

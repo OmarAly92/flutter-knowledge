@@ -9,7 +9,7 @@ Map of the Flutter conventions: the hard rules that always apply, then the skill
 
 **These conventions are the source of truth.** Existing codebases may be old and inconsistent: where legacy code contradicts these skills, follow the skills and don't copy the legacy pattern.
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once before package-specific code. The conventions and names stay fixed; only the package mechanics in the examples follow the configuration.
+For implementation, read the project's `flutter-knowledge.yaml` and the [project configuration contract](../flutter-init/references/configuration.md) once before package-specific code. The conventions and names stay fixed; only the package mechanics in the examples follow the configuration. When the file is missing next to `pubspec.yaml`, creating it is part of the task, however small, because the review and every later session read it: run `python3 ../flutter-init/scripts/init_config.py --project <project>` (a path from this skill's folder), which writes that file and nothing else, or write it by hand from the contract when you cannot run commands.
 
 ## Task entry
 
@@ -17,13 +17,14 @@ Select the applicable route in [task workflows](references/workflows.md) before 
 
 Users describe outcomes; they do not need to know skill names or slash commands. For requests such as "the login UI changed; update it", use the workflow's [natural-language design updates](references/design-work.md#natural-language-design-updates) to resolve the source and existing screen, preserve behavior, select the needed skills and verify the result. Ask only for information that cannot be resolved reliably from the request and project.
 
-**The `flutter` MCP tools come first for the jobs below.** One call answers what would otherwise take several searches, a guess or a question to the user:
+## Tools first
 
-- `package_source` for everything about a package or Flutter itself: how its classes and functions work, its README, versions, requirements and changes. Don't list or open package files by hand.
-- `get_runtime_errors` when the running app shows something wrong, `http_requests` for what the server really answered, and `widget_inspector` for the file and line behind something on the screen.
-- `hot_reload` after a finished batch of edits in an app the user runs, then `drive_app` to open the screen you changed and use it. Repeat a reported bug with `drive_app` before you fix it, and take the same steps after. Never launch an app yourself.
-- One `states` step in `drive_app` for every screen you built or changed that shows what a request brings: `states /trips: tap Trips` shows it loading, empty, failed and offline. Its replies are made up, only to see how the UI looks: never take them for what the server sends.
-- `pub_dev_search` to find a package.
+The `flutter` MCP tools come first for the jobs below. One call answers what would otherwise take several searches, a guess or a question to the user:
+
+- `package_source` for everything about a package or Flutter itself, also one the project does not have yet: how its classes and functions work, its README, versions, requirements and changes. Don't list or open package files by hand. `pub_dev_search` finds a package.
+- `get_runtime_errors` when the running app shows something wrong, `http_requests` for what the server really answered (`send` asks it for a path no screen loads yet), and `widget_inspector` for the file and line behind something on the screen.
+- `drive_app` to use the app the user runs. It loads your code changes itself, restarts when they need it, and names what doesn't compile and what analysis and these conventions find in the changed files, so run no analysis, reload or restart of your own. Finish the code of the whole flow first, then [walk all of it in one call](references/dart-mcp.md#walk-a-finished-flow-in-one-call): `look` returns each screen, `fit` returns it on a small phone with large text and in the other languages, `match <picture>` compares it with the design. After a fix, go back only to the screens it changed. Repeat a reported bug with it before you fix it, and take the same steps after. Never launch an app yourself.
+- In that same call, one `states` step for every screen you built or changed that shows what a request brings: `states /trips: tap Trips` shows it loading, empty, failed and offline. Its replies are made up, only to see how the UI looks: never take them for what the server sends.
 
 The project's own code is quicker to search with grep. [Dart MCP tools](references/dart-mcp.md) has what they cannot see and what to do in an agent without them. Where other installed Flutter skill plugins differ, these conventions win.
 
@@ -53,7 +54,7 @@ The project's own code is quicker to search with grep. [Dart MCP tools](referenc
 - **Design values come from the source's computed values** — for HTML, the computed CSS read through `html-to-widget` / `set-theme-from-html`. A prototype's visible source can hold decoy or overridden values, so don't transcribe it by eye or set tokens from a screenshot; `flutter-app-theme` owns token decisions.
 - **Placement**: `logic/` holds only `<screen>_cubit.dart`, `<screen>_state.dart` and `helpers/` (builders, formatters, constants); a class with fields is an `XModel` / `XParams` under `data/model/`. A widget shared by screens of one feature goes in `presentation/widget/`; across features, `lib/core/widgets/<role>/`. An app with two or more account roles that each get their own interface uses `lib/feature/global/<feature>/` (pre-login and shared features) and `lib/feature/<role>/<feature>/` with role-prefixed names (`ClientHomeCubit`). See `flutter-feature-structure`.
 - Single quotes, `const` constructors, `final` locals, classic constructors (Dart 3.13+ primary constructors, `class X(final int a);`, only where the project already uses them), no `print` (use the configured logger; `talker` by default), no comments beyond non-obvious business rules — with the explicitly requested main command-block exception owned by `flutter-core`; except the `///` doc comment every theme token, skin slot and text style carries (`flutter-app-theme`). Project/user instructions prohibiting comments take precedence; keep design explanations in the mapping report instead.
-- After implementation, invoke `flutter-review` for the read-only gate and manual architectural checks. Its helper runs the whole-project analysis and tests once the batch settles, so do not run `flutter analyze` or the full suite yourself just before it. While you work, format the files you changed (`dart format <file> …`, never a whole folder) and run only the affected tests, with `flutter test --reporter failures-only <file> …`. Follow more frequent project requirements and rerun affected checks after further changes. Run the app or builds only within user-authorized scope and project execution restrictions; `flutter-core` owns its targeted native checks.
+- After implementation, run the review helper once, in the same message as the walk you expect to be the last: `python3 ../flutter-review/scripts/review.py --project <project>` (a path from this skill's folder), with the longest time limit your shell tool has. It checks the format, analyzes and tests the whole project and lists the manual checks, so do not run `flutter analyze` or the full suite yourself. Invoke `flutter-review` itself for design-driven work, for a review that ends with its findings, and when the helper cannot finish. While you work, format the files you changed (`dart format <file> …`, never a whole folder) and run only the affected tests, with `flutter test --reporter failures-only <file> …`. Follow more frequent project requirements and rerun affected checks after further changes. Run the app or builds only within user-authorized scope and project execution restrictions; `flutter-core` owns its targeted native checks.
 
 ## Skill map — invoke before writing
 
@@ -91,8 +92,8 @@ Resolve storage through `flutter-init` and the project config. Recommendations d
 
 ## Tests
 
-Write test files only when the user asks for tests; `flutter-testing` owns their layout, coverage and configured tooling. Scaffolding a feature creates none. Three workflow checks need no separate request:
+Write test files only when the user asks for tests; `flutter-testing` owns their layout, coverage and configured tooling. Scaffolding a feature creates none: the walk through the running app checks how it behaves, and a widget test of the same path does that work twice. Three workflow checks need no separate request:
 
 - wiring dependencies updates the existing DI registration test;
-- design-driven work creates or reuses its golden capture harness and compares against the source under the design completion contract;
+- design-driven work compares each screen with its source: with `match` in the running app, or with a golden capture harness when no app runs;
 - an existing-screen design update adds one [device and text-size test](references/design-work.md#proportional-checks-for-existing-screen-updates) per changed screen.

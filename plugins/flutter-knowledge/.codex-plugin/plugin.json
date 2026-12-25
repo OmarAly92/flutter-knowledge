@@ -25,7 +25,8 @@
       "args": [
         "./mcp/server.mjs"
       ],
-      "cwd": "."
+      "cwd": ".",
+      "tool_timeout_sec": 300
     }
   },
   "hooks": {
@@ -43,6 +44,34 @@
             "command": "node \"${PLUGIN_ROOT}/hooks/force-flutter-knowledge.mjs\" 2",
             "statusMessage": "Checking for a Flutter project",
             "additionalContextLimit": 4000
+          },
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/force-flutter-knowledge.mjs\" project",
+            "statusMessage": "Reading the layout of the project"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/app-state.mjs\"",
+            "statusMessage": "Looking at the running app",
+            "timeout": 8
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${PLUGIN_ROOT}/hooks/force-flutter-knowledge.mjs\" subagent",
+            "statusMessage": "Checking for a Flutter project"
           }
         ]
       }

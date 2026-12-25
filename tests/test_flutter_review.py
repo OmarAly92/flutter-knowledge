@@ -423,6 +423,69 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
         self.assertIn('Found 0 widgets with text "Saved"', saved)
         self.assertIn('profile_test.dart:41:5', saved)
 
+    def stub_flutter(self, body):
+        tool = self.tool_dir / 'flutter'
+        tool.write_text(tool.read_text().replace("sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))", body))
+
+    def calls(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def test_a_failed_test_is_named_without_a_log_directory(self):
+        output = '\n'.join([
+            '+2 -1: /fixture/test/total_test.dart: adds the fee [E]',
+            '[\U0001F30E Easy Localization] [DEBUG] Localization initialized',
+            '  Expected: <30>',
+            '    Actual: <25>',
+            *(line for index in range(400) for line in (
+                f'+{index + 3} -1: /fixture/test/profile_test.dart: opens the profile',
+                '[\U0001F30E Easy Localization] [DEBUG] Load asset from assets/translations'))])
+        self.stub_flutter(f"if 'test' in sys.argv:\n    print({output!r})\n    sys.exit(1)\nsys.exit(0)")
+        run, report = self.run_review()
+        self.assertEqual(run.returncode, 1, run.stderr)
+        message = next(hit['message'] for hit in report['findings'] if hit['rule'] == 'tests')
+        self.assertIn('/fixture/test/total_test.dart: adds the fee', message)
+        self.assertIn('Expected: <30>', message)
+        self.assertNotIn('Easy Localization', message)
+        self.assertNotIn('Full log', message)
+        self.assertLess(len(message), 500)
+
+    def test_a_long_output_without_a_log_directory_says_how_to_keep_it(self):
+        output = '\n'.join(f'   error \u2022 Undefined name {index} in this file \u2022 lib/main.dart:{index}:1 \u2022 undefined_identifier'
+                           for index in range(1, 400))
+        run, report = self.run_review(env={**self.env, 'FK_ANALYZE_OUTPUT': output})
+        message = next(hit['message'] for hit in report['findings'] if hit['rule'] == 'analysis')
+        self.assertIn('Undefined name 1 in this file', message)
+        self.assertIn('--log-dir', message)
+        self.assertLess(len(message), 13000)
+
+    def test_the_analysis_and_the_tests_run_at_the_same_time(self):
+        self.stub_flutter('''import time
+marks = Path(os.environ['FK_REVIEW_LOG']).parent
+(marks / sys.argv[1]).write_text('')
+other = marks / ('test' if sys.argv[1] == 'analyze' else 'analyze')
+for _ in range(100):
+    if other.exists():
+        sys.exit(0)
+    time.sleep(0.1)
+sys.exit(1)''')
+        run, report = self.run_review()
+        self.assertEqual(run.returncode, 0, report['findings'])
+        self.assertEqual([check['name'] for check in report['checks']][-3:], ['format', 'analysis', 'tests'])
+
+    def test_definite_findings_come_back_before_the_slow_checks(self):
+        self.write('lib/feature/new/presentation/new_screen/ui/widgets/new_body.dart',
+                   'class NewBody extends StatelessWidget { final color = Color(0xFF112233); }')
+        run, report = self.run_review()
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertEqual({call[1] for call in self.calls()}, {'format'})
+        waiting = [check for check in report['checks'] if check['name'] in ('analysis', 'tests')]
+        self.assertEqual([check['status'] for check in waiting], ['skipped', 'skipped'])
+        self.assertTrue(all('--keep-going' in check['reason'] for check in waiting))
+        run, report = self.run_review('--keep-going')
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertLessEqual({'analyze', 'test'}, {call[1] for call in self.calls()})
+        self.assertEqual([check['status'] for check in report['checks'] if check['name'] in ('analysis', 'tests')], ['passed', 'passed'])
+
     def test_flutter_without_the_quiet_reporter_still_runs_the_tests(self):
         tool = self.tool_dir / 'flutter'
         tool.write_text(tool.read_text().replace(
@@ -538,6 +601,7 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
         screen = 'lib/feature/x/presentation/x_screen/ui/x_screen.dart'
         injection = 'lib/feature/x/x_injection.dart'
         strings = 'lib/core/helpers/x_strings.dart'
+        logic = 'lib/feature/x/presentation/x_screen/logic/x_cubit.dart'
         snackbar = 'context.showErrorSnackBar(state.failure.message);'
         cases = [
             (card, 'class XCard {\n  Widget _buildHeader() {\n    return const AppText();\n  }\n}', 'widget_method', 2),
@@ -575,6 +639,15 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
             (screen, f'void listen() {{\n  if (state is GettingStartedFailureState) {snackbar}\n}}', None, None),
             (card, 'final view = switch (state) {\n  GetXFailureState(:final failure) => AppErrorWidget(message: failure.message, onRetry: cubit.getX),\n'
                    '  _ => const AppLoader(),\n};\nvoid notify() => context.showSnackBar(message);', None, None),
+            (card, "final line = AppText('$name · $minutes');", 'joined_text', 1),
+            (card, "final line = AppText(\n  '${trip.from ?? '-'} → ${trip.to}',\n);", 'joined_text', 2),
+            (card, "final part = TextSpan(text: ' · ${LocaleKeys.x_count.tr(args: [count])}');", 'joined_text', 1),
+            (card, "final line = AppText('${trip.from} - ${trip.to}');", 'joined_text', 1),
+            (card, "final line = AppText(LocaleKeys.x_line.tr(args: ['${trip.minutes}', '$firstName $lastName']));", None, None),
+            (card, "final time = DateTime.parse('$day-$month-${year}T$hour:00');", None, None),
+            (card, "final sample = AppText('Cairo → Giza · 5 min');", None, None),
+            (card, "final text = AppText('${labels['a → b']}');", None, None),
+            (logic, "void log() => talker.debug('$from → $to');", None, None),
             (strings, "class XStrings {\n  XStrings._();\n  static const String a = 'a';\n}", 'static_constructor', 2),
             (strings, 'class XService {\n  const XService._();\n  static const instance = XService._();\n}', None, None),
             (strings, '@freezed\nabstract class XModel with _$XModel {\n  const XModel._();\n}', None, None),
@@ -595,7 +668,7 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
             (injection, 'void registerXDependencies() {\n  sl.registerFactory<XCubit>(() => XCubit(sl<XRepository>()));\n}', None, None),
         ]
         rules = {'widget_method', 'builder_filter', 'text_input_action', 'screenutil_import', 'static_constructor', 'untyped_locator',
-                 'fetch_failure_snackbar'}
+                 'fetch_failure_snackbar', 'joined_text'}
         expected = {}
         for index, (path, source, rule, line) in enumerate(cases):
             path = path.replace('.dart', f'_{index}.dart')
@@ -607,6 +680,38 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
             with self.subTest(path=path, source=(self.project / path).read_text()):
                 self.assertEqual([(hit['rule'], hit['line'], hit['severity']) for hit in report['findings']
                                   if hit['rule'] in rules and hit.get('path') == path], findings)
+
+    def test_a_const_child_that_shows_changing_data_of_the_cubit_is_reported(self):
+        folder = 'lib/feature/x/presentation/x_screen/'
+        self.write(folder + 'logic/x_cubit.dart', 'class XCubit extends Cubit<XState> {\n  XCubit(this.params) : super(const XInitialState());\n\n  final XParams params;\n'
+                   '  List<XModel>? items;\n  bool get isEmpty => items?.isEmpty ?? true;\n\n  void clear() {\n    items = null;\n  }\n}')
+        child = "import '../../logic/x_cubit.dart';\n\nclass {} extends StatelessWidget {{\n  @override\n  Widget build(BuildContext context) {{\n    final cubit = context.read<XCubit>();\n    return {};\n  }}\n}}"
+        children = {
+            'XList': 'ListView.builder(itemCount: cubit.items?.length, itemBuilder: (context, index) => XRow(id: cubit.items![index].id))',
+            'XEmpty': 'AppText(cubit.isEmpty ? LocaleKeys.x_empty.tr() : LocaleKeys.x_none.tr())',
+            'XTitle': 'AppText(cubit.params.title)',
+            'XClear': 'PrimaryButton(onPressed: () => cubit.items == null ? null : cubit.clear())',
+            'XCount': 'BlocBuilder<XCubit, XState>(buildWhen: wanted, builder: (context, state) => AppText(cubit.items!.length))',
+        }
+        for name, content in children.items():
+            self.write(f"{folder}ui/widgets/{name.replace('X', 'x_').lower()}.dart", child.format(name, content))
+        imports = '\n'.join(f"import 'x_{name[1:].lower()}.dart';" for name in children)
+        body = 'final view = BlocBuilder<XCubit, XState>(\n  buildWhen: wanted,\n  builder: (context, state) =>\n      {},\n);'
+        cases = [
+            ('const XList()', ['XList shows XCubit.items']), ('const Expanded(child: XList())', ['XList shows XCubit.items']),
+            ('Column(children: const [XList(), XEmpty()])', ['XList shows XCubit.items', 'XEmpty shows XCubit.isEmpty']),
+            ('XList()', []), ('const XTitle()', []), ('const XClear()', []), ('const XCount()', []), ('const AppLoader()', []),
+        ]
+        path = folder + 'ui/widgets/x_body.dart'
+        for package in ('', 'package:app/feature/x/presentation/x_screen/ui/widgets/'):
+            for source, expected in cases:
+                with self.subTest(source=source, package=package):
+                    self.write(path, imports.replace("import '", f"import '{package}") + '\n\n' + body.format(source))
+                    run, report = self.run_review()
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    hits = [hit for hit in report['findings'] if hit['rule'] == 'stale_const']
+                    self.assertEqual([hit['message'].split(', and')[0] for hit in hits], expected)
+                    self.assertEqual({(hit['path'], hit['line'], hit['severity']) for hit in hits}, {(path, 10, 'review')} if expected else set())
 
     def test_localized_accessor_and_physical_geometry_are_not_blocked(self):
         self.write('lib/feature/x/presentation/x_screen/ui/x_body.dart',
@@ -676,6 +781,33 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
         self.assertEqual(run.returncode, 1, run.stderr)
         self.assertTrue(any(hit['rule'] == 'translation_keys' for hit in report['findings']))
         self.assertNotIn('lib/main.dart', report['scope'])
+
+    def translation_hits(self, english, arabic):
+        self.write('assets/translations/en.json', json.dumps(english))
+        self.write('assets/translations/ar.json', json.dumps(arabic, ensure_ascii=False))
+        _, report = self.run_review('--skip-tests')
+        return [hit for hit in report['findings'] if hit['rule'].startswith('translation')]
+
+    def test_each_language_lists_the_plural_forms_it_needs(self):
+        english = {'one': '{} trip', 'other': '{} trips'}
+        arabic = {'zero': 'a', 'one': 'b', 'two': 'c', 'few': 'd', 'many': 'e', 'other': 'f'}
+        self.assertEqual(self.translation_hits({'trips': {'count': english}}, {'trips': {'count': arabic}}), [])
+        hits = self.translation_hits({'trips': {'count': english}}, {'trips': {'count': {'one': 'b', 'other': 'f'}}})
+        self.assertEqual([hit['severity'] for hit in hits], ['review'])
+        self.assertIn('trips.count (two, few, many)', hits[0]['message'])
+        hits = self.translation_hits({'trips': {'count': {'zero': 'No trips', **english}}}, {'trips': {'count': {**arabic, 'zero': None}}})
+        self.assertEqual(hits, [])
+        del arabic['zero']
+        self.assertEqual(self.translation_hits({'trips': {'count': english}}, {'trips': {'count': arabic}}), [])
+        hits = self.translation_hits({'trips': {'count': {'zero': 'No trips', **english}}}, {'trips': {'count': arabic}})
+        self.assertIn('trips.count (zero)', hits[0]['message'])
+        hits = self.translation_hits({'trips': {'count': {'one': '{} trip'}}}, {'trips': {'count': arabic}})
+        self.assertIn('blocking', [hit['severity'] for hit in hits])
+        hits = self.translation_hits({'trips': {'count': english}}, {'trips': {}})
+        self.assertEqual([hit['severity'] for hit in hits], ['blocking'])
+        gender = {'male': 'his', 'female': 'her', 'other': 'their'}
+        hits = self.translation_hits({'owner': gender}, {'owner': {'male': 'x', 'other': 'y'}})
+        self.assertEqual([hit['severity'] for hit in hits], ['blocking'])
 
     def test_missing_translation_keys_and_dependency_selection_are_visible(self):
         self.write('assets/translations/en.json', '{"title": "Title"}')

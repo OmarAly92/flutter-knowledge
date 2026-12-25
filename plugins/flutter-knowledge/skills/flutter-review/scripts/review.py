@@ -5,6 +5,7 @@ import tempfile
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
 SKILLS = Path(__file__).resolve().parents[2]
@@ -27,7 +28,7 @@ MANUAL_CHECKS = [
 
 
 def capture(command, cwd):
-    return subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=300)
+    return subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=540)
 
 
 def represented_by_git(project):
@@ -122,6 +123,8 @@ def dependency_changes(project, pubspec, changes):
 FAILED_TEST = re.compile(r'^(?:\d+:\d+\s+)?[^:]*-[1-9]\d*[^:]*:\s+(.+?)\s+\[E\]$')
 TEST_PROGRESS = re.compile(r'^(?:\d+:\d+\s+)?\+\d+[^:]*:\s')
 QUIET_TESTS = ['--reporter', 'failures-only']
+PACKAGE_LOG = re.compile(r'^\[[^\]]*Easy Localization\] \[(?:DEBUG|INFO)\]')
+WAITING = 'the blocking findings come first, since both have to run again after the fix; --keep-going runs them now'
 
 
 def flutter_test_failures(lines):
@@ -151,7 +154,7 @@ def flutter_test_failures(lines):
 
 def output_lines(output):
     clean = re.sub(r'\x1b\[[0-9;]*m', '', output).replace('\r', '\n')
-    return [line.rstrip() for line in clean.splitlines() if line.strip()]
+    return [line.rstrip() for line in clean.splitlines() if line.strip() and not PACKAGE_LOG.match(line)]
 
 
 ANALYZER_ISSUE = re.compile(r'^\s*(?:error|warning|info) \u2022 (.+) \u2022 (\S+):\d+:\d+ \u2022 ([a-z0-9_]+)\s*$')
@@ -189,7 +192,7 @@ def excuse_design_deprecations(output, pubspec, report):
         '(flutter-screen-ui: Design-widget imports). Files: ' + ', '.join(paths)))
 
 
-def concise_output(output):
+def concise_output(output, limit=2000, rest='More details retained in the full log.'):
     lines = output_lines(output)
     failures = flutter_test_failures(lines)
     if failures:
@@ -206,14 +209,16 @@ def concise_output(output):
         if not selected:
             selected = lines[-8:]
     summary = '\n'.join(selected)
-    if len(summary) > 2000:
-        summary = summary[:2000] + '\nMore details retained in the full log.'
+    if len(summary) > limit:
+        summary = summary[:limit] + '\n' + rest
     return summary
 
 
 def retain_output(name, output, report, check, complete=True):
     check['log_complete'] = complete
-    summary = output.strip()[-12000:]
+    summary = concise_output(output, 12000, '--log-dir <path> keeps the rest.')
+    if not complete:
+        summary = '\n'.join(dict.fromkeys([*summary.splitlines(), *output_lines(output)[-8:]]))
     if report.get('log_directory'):
         log_path = Path(report['log_directory']) / (name + '.log')
         try:
@@ -226,26 +231,36 @@ def retain_output(name, output, report, check, complete=True):
     return summary
 
 
-def run_check(name, command, project, report):
+def attempt(command, project):
     try:
         completed = capture(command, project)
         if completed.returncode == 64 and command[-2:] == QUIET_TESTS:
             command = command[:-2]
             completed = capture(command, project)
-    except subprocess.TimeoutExpired as error:
+        return command, completed
+    except (subprocess.TimeoutExpired, OSError) as error:
+        return command, error
+
+
+def run_check(name, command, project, report):
+    return record_check(name, *attempt(command, project), report)
+
+
+def record_check(name, command, completed, report):
+    if isinstance(completed, OSError):
+        report['checks'].append({'name': name, 'status': 'error', 'command': command})
+        report['findings'].append(finding(name, 'error', str(completed)))
+        return
+    if isinstance(completed, subprocess.TimeoutExpired):
         check = {'name': name, 'status': 'error', 'command': command}
         report['checks'].append(check)
         chunks = [chunk.decode('utf-8', errors='replace') if isinstance(chunk, bytes) else chunk or ''
-                  for chunk in (error.output, error.stderr)]
+                  for chunk in (completed.output, completed.stderr)]
         summary = retain_output(name, ''.join(chunks), report, check, complete=False)
-        message = str(error) + '\nIncomplete output: ' + summary
+        message = str(completed) + '\nIncomplete output: ' + summary
         if check.get('log_path'):
             message += '\nPartial log: ' + check['log_path']
         report['findings'].append(finding(name, 'error', message))
-        return
-    except OSError as error:
-        report['checks'].append({'name': name, 'status': 'error', 'command': command})
-        report['findings'].append(finding(name, 'error', str(error)))
         return
     output = completed.stdout + completed.stderr
     reported_failures = name == 'tests' and bool(flutter_test_failures(output_lines(output)))
@@ -272,29 +287,39 @@ def check_configuration(project, report):
     return read_mapping(project / 'flutter-knowledge.yaml')
 
 
-def run_tools(project, scope, config, skip_tests, report, pubspec):
+def run_tools(project, scope, config, skip_tests, keep_going, report, pubspec):
     for tool in ('dart', 'flutter'):
         if shutil.which(tool) is None:
             raise ConfigError(f'Missing tool: {tool}')
+    commands = {'analysis': ['flutter', 'analyze', '--no-pub', '--fatal-infos']}
+    skipped = {}
+    runner = config['packages']['test_runner']
+    if skip_tests:
+        skipped['tests'] = 'Explicit --skip-tests'
+    elif not any(authored_dart(path) for path in (project / 'test').rglob('*.dart')):
+        skipped['tests'] = 'No authored test files'
+    elif runner == 'flutter_test':
+        commands['tests'] = ['flutter', 'test', '--no-pub', *QUIET_TESTS]
+    if not keep_going and any(hit['severity'] == 'blocking' for hit in report['findings']):
+        skipped = {'analysis': WAITING, 'tests': WAITING, **skipped}
+        commands = {}
     if scope:
         run_check('format', ['dart', 'format', '--output=none', '--set-exit-if-changed', *scope], project, report)
     else:
         report['checks'].append({'name': 'format', 'status': 'skipped', 'reason': 'No changed authored Dart files'})
-    output = run_check('analysis', ['flutter', 'analyze', '--no-pub', '--fatal-infos'], project, report)
-    excuse_design_deprecations(output, pubspec, report)
-    tests = any(authored_dart(path) for path in (project / 'test').rglob('*.dart'))
-    if skip_tests or not tests:
-        report['checks'].append({'name': 'tests', 'status': 'skipped', 'reason': 'Explicit --skip-tests' if skip_tests else 'No authored test files'})
-        return
-    runner = config['packages']['test_runner']
-    if runner == 'flutter_test':
-        command = ['flutter', 'test', '--no-pub', *QUIET_TESTS]
-    else:
-        raise ConfigError(f'No verified review command for test_runner: {runner}')
-    run_check('tests', command, project, report)
+    with ThreadPoolExecutor() as pool:
+        running = {name: pool.submit(attempt, command, project) for name, command in commands.items()}
+    for name in ('analysis', 'tests'):
+        if name in skipped:
+            report['checks'].append({'name': name, 'status': 'skipped', 'reason': skipped[name]})
+        elif name in running:
+            output = record_check(name, *running[name].result(), report)
+            excuse_design_deprecations(output, pubspec, report)
+        else:
+            raise ConfigError(f'No verified review command for test_runner: {runner}')
 
 
-def review(project, all_files, skip_tests, design_screens=None, design_report=Path('docs/design/verification.md'), log_dir=None):
+def review(project, all_files, skip_tests, design_screens=None, design_report=Path('docs/design/verification.md'), log_dir=None, keep_going=False):
     report = {'project': str(project), 'scope': [], 'scope_kind': '', 'checks': [], 'findings': [], 'manual_checks': MANUAL_CHECKS, 'design_results': [], 'completion': 'manual_review_required'}
     try:
         if log_dir is not None:
@@ -319,7 +344,7 @@ def review(project, all_files, skip_tests, design_screens=None, design_report=Pa
         report['findings'].extend(design_hits)
         report['design_results'] = results
         report['checks'].append(design_check)
-        run_tools(project, scope, config, skip_tests, report, pubspec)
+        run_tools(project, scope, config, skip_tests, keep_going, report, pubspec)
     except (ValueError, OSError, yaml.YAMLError, subprocess.TimeoutExpired) as error:
         report['findings'].append(finding('configuration' if not report['scope_kind'] else 'tooling', 'error', str(error)))
     errors = any(hit['severity'] == 'error' for hit in report['findings'])
@@ -350,12 +375,13 @@ def main():
     parser.add_argument('--project', type=Path, default=Path.cwd())
     parser.add_argument('--all', action='store_true', dest='all_files')
     parser.add_argument('--skip-tests', action='store_true')
+    parser.add_argument('--keep-going', action='store_true', help='Run the analysis and the tests although a blocking finding is already known')
     parser.add_argument('--json', action='store_true')
     parser.add_argument('--design-screen', action='append', default=[], help='Exact screen/state label from the evidence table; repeat for every design-backed variant in scope')
     parser.add_argument('--design-report', type=Path, default=Path('docs/design/verification.md'), help='Evidence Markdown file, relative to the project unless absolute')
     parser.add_argument('--log-dir', type=Path, help='Retain full check output in a new report directory and emit concise findings')
     args = parser.parse_args()
-    report, exit_code = review(args.project.resolve(), args.all_files, args.skip_tests, args.design_screen, args.design_report, args.log_dir)
+    report, exit_code = review(args.project.resolve(), args.all_files, args.skip_tests, args.design_screen, args.design_report, args.log_dir, args.keep_going)
     if args.json:
         print(json.dumps(report, indent=2))
     else:

@@ -1,9 +1,8 @@
 import { STATUS_CODES } from 'node:http';
+import { dioClients } from './app-dio.mjs';
 import { address } from './app-requests.mjs';
 import { dart } from './live-app.mjs';
 
-const LIBRARIES = 'package:dio/src/';
-const MAX_CLIENTS = 20;
 const MAX_ANSWERS = 5;
 const STEP = /^fake\s+(?:(get|post|put|patch|delete|head)\s+)?(\S+?):(?:\s+(.*))?$/is;
 const ONE_PART = /^(?:\*|:\w+|\{\w+\})$/;
@@ -137,11 +136,14 @@ function requestOf(step) {
   return target && `${method} ${target}`;
 }
 
-function readTarget(target) {
-  const [path, query = ''] = target.replace(/^https?:\/\/[^/]+/i, '').split('?');
+function readTarget(target, method) {
+  const [path, query = ''] = target.replace(/^https?:\/\/[^/]+|\$$/gi, '').split('?');
   const parts = path.split('/').filter(Boolean);
-  const pattern = parts.map((part) => (ONE_PART.test(part) ? '[^/]+' : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  return { path: `/${pattern.join('/')}/?$`, query: Object.fromEntries(new URLSearchParams(query)) };
+  const literal = (text) => text.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^/]*');
+  const pattern = parts.map((part) => (ONE_PART.test(part) ? '[^/]+' : literal(part)));
+  const rest = /[^/]\*$/.test(path) || !['', 'GET', 'HEAD'].includes(method) ? '(?:/.*)?' : '';
+  const wanted = [...new URLSearchParams(query)].filter((pair) => !pair.includes('*'));
+  return { path: `/${pattern.join('/')}${rest}/?$`, query: Object.fromEntries(wanted) };
 }
 
 function readReply(reply) {
@@ -179,21 +181,8 @@ export function isFake(step) {
   return /^fake\b/i.test(step);
 }
 
-export function isStates(step) {
-  return /^states\b/i.test(step);
-}
-
-export function inParts(steps) {
-  const parts = [[]];
-  for (const step of steps) {
-    const part = parts.at(-1);
-    const request = requestOf(step);
-    const apart = isStates(step) || part.some(isStates);
-    const replaces = isFake(step) && part.some((taken) => !isFake(taken) || requestOf(taken) === request);
-    if (part.length > 0 && (apart || replaces)) parts.push([step]);
-    else part.push(step);
-  }
-  return parts;
+export function followsUp(step, taken) {
+  return isFake(step) && taken.some((other) => !isFake(other) || requestOf(other) === requestOf(step));
 }
 
 export class AppFakes {
@@ -216,7 +205,7 @@ export class AppFakes {
   async set(step, known) {
     const { method, target, reply } = parse(step) ?? {};
     if (!target) throw new Error(`write it as ${FORM}.`);
-    const fake = { id: this.#fakes.length, step, known, method, ...readTarget(target), ...readReply(reply) };
+    const fake = { id: this.#fakes.length, step, known, method, ...readTarget(target, method), ...readReply(reply) };
     if (!(await this.start())) throw new Error('the app has made no `dio` client yet. Open a screen that sends a request first.');
     await this.#put(`${method} ${target}`, JSON.stringify(fake));
     this.#fakes.push(fake);
@@ -256,7 +245,7 @@ export class AppFakes {
   }
 
   async #told() {
-    return JSON.parse(await this.#do(`return '[\${state['told'].join(',')}]'`));
+    return JSON.parse(await this.#live.repeat(this.#app, `() { return '[\${state['told'].join(',')}]'; }()`, this.#place()));
   }
 
   #put(request, fake) {
@@ -264,24 +253,20 @@ export class AppFakes {
   }
 
   #do(action) {
-    return this.#live.evaluate(this.#app, `() { ${action}; }()`, { library: this.#library, scope: { state: this.#state } });
+    return this.#live.evaluate(this.#app, `() { ${action}; }()`, this.#place());
+  }
+
+  #place() {
+    return { library: this.#library, scope: { state: this.#state } };
   }
 
   async #install() {
-    const { libraries } = await this.#live.ask(this.#app, 'getIsolate');
-    const library = (file) => libraries.find(({ uri }) => uri === `${LIBRARIES}${file}`)?.id;
-    if (!library('dio.dart')) throw new Error('only requests sent with `dio` can be answered this way, and this app does not use it.');
+    const found = await dioClients(this.#live, this.#app);
+    if (!found) throw new Error('only requests sent with `dio` can be answered this way, and this app does not use it.');
+    const { library, clients } = found;
     this.#library = library('dio_mixin.dart');
-    const { classes } = await this.#live.ask(this.#app, 'getObject', { objectId: library('dio.dart') });
-    const { instances } = await this.#live.ask(this.#app, 'getInstances', {
-      objectId: classes.find(({ name }) => name === 'Dio').id,
-      limit: MAX_CLIENTS,
-      includeSubclasses: true,
-      includeImplementers: true,
-    });
-    if (instances.length === 0) return undefined;
+    if (Object.keys(clients).length === 0) return undefined;
     const offline = await this.#live.run(this.#app, `const SocketException('Failed host lookup')`, { library: library('adapters/io_adapter.dart') });
-    const clients = Object.fromEntries(instances.map(({ id }, index) => [`client${index}`, id]));
     const scope = { ...clients, offline: offline.id };
     return (await this.#live.run(this.#app, INSTALL(Object.keys(clients).join(', ')), { library: this.#library, scope })).id;
   }

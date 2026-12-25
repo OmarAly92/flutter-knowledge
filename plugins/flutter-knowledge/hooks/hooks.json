@@ -1,5 +1,5 @@
 {
-  "description": "Load the Flutter/Dart conventions at session start, refuse or report hand edits to generated Dart files, name the tool that reads a package when its files are opened by hand, and when a turn ends format and analyze the changed Dart files, report the conventions a change newly breaks and hot reload the running app, in projects with a pubspec.yaml",
+  "description": "Load the Flutter/Dart conventions and the layout of the project at session start, tell subagents about them and the tools, tell the agent with each message what the running app shows and what went wrong in it since the last one, refuse or report hand edits to generated Dart files, name the tool that reads a package when its files are opened by hand, refuse a shell command that would wait for input for ever, and when a turn ends format and analyze the changed Dart files, report the conventions a change newly breaks and hot reload the running app, in projects with a pubspec.yaml",
   "hooks": {
     "SessionStart": [
       {
@@ -13,6 +13,34 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/force-flutter-knowledge.mjs\" 2",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/force-flutter-knowledge.mjs\" project",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/app-state.mjs\"",
+            "timeout": 8
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/force-flutter-knowledge.mjs\" subagent",
             "timeout": 10
           }
         ]
@@ -74,6 +102,20 @@
             "command": "node",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/hooks/guard-package-files.mjs"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(cat)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/guard-waiting-cat.mjs"
             ],
             "timeout": 10
           }

@@ -305,6 +305,144 @@ Here too the gain is a checked result, not a cheaper run: the cost does not diff
 
 Each run with the steps saw all states in one `states` step that took 8 to 20 seconds, and told the user that the replies were made up. Three more runs, on versions in between and not counted here, led to two fixes: one joined two steps with `;`, which `states` did not accept, and one missed a message because the snack bar of an earlier reply was still on the screen.
 
+### A whole flow, and how it is to use (2026-12-24)
+
+One request builds a new feature from six HTML pages and an API description, with its server running: search for something, choose options, pick a result, send a request and see it sent. Published 2.11.3 against this branch, Sonnet 5.6, sessions run as in the sections above, with both versions side by side on the same busy computer.
+
+Besides time, steps, rule breaks and pixels, each finished app gets up to 100 points as a person would judge it. A widget test walks the whole path against the same server and answers four questions with fixed checks, written before any result was seen: can I get what I came for (30), do I know what is happening (25), can I carry on when something goes wrong (25), and is it comfortable, also in Arabic and on a small phone with large text (20). Three judges who don't know the versions score pictures of each walk from 0 to 10.
+
+| Mean per build | 2.11.3 | branch at 94b42bc | now |
+|---|---|---|---|
+| Minutes | 25.0 | 32.1 | 21.7 |
+| Tool calls | 57 | 85 | 52 |
+| Cost | $3.29 | $3.57 | $2.94 |
+| Points for use | 92.5 | 94.4 | 98.3 |
+| Judges, 0 to 10 | 3.8 | not in this round | 6.8 |
+| Builds | 4 | 4 | 8 |
+
+The first and the last column ran beside each other, the middle one earlier the same day. Between 2.11.3 and now, the minutes, the points and the judges' marks differ beyond chance (exact permutation test, p = 0.012, 0.002 and 0.004), the tool calls and the cost do not (p = 0.42 and 0.16). Time depends a lot on the load of the computer, so compare only builds that ran together. What the judges still mark down: on a small phone with large text, a note held at the bottom hides the cancel button in 4 of the 8 builds.
+
+Four faults of the first round are gone from all 12 builds made since: a sent request that can be sent again after going back (all 15 published builds), a title hidden by a button on a small phone, a number drawn away from its Arabic word, and a small value that fails without saying so. What changed for each:
+
+- **Going back:** the result screen replaces only the screen that sent the request. A first wording allowed going back to the start of the flow, and the judges marked down every build that did, because cancelling lost the user's choices.
+- **Small phone:** a button held at the bottom goes in the scaffold's bottom bar, and heights follow the screen's height.
+- **Arabic:** a line of several values is one translation, with marks around names.
+- **Loading and failures:** what is already known stays on the screen while the rest loads, and a small value says in its place that it failed.
+
+The time went down with the tools. Every look at the screen compiled its code again and every step read the whole event log, so a walk of 15 steps took 255 seconds on the loaded computer and now takes 108. A build used to run its golden test five to seven times to match the design, 30 to 40 seconds each, and got back a percentage. `match` compares in the running app, gives the same percentage and names each text that is off. A first version of it said "matches" at the pixel limit and one build stopped with texts 4 px off, so it now counts the texts still to fix.
+
+### The standard tasks on the final text (2026-12-25)
+
+Published 2.11.3 against this branch as it stands: all 23 tasks, forced mode, twice per version, so 46 runs each. Sonnet 5.6, 8 agents at a time, the versions in pairs under neutral names. The plan was written before the first run. No description changed since 2.11.3, so there was no description-only mode.
+
+| | 2.11.3 | branch |
+|---|---|---|
+| Runs breaking a rule, without the two doc-comment rules | 7 of 46 | 2 of 46 |
+| The same, only rules both versions state | 3 of 46 | 2 of 46 |
+| Mean tokens | 153.4k | 145.8k |
+| Mean tool calls | 17.7 | 16.5 |
+| Mean seconds | 86 | 85 |
+| Runs that wrote the missing `flutter-knowledge.yaml` | 40 of 46 | 30 of 46 |
+
+The tokens differ beyond chance (permutation test within tasks, p < 0.001, fewer in 37 of 46 pairs). The rule breaks do not (p = 0.14, or 1.0 for the rules both versions state), nor do the tool calls (p = 0.08) or the time (p = 0.83).
+
+Rule hits, read:
+
+- **2.11.3:** values in three success states (k1), two core wrappers nobody asked for (n1) and a registration without its type (d1). In d2 and h1 all four runs show a failed fetch in the Body and in a snackbar. That is what the 2.11.3 example shows; the rule against it is new in this branch.
+- **Branch:** a new toggle method on `SkinCubit` where `selectSkin` does the job (s1), and a gold color put in `AppSkin` instead of `LightSkin` (s2).
+
+The missing config was a weakness of the new text: 14 branch runs never opened `flutter-init`, which both versions name for it, against 4 of 2.11.3 (Fisher's exact test on the files written, p = 0.03, a comparison added after the runs). Without the file the review helper stops before its checks. The map now gives the one command that writes it, so no other skill has to be opened. The 12 tasks that had missed the file, twice each on both texts:
+
+| | before | with the command |
+|---|---|---|
+| Runs that wrote `flutter-knowledge.yaml` | 17 of 24 | 23 of 24 |
+| Mean seconds | 84 | 80 |
+| Mean tokens | 141.8k | 137.6k |
+| Mean tool calls | 16.6 | 14.3 |
+
+The last run was told to write two files only. The files written (p = 0.048), the tokens (p = 0.006) and the tool calls (p = 0.017) differ beyond chance, the seconds do not (p = 0.09). Two of those runs copied the skill's sample animation timings instead of the design's, so the search for the design's own values became a command too, and 8 of 8 new runs used them.
+
+What to hold against these numbers: these agents only write Dart files. Nothing was compiled, and the hooks, the review helper and the `flutter` tools, where most of this branch's work went, did not run.
+
+### The same flow with faster tools (2026-12-25)
+
+The branch before and after the work on speed, on the whole flow above. Three pairs, both builds of a pair started at the same moment, never more than two at a time, Sonnet 5.6. The plan was written before the first run.
+
+| Mean per build | before | after |
+|---|---|---|
+| Minutes | 19.4 (15.7, 19.9, 22.6) | 14.8 (13.5, 15.1, 15.8) |
+| Minutes inside the running-app tools | 5.5 | 3.4 |
+| Tool calls | 53 | 45 |
+| Cost | $2.94 | $2.59 |
+| Pixels that differ from the HTML | 0.41 % | 0.28 % |
+| The same, worst of the six screens | 1.10 % | 0.49 % |
+| Points for use | 98.6 | 98.3 |
+| Builds with a rule break | 2 of 3 | 0 of 3 |
+
+Two pairs were faster and one was level. Three against three can't show a difference beyond chance (the smallest possible p is 0.1; the minutes have 0.2), so read this as a direction, not a size. All six builds pass their analysis and tests, can't send a request twice and offer a retry when a value fails to load.
+
+Measured on their own, with the same answers before and after:
+
+- **A walk:** animations run five times as fast while the tool drives the app, and its waits count from the answer. Six screens of the small test app take 6.8 s instead of 9.9 s, all states of a request 5.5 s instead of 12.1 s.
+- **Fewer walks that stop:** a name written with other signs, a snack bar over the button or a made-up reply that stayed on no longer ends a walk.
+- **Pictures of the HTML:** one start of Chrome for each page instead of two. Six pages take 10 s instead of 19 s, and the files are identical. The script also names the sizes that come out different in Flutter, which builds had to find out themselves.
+
+The builds also showed three faults, now fixed:
+
+- **Lost app:** 3 of the 14 last builds lost their running app and had to finish with widget tests. When a reload fails, Flutter still counts new icons and fonts as sent, so the app never gets them. It fails on code that doesn't compile and on old font files that were deleted. The first pair of this comparison ran before that fix and lost both apps (20 minutes after, 30 before), so it is not in the table.
+- **Old data on the screen:** a `const` child that reads the cubit is not rebuilt, so one app still showed the old searches after they were cleared. The example in `flutter-screen-ui` had that shape, and 17 of 20 earlier builds had it somewhere. The review and the `Stop` hook report it now.
+- **False difference:** `match` called every wrapped paragraph about 3 px too wide, because it counted the space at the end of a line.
+
+### Fewer steps (2026-12-25)
+
+Reading those builds step by step showed what they had in common and no tool saved yet: listing the project and reading `pubspec.yaml`, a first look at the running app to learn which screen the user means, and reading the HTML by hand. A session now starts with the layout of the project, each message carries the screen that is open and what went wrong in the app since the last one, and one command prints a design's layout, fonts, text styles, colors and icons. "Before" is the version the section above ends with. Sonnet 5.6, versions in pairs, the plan written before the first run.
+
+**The whole flow of six screens.** Four pairs, both builds of a pair started at the same moment:
+
+| Mean per build | before | now |
+|---|---|---|
+| Messages | 36.8 | 28.0 |
+| Tool calls | 53 | 42 |
+| Cost | $2.77 | $2.28 |
+| Minutes | 16.3 (15.9, 16.5, 18.8, 14.1) | 15.5 (15.5, 15.3, 18.5, 12.6) |
+| Minutes until the first code | 5.0 | 3.7 |
+| Pixels that differ from the HTML | 0.27 % | 0.28 % |
+| The same, worst of the six screens | 0.49 % | 0.47 % |
+| Points for use | 98.5 | 99.0 |
+| Builds with a rule break | 0 of 4 | 0 of 4 |
+
+Messages, calls, cost and minutes went down in each of the four pairs, which four pairs can show at best with p = 0.125. All eight builds pass their analysis and tests, can't send a request twice and offer a retry when a value fails to load. The branch got small corrections between the pairs, so only the last one ran the final text: 12.6 against 14.1 minutes, 24 against 29 messages, 0.22 against 0.30 % of the pixels. A pair before these four, with the first form of the three parts, gained nothing (15.5 against 14.7 minutes, 26 against 24 messages) and led to the corrections. It is not in the table.
+
+**Short requests.** Seven complaints about a small running app, most in Arabic, the way a user writes them: stripes beside a button, a trip that doesn't open, an archive button that fails, a gray line to remove. One run per request and version, and all 21 fixed the right thing:
+
+| Mean per request | before | now, without the two hooks | now |
+|---|---|---|---|
+| Messages | 9.3 | 8.3 | 7.3 |
+| Tool calls | 12.0 | 9.9 | 9.3 |
+| Tokens read from the cache | 746k | 639k | 536k |
+| Runs that began by listing the project | 7 of 7 | 7 of 7 | 0 of 7 |
+| Looks at the app before the first edit, all 7 runs | 24 | 19 | 9 |
+
+**Routine work.** Five requests in eleven pairs: a name field that lags, an icon that does nothing, two new lines from the server's reply, a list redesigned from HTML, pull to refresh. All 22 runs did what was asked, and both versions reached the redesign to 0.05 % or less:
+
+| Mean per request | before | now |
+|---|---|---|
+| Messages | 11.5 | 10.0 |
+| Tool calls | 16.5 | 14.3 |
+| Tokens read from the cache | 1,158k | 972k |
+| Median seconds, without the stuck commands named below | 78 | 80 |
+
+The first three are lower in most pairs (p = 0.07 to 0.08 each), and the time is the same. The gain is at the start of a session, so it is large for a short request and small for one that reads many files anyway. In five of the eleven new runs the hook that names the open screen said nothing, which the list below explains.
+
+The runs also showed faults that cost steps, minutes or pixels, now fixed:
+
+- **A silent hook:** the one that names the open screen failed when the last widget of the screen has no text, and a hook that fails says nothing.
+- **Commands that never end:** in a command with a heredoc Claude Code keeps the input open, so a stray `cat > file` in it waits until the time runs out. Agents of all versions wrote one, in 10 of 116 runs, and most of those stood still for two minutes or more, one of the four new builds above among them. A hook refuses it now. Tried on the 3,263 shell commands of those runs, it stops these ten and no other.
+- **Dashed curves:** `flutter_svg` places the dashes of a curve by its parameter, not by its length. Builds of both versions lost 0.5 % of the pixels of one screen to it, or wrote a script that cut the line into dashes. The design command cuts it now: 0.23 % on that screen.
+- **One pixel too much:** the comparison rounded each position before it subtracted them, and nothing said that Flutter makes a 13 px line 16 px high where the browser has 15.5. Up to five rounds of a build went to that.
+- **Things the layout left out:** dashed borders, a second font, a blur, an ellipsis and what `::before` and `::after` draw. Three of nine builds drew a dashed ring solid, or not at all.
+- **Pull to refresh:** the `states` step stopped at the empty list, because the row it had pulled was gone.
+
 ### Description discovery: scoped Codex comparison
 
 The pre-change working-tree catalog and shortened catalog were tested on the

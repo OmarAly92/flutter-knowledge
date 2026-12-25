@@ -2,15 +2,53 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:get_it/get_it.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'counter.dart';
 import 'mine.dart';
+import 'stops.dart';
+import 'tight.dart';
 
 const server = String.fromEnvironment('SERVER');
+const easy = true;
+const languages = [Locale('en'), Locale('ar')];
 
-void main() => runApp(const MaterialApp(home: HomeScreen()));
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  GetIt.instance.registerLazySingleton(() => api);
+  if (!easy) return runApp(const App());
+  SharedPreferences.setMockInitialValues({});
+  await EasyLocalization.ensureInitialized();
+  runApp(
+    EasyLocalization(
+      supportedLocales: languages,
+      path: 'assets/translations',
+      startLocale: languages.first,
+      child: const App(),
+    ),
+  );
+}
+
+class App extends StatelessWidget {
+  const App({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      locale: easy ? context.locale : null,
+      supportedLocales: languages,
+      localizationsDelegates: easy
+          ? context.localizationDelegates
+          : GlobalMaterialLocalizations.delegates,
+      home: const HomeScreen(),
+    );
+  }
+}
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -59,12 +97,24 @@ class HomeScreen extends StatelessWidget {
                 child: const Text('Mine'),
               ),
               TextButton(
+                onPressed: () => open(context, const StopsScreen()),
+                child: const Text('Stops'),
+              ),
+              TextButton(
                 onPressed: () => open(context, const WideScreen()),
                 child: const Text('Wide'),
               ),
               TextButton(
+                onPressed: () => open(context, const BrokenScreen()),
+                child: const Text('Broken'),
+              ),
+              TextButton(
                 onPressed: () => open(context, const SpinnerScreen()),
                 child: const Text('Spinner'),
+              ),
+              TextButton(
+                onPressed: () => open(context, const TightScreen(easy: easy)),
+                child: const Text('Tight'),
               ),
               TextButton(
                 onPressed: () => throw StateError('No trip is selected'),
@@ -85,6 +135,36 @@ class HomeScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+class BrokenScreen extends StatelessWidget {
+  const BrokenScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Column(
+        children: [
+          const Text('Still here'),
+          Expanded(
+            child: CustomSingleChildLayout(
+              delegate: NoRoom(),
+              child: const Text('Never laid out'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class NoRoom extends SingleChildLayoutDelegate {
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      throw StateError('No room');
+
+  @override
+  bool shouldRelayout(NoRoom oldDelegate) => false;
 }
 
 class TripRow extends StatefulWidget {
@@ -179,6 +259,7 @@ class _FormScreenState extends State<FormScreen> {
                 readOnly: true,
                 decoration: InputDecoration(hintText: 'Date'),
               ),
+              const TextField(decoration: InputDecoration(hint: Text('City'))),
               SwitchListTile(
                 title: const Text('Notify me'),
                 value: notify,

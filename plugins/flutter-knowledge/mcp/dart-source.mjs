@@ -1,4 +1,4 @@
-export const TYPE = '(?:(?:abstract|base|final|interface|sealed|mixin)\\s+)*(?:class|mixin|enum|extension\\s+type(?:\\s+const)?|extension|typedef)\\s+';
+export const TYPE = '(?:(?:abstract|base|final|interface|sealed|mixin)\\s+)*(?:(?:class|enum)(?:\\s+const)?|mixin|extension\\s+type(?:\\s+const)?|extension|typedef)\\s+';
 const NOT_A_FUNCTION = new RegExp(`^(?:@\\S+ )*(?:${TYPE}|(?:import|export|part|library)\\b)`);
 const SHORT = 4000;
 

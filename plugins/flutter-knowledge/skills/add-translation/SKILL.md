@@ -30,7 +30,7 @@ The easy_localization generator joins nested keys with `_`: `login.title` become
 
 ## Keep both files in step
 
-**`en.json` and `ar.json` always contain the same keys in the same structure and order**, so edit both in the same change. A key in only one file makes the other locale show the raw key string and may break `locale_keys.g.dart` codegen.
+**`en.json` and `ar.json` always contain the same keys in the same structure and order**, apart from the [plural forms](#steps) each language needs, so edit both in the same change. A key in only one file makes the other locale show the raw key string and may break `locale_keys.g.dart` codegen.
 
 Every user-facing string gets a key, including a placeholder, a hint and an empty-state line: when its key does not exist yet, add it rather than leaving the string out. The one exception is the sample content of a [design-only screen](../flutter-screen-ui/SKILL.md#design-only-screens-no-api-yet), which stays a literal. Any new `LocaleKeys.xxx` reference in code comes with its key in both JSON files in the same change.
 
@@ -44,7 +44,9 @@ The steps and generator command below are the easy_localization implementation. 
 
 2. **Check for collisions.** Read both `assets/translations/en.json` and `assets/translations/ar.json` and verify the key does not already exist in the target group (or at the top level of a flat file) in either. A new group name must not match an existing top-level key. On a collision, ask the user whether to overwrite or pick a new key.
 
-3. **Write the English and Arabic yourself.** Don't stop to ask the user for translations. If the user supplied a value, use it as given. Otherwise write the English wording, then write a natural Arabic translation of it (Modern Standard Arabic, the same meaning and tone as the English, matching the style of the existing `ar.json` entries). Never put English text in `ar.json` as a placeholder.
+3. **Write the English and Arabic yourself.** Don't stop to ask the user for translations. If the user supplied a value, use it as given. Otherwise write the English wording, then write a natural Arabic translation of it (Modern Standard Arabic, the same meaning and tone as the English, matching the style of the existing `ar.json` entries). Never put English text in `ar.json` as a placeholder. Names, places and numbers in an Arabic text keep their place with the marks of [a line made of several values](../flutter-screen-ui/SKILL.md#ui-conventions).
+
+   A text with a count is read with `.plural(count)`. Each file lists the forms its language has: English `one` and `other`, Arabic `one`, `two`, `few`, `many` and `other`, since 5 is دقائق and 11 is دقيقة. A form that is left out reads `other`; add `zero`, in both files, only for a text of its own such as `No trips`. `few` and `many` work only when `EasyLocalization` gets `ignorePluralRules: false`; without it every number from 3 on silently reads `other`. With it, English reads `other` for 0 and 2, so check the texts an existing app has there.
 
 4. **Edit both files.** In a grouped file, add the entry inside its group, creating the group object if missing (`common` first, feature groups after it). In a flat file, place it near related keys (e.g., a new validation message near other `*IsRequired` keys). Use the same position in both files. Preserve JSON formatting (2-space indent, trailing comma rules matching the existing file), and leave unrelated entries in their order and format.
 

@@ -1,0 +1,139 @@
+import { execFile } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { WINDOWS, dartCommand, packageConfig, pathInside } from './project.mjs';
+
+const CONVENTIONS = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'flutter-review', 'scripts', 'new_findings.py');
+const GENERATED = ['.g.dart', '.freezed.dart', '.mocks.dart', '.gr.dart', '.gen.dart'];
+const DESIGN_LIBRARY = /package:(?:material_ui\/material_ui|cupertino_ui\/cupertino_ui)\.dart instead/;
+const DESIGN_PACKAGE = /^ {2}(?:material_ui|cupertino_ui):/m;
+const MAX_LINES = 12;
+const TIME_LIMIT = 100000;
+
+export function isAuthored(file) {
+  return file.endsWith('.dart') && !GENERATED.some((suffix) => file.endsWith(suffix));
+}
+
+export function run(command, args, cwd, { timeout, signal } = {}) {
+  const options = { cwd, timeout, signal, encoding: 'utf8', maxBuffer: Infinity, shell: WINDOWS && command === 'dart' };
+  return new Promise((done) => {
+    const child = execFile(command, args, options, (error, stdout, stderr) => {
+      done({ failed: Boolean(error) && typeof error.code !== 'number', status: error?.code ?? 0, stdout, stderr });
+    });
+    child.stdin?.on('error', () => {});
+    child.stdin?.end();
+  });
+}
+
+export async function analysisFindings(root, files, options) {
+  if (!packageConfig(root)) return null;
+  const { failed, stdout, stderr } = await run(dartCommand(root), ['analyze', '--format=machine', ...files], root, options);
+  if (failed) return null;
+  return `${stdout}\n${stderr}`.split('\n').flatMap((line) => {
+    const [severity, , code, file, row, column, , ...message] = line.split('|');
+    if (message.length === 0) return [];
+    const path = pathInside(root, file) ?? file;
+    return [{ path, line: Number(row), column: Number(column), severity: severity.toLowerCase(), rule: code.toLowerCase(), message: message.join('|').trim() }];
+  });
+}
+
+export async function conventionFindings(root, files, options) {
+  if (process.env.FLUTTER_KNOWLEDGE_CONVENTION_SCAN === '0') return null;
+  if (!existsSync(join(root, 'flutter-knowledge.yaml'))) return null;
+  const { failed, status, stdout } = await run('python3', ['-B', CONVENTIONS, '--project', root, ...files], root, options);
+  if (failed || status !== 0) return null;
+  try {
+    return JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+}
+
+export function notToldYet(findings, told) {
+  const kind = ({ path, rule, message }) => [path, rule, message].join('\n');
+  const counts = {};
+  for (const finding of findings) counts[kind(finding)] = (counts[kind(finding)] ?? 0) + 1;
+  return { counts, fresh: findings.filter((finding) => counts[kind(finding)] > (told[kind(finding)] ?? 0)) };
+}
+
+async function untouchedLines(root, files, options) {
+  const git = (...args) => run('git', ['-c', 'core.quotePath=false', ...args, '--', ...files], root, options);
+  const [diff, tracked] = await Promise.all([git('diff', '--unified=0', '--no-color', '--no-ext-diff', '--relative', 'HEAD'), git('ls-files', '-z')]);
+  if (diff.failed || diff.status !== 0) return () => false;
+  const committed = new Set(tracked.stdout.split('\0'));
+  const changes = {};
+  let path = '';
+  for (const line of diff.stdout.split('\n')) {
+    if (line.startsWith('+++ b/')) path = line.slice('+++ b/'.length);
+    const [, start, count = 1] = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(line) ?? [];
+    if (start) (changes[path] ??= []).push([Number(start), Number(start) + Number(count)]);
+  }
+  return ({ path, line }) => committed.has(path) && !(changes[path] ?? []).some(([first, end]) => line >= first && line < end);
+}
+
+function mattersHere(root) {
+  const declared = DESIGN_PACKAGE.test(readFileSync(join(root, 'pubspec.yaml'), 'utf8'));
+  return ({ message }) => declared || !DESIGN_LIBRARY.test(message);
+}
+
+export class SourceCheck {
+  #root;
+  #current;
+  #told = {};
+
+  constructor(root) {
+    this.#root = root;
+  }
+
+  start(changed) {
+    const files = [...new Set([...(this.#current?.files ?? []), ...changed])].filter((file) => file.startsWith('lib/') && isAuthored(file) && existsSync(join(this.#root, file)));
+    if (files.length === 0) return;
+    this.close();
+    const stop = new AbortController();
+    const checks = [analysisFindings, conventionFindings, untouchedLines];
+    const work = Promise.all(checks.map((check) => check(this.#root, files, { timeout: TIME_LIMIT, signal: stop.signal })));
+    this.#current = { files, stop, work };
+  }
+
+  close() {
+    this.#current?.stop.abort();
+    this.#current = undefined;
+  }
+
+  async report(patience, said) {
+    if (!this.#current) return '';
+    const { files, work } = this.#current;
+    const done = await Promise.race([work, sleep(patience, undefined, { ref: false })]);
+    if (!done) return '';
+    this.#current = undefined;
+    const [analysis, conventions, untouched] = done;
+    const names = [analysis && 'Analysis', conventions && 'conventions'].filter(Boolean).join(' and ');
+    if (!names) return '';
+    const title = `${names[0].toUpperCase()}${names.slice(1)} of the ${files.length === 1 ? 'changed Dart file' : `${files.length} changed Dart files`}`;
+    const found = [...(analysis ?? []).filter(mattersHere(this.#root)), ...(conventions ?? [])];
+    const { counts, fresh } = notToldYet(found, this.#told);
+    const others = Object.entries(this.#told).filter(([kind]) => !files.includes(kind.split('\n')[0]));
+    this.#told = { ...Object.fromEntries(others), ...counts };
+    const isOlder = (finding) => finding.severity === 'info' && untouched(finding);
+    const older = fresh.filter(isOlder);
+    const lines = fresh
+      .filter((finding) => !isOlder(finding) && !said.includes(`(${finding.path}:${finding.line}:${finding.column})`))
+      .map(({ path, line, severity, rule, message }) => `- ${path}:${line} ${severity === 'error' ? 'error' : rule}: ${message}`);
+    const elsewhere = older.length > 0 ? `On lines this change did not touch: ${amounts(older)}.` : '';
+    if (lines.length > 0) {
+      const more = lines.length > MAX_LINES ? [`- …and ${lines.length - MAX_LINES} more.`] : [];
+      return [`${title}. Fix what your change caused, since the final review stops at it, and only name what is older:`, ...lines.slice(0, MAX_LINES), ...more, elsewhere].filter(Boolean).join('\n');
+    }
+    const left = found.filter((finding) => !isOlder(finding)).length;
+    if (left === 0) return `${title}: nothing to fix. ${elsewhere}`.trim();
+    return fresh.length > older.length ? '' : `${title}: ${left} of the findings named before ${left === 1 ? 'is' : 'are'} still there.`;
+  }
+}
+
+function amounts(findings) {
+  const count = {};
+  for (const { rule } of findings) count[rule] = (count[rule] ?? 0) + 1;
+  return Object.entries(count).map(([rule, times]) => `${times} ${rule}`).join(', ');
+}
