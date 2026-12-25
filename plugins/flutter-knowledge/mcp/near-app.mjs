@@ -13,14 +13,15 @@ class VmLine {
     this.#socket = new WebSocket(uri);
     this.#open = new Promise((resolve, reject) => {
       this.#socket.onopen = resolve;
-      this.#socket.onclose = () => {
+      const end = () => {
         const gone = new Error('the app is gone');
         reject(gone);
         for (const { reject: refuse } of this.#pending.values()) refuse(gone);
       };
+      this.#socket.onclose = end;
+      this.#socket.onerror = end;
     });
     this.#open.catch(() => {});
-    this.#socket.onerror = () => {};
     this.#socket.onmessage = ({ data }) => {
       const { id, result, error } = JSON.parse(data);
       const { resolve, reject } = this.#pending.get(id) ?? {};
