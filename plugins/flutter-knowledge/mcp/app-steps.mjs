@@ -247,6 +247,8 @@ function holds(shown, text) {
   return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{M}\\p{N}])`, 'u').test(shown);
 }
 
+const AS_PRINTED = /^(?:icon|label|image|text|button|field|switch|checkbox|radio)\s+(?=\S)/i;
+
 function choose(items, wanted) {
   const [, name, count] = /^(.*?)(?:\s+#(\d+))?$/s.exec(wanted.trim());
   const text = plain(name);
@@ -257,7 +259,9 @@ function choose(items, wanted) {
   const seen = same.filter(({ place }) => place === '');
   const free = [...seen, ...same.filter(({ place }) => place === 'off')];
   const found = free.length > 0 ? free : same;
-  return { item: found[count ? count - 1 : 0], count: count ? 0 : seen.length || found.length, name: name.trim().replace(/^["'`]|["'`]$/g, ''), exact: equal.length > 0 };
+  if (found.length === 0 && AS_PRINTED.test(name)) return choose(items, wanted.trim().replace(AS_PRINTED, ''));
+  const counted = found[count - 1] ?? free.find((item) => item === same[count - 1]);
+  return { item: count ? counted : found[0], count: count ? 0 : seen.length || found.length, name: name.trim().replace(/^["'`]|["'`]$/g, ''), exact: equal.length > 0 };
 }
 
 function chooseField(items, wanted) {
@@ -349,6 +353,8 @@ export class AppSteps {
     await this.#clear();
     const before = new Set((await this.#requests.since()).map(({ id }) => id));
     const start = { routes: await this.#do(ROUTES), items: JSON.stringify(this.#screen.items), chosen: chosenOf(this.#screen) };
+    const earlier = this.#fakes.current(`fake ${request}:`);
+    const end = earlier ? 'with the fake before it' : 'without a fake';
     let shown = false;
     const restore = async () => {
       await this.#clear();
@@ -408,7 +414,7 @@ export class AppSteps {
     const seen = JSON.stringify(loading.screen.items);
     const waiting = seen === start.items ? '' : seen;
     const show = async (state) => {
-      if (!waiting || state === 'without a fake') await this.#debounced();
+      if (!waiting || state === end) await this.#debounced();
       const shown = await this.#show(`\`${request}\`, ${state}`, (items) => items !== waiting, RETRY_WAIT);
       if (JSON.stringify(shown.screen.items) === waiting) this.notes.push(`\`${request}\`, ${state}: the screen still shows its loading state after ${RETRY_WAIT / 1000} seconds.`);
       return shown;
@@ -429,18 +435,18 @@ export class AppSteps {
     await answer('offline');
     yield show('offline');
     this.#unsent = method === 'GET' ? undefined : way;
-    await this.#fakes.clear(`fake ${request}:`);
+    await this.#fakes.clear(`fake ${request}:`, earlier);
     if (method !== 'GET') return this.#clear();
     await restore();
     await repeat();
-    yield show('without a fake');
+    yield show(end);
   }
 
   async *#fit(step) {
     const [, text] = FITS.exec(step);
     const fit = new AppFit(this.#live, this.#app);
     try {
-      for await (const title of fit.views(text && Number(text))) yield { ...(await this.#show(title)), aside: true };
+      for await (const view of fit.views(text && Number(text))) yield { ...view, ...(await this.#show(view.title)), aside: true };
     } finally {
       await fit.stop();
       this.#screen = await this.#calm();
@@ -577,7 +583,7 @@ export class AppSteps {
     for (;;) {
       const screen = await this.#look();
       const found = pick(screen);
-      if (found || Date.now() - start > (screen.further ? SCROLL_AFTER : TARGET_WAIT)) return { found, further: screen.further };
+      if (found || Date.now() - start > (screen.further ? SCROLL_AFTER : TARGET_WAIT)) return { found, further: screen.further, items: screen.items };
       await sleep(200);
     }
   }
@@ -587,9 +593,14 @@ export class AppSteps {
       const found = choose(items, wanted);
       return found.item && found;
     };
-    let { found, further } = await this.#await(pick);
+    let { found, further, items } = await this.#await(pick);
     if (!found && further && (await this.#seek(wanted, TAP_SCROLLS))) found = pick(await this.#calm());
-    if (!found) throw this.#problem(`nothing on the screen has that text${further ? ', and scrolling did not bring it up' : ''}.`);
+    if (!found) {
+      const [, name] = /^(.+?)\s+#\d+$/s.exec(wanted) ?? [];
+      const others = name ? choose(items, name).count : 0;
+      if (others > 0) throw this.#problem(`only ${others === 1 ? 'one thing matches' : `${others} things match`} \`${name}\`.`);
+      throw this.#problem(`nothing on the screen has that text${further ? ', and scrolling did not bring it up' : ''}.`);
+    }
     if (found.item.place !== '') {
       await this.#do(revealing(found.item.index));
       found = pick(await this.#calm()) ?? found;

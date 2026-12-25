@@ -151,6 +151,7 @@ def drive(check, project):
     size = [int.from_bytes(picture[start:start + 4], 'big') for picture in pictures for start in (16, 20)]
     check.that('gives it the size of the screen', size == [800, 600], size)
     fit(check, steps)
+    new_texts(project, steps)
     check('finds the code behind a text', 'widget_inspector', 'TextButton lib/counter.dart:15\nText "Count 2" :17', find='Count')
     source = project / 'lib/counter.dart'
     source.write_text(source.read_text().replace("'Count $count'", "'Total $count'"))
@@ -208,15 +209,25 @@ def new_assets(check, project, source, steps):
     steps('restarts for a drawing the app already has', expect=('so this restarted the app. No runtime errors.\n', '"Total 0"'))
 
 
+def new_texts(project, steps):
+    texts = project / 'assets/translations/en.json'
+    before = texts.read_text()
+    steps('opens a screen with a translated text', 'tap Tight', expect=('- "Nobody is here"\n',))
+    texts.write_text(before.replace('Nobody is here', 'Nobody came'))
+    steps('shows the new text and stays on the screen', expect=('Hot reloaded the app. No runtime errors.\n', '- "Nobody came"\n'), absent=('"Trips"', 'Nobody is here'))
+    texts.write_text(before)
+    steps('goes back from there', 'back', expect=('Hot reloaded the app. No runtime errors.\n', '- "Trips"\n'))
+
+
 def fit(check, steps):
     english = '- "Mona 4.9 · 3 orders"\n- "السبت 17 أكتوبر"\n- "Reservation", splits Reservation\n- "We go"\n- "Nobody is here"\n- "Invite", button'
     normal = f'- "Wide"\n- "A name that is too long for one line of a small phone"\n{english}'
     answer = steps('shows a screen on a small phone and in the other language', 'look', 'tap Tight', 'fit', 'back', picture=True, expect=(
         'At the start:\n- "Trips"\n', f'After `tap Tight`:\n{normal}\n',
         'On a 320x568 phone with text at 1.3:\n- "A name that is too long for one line of a small phone", cut off\n- "Mona 4.9 · 3 orders"\n- "السبت 17 أكتوبر"\n- "Reservation", splits Reservation\n- "We go"\n- "Invite", button\n- Hidden behind something else: "Nobody is here"\n',
-        'It now reports:\n- A RenderFlex overflowed by', 'In `ar`:\n', '- "Mona 4.9 · 3 طلبات", 3 is drawn away from طلبات\n- "السبت 17 أكتوبر"\n- "Reservation", splits Reservation\n- "We go"\n- "لا أحد هنا"\n', 'After `back`:\n- "Trips"\n'))
+        'It now reports:\n- A RenderFlex overflowed by', 'With text at 2, also:\n- "', 'In `ar`:\n', '- "Mona 4.9 · 3 طلبات", 3 is drawn away from طلبات\n- "السبت 17 أكتوبر"\n- "Reservation", splits Reservation\n- "We go"\n- "لا أحد هنا"\n', 'In `ar` on a 320x568 phone with text at 2, also:\n- "', 'After `back`:\n- "Trips"\n'))
     sizes = [tuple(int.from_bytes(part[start:start + 4], 'big') for start in (16, 20)) for part in answer if isinstance(part, bytes)]
-    check.that('gives each its own picture', sizes == [(800, 600), (800, 600), (320, 568), (800, 600), (800, 600)], sizes)
+    check.that('gives each its own picture', sizes == [(800, 600), (800, 600), (320, 568), (320, 568), (800, 600), (320, 568), (800, 600)], sizes)
     steps('puts the size and the language back', 'tap Tight', expect=(normal,))
     prompt(check)
     match(steps)
@@ -294,6 +305,8 @@ def states(check, steps):
     check.that('sends no booking to the server', Backend.changed == ['/login'], Backend.changed)
     steps('sends the change itself after its states', 'states POST /mine/*/book: tap Book', 'tap Book', expect=('After `tap Book`', '- new: "Wrong phone"', '/mine/7/book 422,'))
     check.that('sends that one booking', Backend.changed == ['/login', '/mine/7/book'], Backend.changed)
+    steps('answers as before the states once they are shown', 'fake POST: {}', 'states POST /: tap Book', 'tap Book', expect=('After `tap Book`', '"Booked"', '/mine/7/book: loading, 500 without a body, offline, 200\n'))
+    check.that('holds every change back without a path', Backend.changed == ['/login', '/mine/7/book'], Backend.changed)
 
 
 def again(steps):

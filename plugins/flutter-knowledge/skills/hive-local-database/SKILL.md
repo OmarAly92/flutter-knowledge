@@ -5,7 +5,7 @@ description: Use for Flutter local persistence, boxes, storage mapping, offline 
 
 # Local database (Hive)
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
+The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 Use this skill when the project's local storage is Hive, and `drift-local-database` when it is drift (check `pubspec.yaml`).
 

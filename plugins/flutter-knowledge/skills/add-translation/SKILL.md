@@ -5,7 +5,7 @@ description: Use when adding or changing localized Flutter strings or translatio
 
 # Add translation key(s)
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
+The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 Argument: `$ARGUMENTS` = key + value, free-form. Examples:
 - `login.welcomeBack "Welcome back" "مرحبا بعودتك"` — single key with both translations.

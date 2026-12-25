@@ -5,7 +5,7 @@ description: Use before writing Flutter screens, bodies, widgets, sheets, dialog
 
 # Flutter screen & UI
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
+The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 Related skills: `add-translation` whenever a needed `LocaleKeys` entry is missing, `flutter-state-management` for the cubit the UI reads, `flutter-routing-di` for where the `BlocProvider` lives, `flutter-feature-structure` for where widget files go, and `html-to-widget` when the UI must match an HTML prototype (or `figma-to-widget` for Figma; `flutter-app-theme` owns token decisions).
 

@@ -37,6 +37,10 @@ CI has no Flutter, so it can't compile Dart. When it prints
 
 - State a rule once, in the skill that owns it, with its reason, and link to it
   from anywhere else. Two copies drift apart, and an agent pays to read both.
+- Keep two kinds of text apart. A rule about the code is absolute. The way of working is
+  advice: write what has to be true at the end and what a step saves, not an order to take
+  it, so that a better agent can go another way. What an agent may do in the user's name
+  stays absolute too, such as launching the app or trusting a made-up reply.
 - Leave out closing lists that repeat the body, and capitals for emphasis.
 - If a scan can judge the rule, add the check to
   `flutter-review/scripts/conventions.py`. The review helper reports it, and
@@ -149,6 +153,10 @@ ignores.
   before it loads a changed `pubspec.yaml`, and puts empty files in the place of the
   deleted ones for the moment of the update. `flutter_svg` keeps the drawing it has
   under a name, so a change to an SVG that the app already has restarts it.
+  `easy_localization` keeps the texts it read at the start, so after the reload the
+  server has it read them again. A restart would close the screen the agent is on, and
+  its next walk would stop at the first step. It still comes when the app can't read the
+  new texts, as with another localization package.
 - `tests/test_harness_compatibility.py` runs the hooks locally. It doesn't start
   the real harnesses.
 

@@ -12,6 +12,7 @@ SKILLS = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SKILLS / 'flutter-init/scripts'))
 from init_config import ConfigError, declared_packages, read_mapping, yaml
 from dart_source import GENERATED_SUFFIXES, authored_dart
+from affected_tests import affected_tests
 from checks import finding, inspect_scope
 from conventions import source_findings, translation_findings, package_findings
 from design_evidence import inspect_design
@@ -118,6 +119,21 @@ def dependency_changes(project, pubspec, changes):
             if current[name] != before[name]:
                 hits.append(finding('dependency_changed', 'review', f'Changed {section} package {name}. Inspect its source/version constraint and check compatibility.', 'pubspec.yaml'))
     return hits
+
+
+def local_packages_changed(project, pubspec):
+    declared = [value for section in ('dependencies', 'dev_dependencies', 'dependency_overrides')
+                for value in (pubspec.get(section) or {}).values()]
+    if pubspec.get('resolution') != 'workspace' and not any(isinstance(value, dict) and 'path' in value for value in declared):
+        return False
+    root = capture(['git', 'rev-parse', '--show-toplevel'], project)
+    if root.returncode:
+        return True
+    repo = Path(root.stdout.strip()).resolve()
+    if repo == project:
+        return False
+    others = capture(['git', 'status', '--porcelain', '--', '.', f':(exclude){project.relative_to(repo).as_posix()}'], repo)
+    return bool(others.returncode or others.stdout.strip())
 
 
 FAILED_TEST = re.compile(r'^(?:\d+:\d+\s+)?[^:]*-[1-9]\d*[^:]*:\s+(.+?)\s+\[E\]$')
@@ -287,19 +303,35 @@ def check_configuration(project, report):
     return read_mapping(project / 'flutter-knowledge.yaml')
 
 
-def run_tools(project, scope, config, skip_tests, keep_going, report, pubspec):
+def test_command(project, pubspec, changes):
+    if changes and local_packages_changed(project, pubspec):
+        changes = []
+    chosen, total = affected_tests(project, pubspec.get('name'), changes)
+    if total and not chosen:
+        return None, f'None of the {total} test files can reach the change'
+    every = len(chosen) == total
+    names = [] if every else [path.relative_to(project).as_posix() for path in chosen]
+    covered = '' if every else f'{len(chosen)} of {total} test files, the ones the change can reach; --all-tests runs every one'
+    return ['flutter', 'test', '--no-pub', *names, *QUIET_TESTS], covered
+
+
+def run_tools(project, scope, config, skip_tests, keep_going, report, pubspec, all_tests=False):
     for tool in ('dart', 'flutter'):
         if shutil.which(tool) is None:
             raise ConfigError(f'Missing tool: {tool}')
     commands = {'analysis': ['flutter', 'analyze', '--no-pub', '--fatal-infos']}
-    skipped = {}
+    skipped, covered = {}, ''
     runner = config['packages']['test_runner']
     if skip_tests:
         skipped['tests'] = 'Explicit --skip-tests'
     elif not any(authored_dart(path) for path in (project / 'test').rglob('*.dart')):
         skipped['tests'] = 'No authored test files'
     elif runner == 'flutter_test':
-        commands['tests'] = ['flutter', 'test', '--no-pub', *QUIET_TESTS]
+        command, covered = test_command(project, pubspec, [] if all_tests else report['changed_files'])
+        if command:
+            commands['tests'] = command
+        else:
+            skipped['tests'] = covered
     if not keep_going and any(hit['severity'] == 'blocking' for hit in report['findings']):
         skipped = {'analysis': WAITING, 'tests': WAITING, **skipped}
         commands = {}
@@ -314,12 +346,14 @@ def run_tools(project, scope, config, skip_tests, keep_going, report, pubspec):
             report['checks'].append({'name': name, 'status': 'skipped', 'reason': skipped[name]})
         elif name in running:
             output = record_check(name, *running[name].result(), report)
+            if name == 'tests' and covered:
+                report['checks'][-1]['reason'] = covered
             excuse_design_deprecations(output, pubspec, report)
         else:
             raise ConfigError(f'No verified review command for test_runner: {runner}')
 
 
-def review(project, all_files, skip_tests, design_screens=None, design_report=Path('docs/design/verification.md'), log_dir=None, keep_going=False):
+def review(project, all_files, skip_tests, design_screens=None, design_report=Path('docs/design/verification.md'), log_dir=None, keep_going=False, all_tests=False):
     report = {'project': str(project), 'scope': [], 'scope_kind': '', 'checks': [], 'findings': [], 'manual_checks': MANUAL_CHECKS, 'design_results': [], 'completion': 'manual_review_required'}
     try:
         if log_dir is not None:
@@ -344,7 +378,7 @@ def review(project, all_files, skip_tests, design_screens=None, design_report=Pa
         report['findings'].extend(design_hits)
         report['design_results'] = results
         report['checks'].append(design_check)
-        run_tools(project, scope, config, skip_tests, keep_going, report, pubspec)
+        run_tools(project, scope, config, skip_tests, keep_going, report, pubspec, all_files or all_tests)
     except (ValueError, OSError, yaml.YAMLError, subprocess.TimeoutExpired) as error:
         report['findings'].append(finding('configuration' if not report['scope_kind'] else 'tooling', 'error', str(error)))
     errors = any(hit['severity'] == 'error' for hit in report['findings'])
@@ -375,13 +409,14 @@ def main():
     parser.add_argument('--project', type=Path, default=Path.cwd())
     parser.add_argument('--all', action='store_true', dest='all_files')
     parser.add_argument('--skip-tests', action='store_true')
+    parser.add_argument('--all-tests', action='store_true', help='Run every test, not only the ones that the change can reach')
     parser.add_argument('--keep-going', action='store_true', help='Run the analysis and the tests although a blocking finding is already known')
     parser.add_argument('--json', action='store_true')
     parser.add_argument('--design-screen', action='append', default=[], help='Exact screen/state label from the evidence table; repeat for every design-backed variant in scope')
     parser.add_argument('--design-report', type=Path, default=Path('docs/design/verification.md'), help='Evidence Markdown file, relative to the project unless absolute')
     parser.add_argument('--log-dir', type=Path, help='Retain full check output in a new report directory and emit concise findings')
     args = parser.parse_args()
-    report, exit_code = review(args.project.resolve(), args.all_files, args.skip_tests, args.design_screen, args.design_report, args.log_dir, args.keep_going)
+    report, exit_code = review(args.project.resolve(), args.all_files, args.skip_tests, args.design_screen, args.design_report, args.log_dir, args.keep_going, args.all_tests)
     if args.json:
         print(json.dumps(report, indent=2))
     else:

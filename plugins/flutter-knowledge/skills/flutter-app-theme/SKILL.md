@@ -5,7 +5,7 @@ description: Use for Flutter theme files, tokens, skins, ThemeData, typography, 
 
 # App theme (`lib/core/theme`)
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
+The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 The theme layer holds every visual value the app shares — colors, spacing, radii, text styles, shadows, motion, shapes — and the `ThemeData` that hands them to Material. **Feature and core-widget code never invents a visual value — it picks a token. When none fits, "When a value becomes a token" decides between the nearest step and a new token; a new one is added to the theme layer with a `///` doc comment saying what it is for and `Example:` naming a real place in the UI, and then picked.**
 

@@ -27,7 +27,7 @@ class FlutterReviewTests(unittest.TestCase):
         subprocess.run([sys.executable, str(INIT), '--project', str(self.project)], capture_output=True, check=True)
         self.write('lib/core/theme/app_tokens.dart', 'class AppTokens {}')
         self.write('lib/main.dart', 'class MainScreen extends StatelessWidget {}')
-        self.write('test/main_test.dart', 'void main() {}')
+        self.write('test/main_test.dart', "import 'package:sample/main.dart';\n\nvoid main() {}")
         self.git('init', '-q')
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'user.email', 'fixture@example.invalid')
@@ -475,6 +475,8 @@ sys.exit(1)''')
     def test_definite_findings_come_back_before_the_slow_checks(self):
         self.write('lib/feature/new/presentation/new_screen/ui/widgets/new_body.dart',
                    'class NewBody extends StatelessWidget { final color = Color(0xFF112233); }')
+        self.write('test/new_body_test.dart',
+                   "import 'package:sample/feature/new/presentation/new_screen/ui/widgets/new_body.dart';\n\nvoid main() {}")
         run, report = self.run_review()
         self.assertEqual(run.returncode, 1, run.stderr)
         self.assertEqual({call[1] for call in self.calls()}, {'format'})
@@ -485,6 +487,84 @@ sys.exit(1)''')
         self.assertEqual(run.returncode, 1, run.stderr)
         self.assertLessEqual({'analyze', 'test'}, {call[1] for call in self.calls()})
         self.assertEqual([check['status'] for check in report['checks'] if check['name'] in ('analysis', 'tests')], ['passed', 'passed'])
+
+    def tests_run(self, *args):
+        self.log.unlink(missing_ok=True)
+        run, report = self.run_review(*args)
+        check = next(item for item in report['checks'] if item['name'] == 'tests')
+        call = next((call[2:] for call in self.calls() if call[1] == 'test'), None)
+        return call and [argument for argument in call if argument.endswith('.dart')], check
+
+    def commit_tests_of_two_features(self):
+        self.write('lib/feature/trips/trips.dart', "export 'trip.dart' if (dart.library.io) 'trip_io.dart';\npart 'trips.g.dart';")
+        for name in ('trip', 'trip_io', 'trips.g'):
+            self.write(f'lib/feature/trips/{name}.dart', "part of 'trips.dart';")
+        self.write('lib/feature/profile/profile.dart', 'class Profile {}')
+        self.write('test/helpers/pump.dart', "import 'package:sample/feature/profile/profile.dart';")
+        self.write('test/feature/trips_test.dart', "import 'package:sample/feature/trips/trips.dart';\n\nvoid main() {}")
+        self.write('test/feature/profile_test.dart', "import '../helpers/pump.dart';\n\nvoid main() {}")
+        self.git('add', '.')
+        self.git('commit', '-qm', 'features')
+
+    def test_only_the_tests_that_the_change_can_reach_run(self):
+        self.commit_tests_of_two_features()
+        for name in ('trips', 'trip', 'trip_io', 'trips.g'):
+            with self.subTest(name):
+                self.write(f'lib/feature/trips/{name}.dart', "part of 'trips.dart';\n")
+                files, check = self.tests_run()
+                self.assertEqual((files, check['status']), (['test/feature/trips_test.dart'], 'passed'))
+                self.assertIn('1 of 3 test files', check['reason'])
+                self.git('stash', '-q')
+        self.write('test/helpers/pump.dart', "import 'package:sample/feature/profile/profile.dart';\n")
+        self.assertEqual(self.tests_run()[0], ['test/feature/profile_test.dart'])
+        for option in ('--all-tests', '--all'):
+            files, check = self.tests_run(option)
+            self.assertEqual((files, check['status']), ([], 'passed'))
+            self.assertNotIn('reason', check)
+
+    def test_a_test_whose_import_is_gone_runs(self):
+        self.commit_tests_of_two_features()
+        self.git('mv', 'apps/sample/lib/feature/profile/profile.dart', 'apps/sample/lib/feature/profile/person.dart')
+        self.assertEqual(self.tests_run()[0], ['test/feature/profile_test.dart'])
+
+    def test_a_test_that_reads_files_and_the_config_of_a_folder_count_too(self):
+        self.commit_tests_of_two_features()
+        self.write('test/architecture_test.dart', "import 'dart:io';\n\nvoid main() {}")
+        self.git('add', '.')
+        self.git('commit', '-qm', 'architecture')
+        self.write('lib/feature/profile/profile.dart', 'class Profile { }')
+        self.assertEqual(self.tests_run()[0], ['test/architecture_test.dart', 'test/feature/profile_test.dart'])
+        self.write('test/feature/flutter_test_config.dart', 'void testExecutable() {}')
+        self.assertEqual(self.tests_run()[0], ['test/architecture_test.dart', 'test/feature/profile_test.dart', 'test/feature/trips_test.dart'])
+
+    def test_a_change_that_any_test_may_read_runs_them_all(self):
+        self.commit_tests_of_two_features()
+        for path in ('assets/icons/star.svg', 'test/fixtures/trip.json', 'pubspec.lock', 'packages/maps/lib/maps.dart'):
+            with self.subTest(path):
+                self.write(path, '{}')
+                self.assertEqual(self.tests_run()[0], [])
+                (self.project / path).unlink()
+        for path in ('README.md', 'design/reference/trips.png', 'ios/Podfile', '.github/workflows/ci.yaml'):
+            with self.subTest(path):
+                self.write(path, '')
+                files, check = self.tests_run()
+                self.assertEqual((files, check['status']), (None, 'skipped'))
+                self.assertIn('None of the 3 test files', check['reason'])
+                (self.project / path).unlink()
+
+    def test_a_changed_package_beside_the_app_runs_every_test(self):
+        self.commit_tests_of_two_features()
+        shared = self.repo / 'packages/shared/lib/shared.dart'
+        shared.parent.mkdir(parents=True)
+        shared.write_text('class Shared {}')
+        self.write('lib/feature/trips/trips.dart', "export 'trip.dart';\n")
+        self.assertEqual(self.tests_run()[0], ['test/feature/trips_test.dart'])
+        pubspec = yaml.safe_load((self.project / 'pubspec.yaml').read_text())
+        pubspec['dependencies']['shared'] = {'path': '../../packages/shared'}
+        self.write('pubspec.yaml', yaml.safe_dump(pubspec))
+        self.git('add', 'apps/sample/pubspec.yaml')
+        self.git('commit', '-qm', 'shared')
+        self.assertEqual(self.tests_run()[0], [])
 
     def test_flutter_without_the_quiet_reporter_still_runs_the_tests(self):
         tool = self.tool_dir / 'flutter'

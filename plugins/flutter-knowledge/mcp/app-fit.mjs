@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const MEDIA_QUERY = 'package:flutter/src/widgets/media_query.dart';
 const PHONE = { width: 320, height: 568, text: 1.3, top: 20, bottom: 0, keyboard: 253 };
+const LARGEST_TEXT = 2;
 const MAX_LANGUAGES = 2;
 const LANGUAGE_WAIT = 10000;
 
@@ -95,7 +96,8 @@ const languages = ({ state, owner, load }) => `() {
 export class AppFit {
   #live;
   #app;
-  #undo;
+  #libraries;
+  #undos = [];
 
   constructor(live, app) {
     this.#live = live;
@@ -103,36 +105,58 @@ export class AppFit {
   }
 
   async *views(text = PHONE.text) {
-    const library = await this.resize({ ...PHONE, text });
-    yield `On a ${PHONE.width}x${PHONE.height} phone with text at ${text}`;
+    const phone = `${PHONE.width}x${PHONE.height} phone`;
+    const largest = Math.max(text, LARGEST_TEXT);
+    await this.resize({ ...PHONE, text });
+    yield { title: `On a ${phone} with text at ${text}` };
+    if (text < largest) {
+      const data = await this.#mediaOf({ ...PHONE, text: largest });
+      await this.#do(data, `Timer.run(state); return ''`);
+      yield { title: `With text at ${largest}`, faultsOnly: true };
+    }
     await this.stop();
-    const { id, names } = await this.#languages(library);
-    if (names.length > 0) this.#undo = () => this.#speak(id, `state['stop']()`);
+    const { id, names } = await this.#languages();
+    if (names.length > 0) this.#undos.push(() => this.#speak(id, `state['stop']()`));
     for (const [index, name] of names.entries()) {
       await this.#speak(id, `state['speak'](${index})`);
-      yield `In \`${name}\``;
+      yield { title: `In \`${name}\`` };
+      await this.resize({ ...PHONE, text: largest });
+      yield { title: `In \`${name}\` on a ${phone} with text at ${largest}`, faultsOnly: true };
+      await this.#undoLast();
     }
     await this.stop();
   }
 
   async resize(phone) {
-    const { libraries } = await this.#live.ask(this.#app, 'getIsolate');
-    const library = (file) => libraries.find(({ uri }) => uri === file)?.id;
-    const data = await this.#live.run(this.#app, media(phone), { library: library(MEDIA_QUERY) });
-    const size = await this.#live.run(this.#app, shrink(phone), { scope: { media: data.id } });
-    this.#undo = () => this.#do(size.id, `state(); return ''`);
-    return library;
+    const data = await this.#mediaOf(phone);
+    const size = await this.#live.run(this.#app, shrink(phone), { scope: { media: data } });
+    this.#undos.push(() => this.#do(size.id, `state(); return ''`));
   }
 
   async stop() {
-    const undo = this.#undo;
-    this.#undo = undefined;
-    await undo?.().catch(() => this.#live.find().then(undo)).catch(() => {});
+    while (this.#undos.length > 0) await this.#undoLast();
   }
 
-  async #languages(library) {
-    for (const kind of [EASY, PLAIN].filter((item) => library(item.library))) {
-      const { id } = await this.#live.run(this.#app, languages(kind), { library: library(kind.library) });
+  async #undoLast() {
+    const undo = this.#undos.pop();
+    await undo().catch(() => this.#live.find().then(undo)).catch(() => {});
+  }
+
+  async #mediaOf(phone) {
+    const { id } = await this.#live.run(this.#app, media(phone), { library: await this.#library(MEDIA_QUERY) });
+    return id;
+  }
+
+  async #library(file) {
+    this.#libraries ??= (await this.#live.ask(this.#app, 'getIsolate')).libraries;
+    return this.#libraries.find(({ uri }) => uri === file)?.id;
+  }
+
+  async #languages() {
+    for (const kind of [EASY, PLAIN]) {
+      const library = await this.#library(kind.library);
+      if (!library) continue;
+      const { id } = await this.#live.run(this.#app, languages(kind), { library });
       const names = await this.#do(id, `return state['names']`);
       if (names) return { id, names: names.split(',') };
     }

@@ -5,7 +5,7 @@ description: Use before writing Flutter state owners, Cubits, controllers, state
 
 # Flutter state management
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
+The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 Related skills: `flutter-data-layer` for the repository the cubit calls, `flutter-routing-di` for registering the cubit and passing constructor parameters, `flutter-screen-ui` for how the UI consumes it, and `flutter-testing` when the user asks for cubit tests.
 
@@ -35,6 +35,6 @@ For the Bloc root NetworkCubit, follow [root network ownership](../flutter-core/
 
 After an awaited operation and before changing owner fields, controllers or public state, verify the owner is still alive. Use the backend's verified lifecycle mechanism (`isClosed` for Cubit) and cancel subscriptions/requests where the existing API supports it. Do not keep a BuildContext in the owner.
 
-Choose overlap behavior per operation. Fetch/search may discard superseded results; writes need their own ordering or duplicate-submission policy. A disposal guard alone does not prevent a stale earlier request from overwriting a newer result. Keep these protections inside the same owner, without changing model/state naming or payload placement.
+Choose overlap behavior per operation. Fetch/search may discard superseded results; writes need their own ordering or duplicate-submission policy. A disposal guard alone does not prevent a stale earlier request from overwriting a newer result. A reply must not undo what the user did after it was asked for: an entry archived or deleted during a refresh stays gone when the older list arrives. That belongs to the change that adds the refresh, so handle it there instead of naming it as a rare case. Keep these protections inside the same owner, without changing model/state naming or payload placement.
 
 Read [Riverpod](references/riverpod.md) for that family or [Provider](references/provider.md) for Provider. Other recognized packages still require version/API verification against the integration contract; recognition is not a claim that a concrete template exists for every backend.

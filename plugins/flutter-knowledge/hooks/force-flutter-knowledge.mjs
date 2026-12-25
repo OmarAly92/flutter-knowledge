@@ -50,8 +50,7 @@ function firstHalf(half, root) {
       ? [
           'When you finish a turn, this plugin formats the changed Dart files, analyzes ' +
             'them, hot reloads the app the user is running, and sends back only what is ' +
-            'wrong. Do not repeat those as a last step of your own. The `flutter-review` ' +
-            'gate still follows an implementation: it covers the whole project.',
+            'wrong, so none of these needs a last step of yours. It runs no tests.',
         ]
       : []),
     half,

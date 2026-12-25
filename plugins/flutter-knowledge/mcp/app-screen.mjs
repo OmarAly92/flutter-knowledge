@@ -2,6 +2,8 @@ const PART = '\u001f';
 const ITEM = '\u001e';
 const MAX_ITEMS = 80;
 const MAX_HIDDEN = 400;
+const MAX_FAULTS = 8;
+const FAULT = /^cut off$|^splits | is drawn away from /;
 
 export const WALK = `
   final binding = WidgetsBinding.instance;
@@ -251,8 +253,16 @@ export function screenLines({ items, further, behind }, aside = false) {
   return [
     ...shown,
     ...(lines.length > MAX_ITEMS ? [`…and ${lines.length - MAX_ITEMS} more`] : []),
+    ...(aside ? faultLines(items.filter(({ place }) => place === 'off')) : []),
     ...(hidden ? [`Hidden behind something else: ${hidden.length > MAX_HIDDEN ? `${hidden.slice(0, MAX_HIDDEN)}…` : hidden}`] : []),
     ...(covered.some(({ index }) => index < behind) ? ['A sheet, dialog or menu is open over the rest.'] : []),
     ...(further ? [`It scrolls further ${further}.`] : []),
   ];
+}
+
+export function faultLines(items, told = []) {
+  const faulty = items.filter(({ kind, place, marks }) => kind !== 'read aloud' && place !== 'covered' && marks.some((mark) => FAULT.test(mark)));
+  const lines = faulty.map((item) => `${line(item, true)}${item.place === 'off' ? ', out of view' : ''}`);
+  const fresh = [...new Set(lines)].filter((text) => !told.includes(text));
+  return [...fresh.slice(0, MAX_FAULTS), ...(fresh.length > MAX_FAULTS ? [`…and ${fresh.length - MAX_FAULTS} more like these`] : [])];
 }

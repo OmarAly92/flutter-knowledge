@@ -4,7 +4,7 @@ import { address } from './app-requests.mjs';
 import { dart } from './live-app.mjs';
 
 const MAX_ANSWERS = 5;
-const STEP = /^fake\s+(?:(get|post|put|patch|delete|head)\s+)?(\S+?):(?:\s+(.*))?$/is;
+const STEP = /^fake\s+(?:(get|post|put|patch|delete|head)(?:\s+|(?=:)))?(\S*?):(?:\s+(.*))?$/is;
 const ONE_PART = /^(?:\*|:\w+|\{\w+\})$/;
 const FORM =
   '`fake /trips: <reply>`, with `loading`, `empty`, `offline`, a status such as `500`, or a status and a body such as `422 {"message": "Full"}` as the reply';
@@ -127,12 +127,12 @@ const INSTALL = (clients) => `() {
 }()`;
 
 function parse(step) {
-  const [, method = '', target, reply = ''] = STEP.exec(step) ?? [];
-  return target && { method: method.toUpperCase(), target, reply: reply.trim() };
+  const [, method = '', target = '', reply = ''] = STEP.exec(step) ?? [];
+  return (method || target) && { method: method.toUpperCase(), target: target || '/', reply: reply.trim() };
 }
 
 function requestOf(step) {
-  const { method, target } = parse(step) ?? {};
+  const { method, target } = parse(step);
   return target && `${method} ${target}`;
 }
 
@@ -141,9 +141,10 @@ function readTarget(target, method) {
   const parts = path.split('/').filter(Boolean);
   const literal = (text) => text.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '[^/]*');
   const pattern = parts.map((part) => (ONE_PART.test(part) ? '[^/]+' : literal(part)));
-  const rest = /[^/]\*$/.test(path) || !['', 'GET', 'HEAD'].includes(method) ? '(?:/.*)?' : '';
+  const below = path.endsWith('/') ? '/.*' : '';
+  const rest = /[^/]\*$/.test(path) || !['', 'GET', 'HEAD'].includes(method) ? '(?:/.*)?' : below;
   const wanted = [...new URLSearchParams(query)].filter((pair) => !pair.includes('*'));
-  return { path: `/${pattern.join('/')}${rest}/?$`, query: Object.fromEntries(wanted) };
+  return { path: `${pattern.map((part) => `/${part}`).join('')}${rest}/?$`, query: Object.fromEntries(wanted) };
 }
 
 function readReply(reply) {
@@ -191,6 +192,7 @@ export class AppFakes {
   #state;
   #library;
   #fakes = [];
+  #set = new Map();
 
   constructor(live, app) {
     this.#live = live;
@@ -203,16 +205,20 @@ export class AppFakes {
   }
 
   async set(step, known) {
-    const { method, target, reply } = parse(step) ?? {};
+    const { method, target, reply } = parse(step);
     if (!target) throw new Error(`write it as ${FORM}.`);
     const fake = { id: this.#fakes.length, step, known, method, ...readTarget(target, method), ...readReply(reply) };
     if (!(await this.start())) throw new Error('the app has made no `dio` client yet. Open a screen that sends a request first.');
-    await this.#put(`${method} ${target}`, JSON.stringify(fake));
+    await this.#put(`${method} ${target}`, fake);
     this.#fakes.push(fake);
   }
 
-  async clear(step) {
-    await this.#put(requestOf(step), '');
+  current(step) {
+    return this.#set.get(requestOf(step));
+  }
+
+  async clear(step, earlier) {
+    await this.#put(requestOf(step), earlier);
   }
 
   async latest() {
@@ -248,8 +254,9 @@ export class AppFakes {
     return JSON.parse(await this.#live.repeat(this.#app, `() { return '[\${state['told'].join(',')}]'; }()`, this.#place()));
   }
 
-  #put(request, fake) {
-    return this.#do(`state['set'](${dart(request)}, ${dart(fake)}); return ''`);
+  async #put(request, fake) {
+    await this.#do(`state['set'](${dart(request)}, ${dart(fake ? JSON.stringify(fake) : '')}); return ''`);
+    this.#set.set(request, fake);
   }
 
   #do(action) {

@@ -10,7 +10,8 @@ const CORE_WIDGETS = 'lib/core/widgets/';
 const APP_WIDGET = /^(?:Material|Cupertino|Widgets)App\b/;
 const SPACER = /^(?:SizedBox|Spacer|\w*Space|Gap)\b/;
 const SOURCE = /((?:file:\/\/|package:)[^\s()]+?\.dart):(\d+):(\d+)/;
-const RESTART_FILE = /^lib\/main\w*\.dart$|injection\.dart$|^assets\/translations\//;
+const RESTART_FILE = /^lib\/main\w*\.dart$|injection\.dart$/;
+const TEXT_FILE = /^assets\/translations\//;
 const FACTS = new Set(['constraints', 'size']);
 const EVALUATE_IN = 'package:flutter/src/widgets/editable_text.dart';
 const GROUP = 'flutter-knowledge';
@@ -28,6 +29,26 @@ const BUNDLED = `() {
   AssetManifest.loadFromAssetBundle(rootBundle)
       .then((manifest) => rootBundle.loadString('FontManifest.json').then((fonts) => done.add([...manifest.listAssets(), fonts].join('\\n'))))
       .then((_) {}, onError: (Object error) => done.add('$error'));
+  return done;
+}()`;
+const NEW_TEXTS = `() {
+  final done = <Object>[];
+  dynamic store;
+  dynamic shown;
+  void visit(Element element) {
+    final state = element is StatefulElement ? element.state : null;
+    final kind = state.runtimeType.toString();
+    if (kind == '_EasyLocalizationState') store = state;
+    if (kind == '_LocalizationsState') shown = state;
+    if (shown == null) element.visitChildren(visit);
+  }
+  visit(WidgetsBinding.instance.rootElement!);
+  Future<void>.value()
+      .then((_) => store.localizationController.loadTranslations())
+      .then((_) => shown.load(shown.locale))
+      .then((_) => Future<void>.delayed(const Duration(milliseconds: 100)))
+      .then((_) => WidgetsBinding.instance.reassembleApplication())
+      .then((_) => done.add('shown'), onError: (Object error) => done.add('$error'));
   return done;
 }()`;
 const MAX_ERRORS = 5;
@@ -207,7 +228,7 @@ export class LiveApp {
     const removeStandIns = standIns(this.#root, gone);
     try {
       const kept = restart || changed.some((file) => RESTART_FILE.test(file)) || (await this.#keepsDrawing(app, assets));
-      if (!kept && (await this.#update(app, 'hot_reload', assets))) return { done: true, restarted: false };
+      if (!kept && (await this.#update(app, 'hot_reload', assets)) && (await this.#showsTexts(app, assets))) return { done: true, restarted: false };
       if (await this.#update(app, 'hot_restart', assets)) return { done: true, restarted: true };
       const reasons = await compileErrors(this.#root);
       return { broken: reasons, done: reasons.length === 0 && (await this.#update(app, 'hot_restart', assets)), restarted: true };
@@ -229,6 +250,12 @@ export class LiveApp {
   async #keepsDrawing(app, assets) {
     const drawings = assets.filter((file) => file.endsWith('.svg'));
     return drawings.length > 0 && (await this.#bundled(app)).some((file) => drawings.includes(file));
+  }
+
+  async #showsTexts(app, assets) {
+    if (!assets.some((file) => TEXT_FILE.test(file))) return true;
+    const shown = await this.#later(app, NEW_TEXTS).catch(() => null);
+    return shown?.valueAsString === 'shown';
   }
 
   #lastReload(app) {

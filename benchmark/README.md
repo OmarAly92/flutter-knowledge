@@ -443,6 +443,57 @@ The runs also showed faults that cost steps, minutes or pixels, now fixed:
 - **Things the layout left out:** dashed borders, a second font, a blur, an ellipsis and what `::before` and `::after` draw. Three of nine builds drew a dashed ring solid, or not at all.
 - **Pull to refresh:** the `states` step stopped at the empty list, because the row it had pulled was gone.
 
+### Strict about the code, free in the way to it (2026-12-25)
+
+The skills told agents the order of their work as firmly as the rules for the code: what to check, in which order and how often. A rule for the code is right for every agent. An order of steps fits the agents it was written for and can hold back a better one. The map, the workflows and the design steps now say what has to be true at the end and what each tool saves, and leave the way to the agent. "Strict" is the version the section above ends with. The plan and the condition for keeping the change were written before the first run: as many requests solved, pixels no more than 0.1 points worse, and no more messages, calls or seconds over all.
+
+**Routine work.** Seven requests about a small running app: a lagging name field, text cut off on a small phone, two new lines from the server's reply, a list redesigned from HTML, pull to refresh, another word on a button in both languages, a renamed widget. Sonnet 5.6 did each of them twice per version, and four of them a third time on the final text. Opus 5.6 did four of them once, to see what a stronger model makes of the freedom. All 44 runs did what was asked:
+
+| Mean per request | Sonnet, strict | Sonnet, free | Opus, strict | Opus, free |
+|---|---|---|---|---|
+| Seconds | 65 | 59 | 425 | 357 |
+| Messages | 7.8 | 7.6 | 17.5 | 14.0 |
+| Tool calls | 11.1 | 9.8 | 39.2 | 33.5 |
+| Tokens read from the cache | 651k | 616k | 3,539k | 2,176k |
+
+For Sonnet the two are close to the same (p = 0.16 for the calls, above 0.2 for the rest): the freedom takes nothing from it and saves it little. Opus was faster in each of its four pairs, which four pairs can show at best with p = 0.125, and most of all in the redesign: 744 against 925 seconds and 25 against 41 messages, both at 0.00 % of the pixels.
+
+**The whole flow of six screens**, as in the section above. Two pairs on Sonnet 5.6, both builds of a pair started at the same moment:
+
+| Mean per build | strict | free |
+|---|---|---|
+| Messages | 29 (32, 26) | 22.5 (23, 22) |
+| Tool calls | 43.5 | 33.5 |
+| Cost | $2.59 | $2.06 |
+| Output tokens | 115k | 89k |
+| Minutes | 14.4 (17.8, 11.1) | 11.3 (11.6, 11.0) |
+| Pixels that differ from the HTML | 0.23 % | 0.25 % |
+| The same, worst of the six screens | 0.42 % | 0.49 % |
+| Points for use | 99.6 | 99.3 |
+| Builds with a rule break | 0 of 2 | 0 of 2 |
+
+Two of the 17.8 minutes are a command that waited for input, which the plugin's hook refuses in a real session, and the simulators of another project slowed that build further, so the second pair says more about the time: the same. The free builds walked through the app 9 times instead of 13, in 124 steps instead of 142, and wrote less. Two pairs can't show more than a direction.
+
+**What the freedom lost at first.** Two things, both found by reading the results and not by a score:
+
+- The first free redesign let words split with the text twice as large. The strict text finds them, because it asks for a test of every size. That demand did not come back: `fit` now names what breaks at that size, in each language and further down the screen too, and the next two free redesigns had it right without a test file.
+- With pull to refresh, a trip archived while the list was refreshing came back with the older reply in 2 of the 4 free runs. Both agents saw it, told the user and left it. In the strict and earlier versions 1 of 10 runs had it. This is a rule about the code, and it was an abstract one. It now names the case and says that it belongs to the change that adds the refresh: 6 of 6 further runs kept the trip away.
+
+**Which tool for which problem.** Twenty problems the way a user writes them, such as "the Pay button does nothing" or "what does GET /wallet return", with the question which call comes first: 20 of 20 right in both versions.
+
+**Only the tests a change can reach.** The final check ran every test after each small change. It now runs the test files that import a changed file, directly or through others, and all of them when it can't tell. To see whether it leaves out one that matters, 36 files of a real project were broken in three rounds: 37 of the 489 chosen tests failed, and none of the 1,075 left out. The chosen third of the test files took 21 to 29 seconds, the rest 94.
+
+**The user's own data.** 13 of the 47 builds of all versions so far emptied a list the user had on the server, to see whether its button works. The rule said to delete only what one created oneself, and a list that is emptied whole is no such entry. It names that case now, with the way round it: `fake DELETE /: {}` answers the request before the tap. One agent wrote exactly that while the tool still read `/` as a path of its own, and the real request went out. It stands for every request of the method now, and a `fake` set before a `states` step answers again after it, which had let one real `POST` through.
+
+**Where a walk through the app stops.** Of the 1,117 walks in the runs recorded until then 236 stopped early, three quarters of them at a text that was not there, often one guessed before the screen was open. Four causes were the tool's, and are gone:
+
+- A control named with the word it is printed with, such as `tap icon Settings`.
+- A path that ends with a slash, `/trips/` for `/trips/7`.
+- `tap Clear all #2` for the button of a sheet, while the page behind it shows the same text.
+- A new translation. It restarted the app, which was then back on its first screen, so the way had to be sent again. The app now reads its texts again and stays where it is.
+
+Fourteen more runs asked for one thing, a question before a button empties a list: eight before the last two of these fixes and six after. None of the six lost a walk to them, and they took 9.3 messages instead of 10.5. With so few runs that is no proof.
+
 ### Description discovery: scoped Codex comparison
 
 The pre-change working-tree catalog and shortened catalog were tested on the

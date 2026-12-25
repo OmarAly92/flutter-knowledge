@@ -5,7 +5,7 @@ description: Use when explicitly asked to write, add or update Flutter unit test
 
 # Flutter tests
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
+The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 Write tests only when the user explicitly asks for them, never as a side effect of scaffolding a feature.
 

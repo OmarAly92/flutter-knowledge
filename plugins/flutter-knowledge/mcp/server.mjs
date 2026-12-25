@@ -7,7 +7,7 @@ import { AppErrors } from './app-errors.mjs';
 import { AppFakes } from './app-fakes.mjs';
 import { AppRebuilds } from './app-rebuilds.mjs';
 import { AppRequests } from './app-requests.mjs';
-import { screenLines, screenOf } from './app-screen.mjs';
+import { faultLines, screenLines, screenOf } from './app-screen.mjs';
 import { AT_START, AppSteps } from './app-steps.mjs';
 import { DartServer } from './dart-server.mjs';
 import { LiveApp, errorLines, markTold } from './live-app.mjs';
@@ -58,7 +58,7 @@ const TOOLS = [
         type: 'array',
         items: { type: 'string' },
         description:
-          'In order, such as ["reopen", "tap Trips", "look", "enter Phone: 0100", "tap Save", "look", "fit"] (`reopen` is the first screen), or none to only read the screen. Also `fit 2` with the text twice as large, `scroll down`, `swipe left <text>`, `hold <text>`, `submit`, `back`, `tap Save #2`, `tap 120,300` in the picture. ' +
+          'In order, such as ["reopen", "tap Trips", "look", "enter Phone: 0100", "tap Save", "look", "fit"] (`reopen` is the first screen), or none to only read the screen. Also `scroll down`, `swipe left <text>`, `hold <text>`, `submit`, `back`, `tap Save #2`, `tap 120,300` in the picture. ' +
           '`states /trips: tap Trips` answers that request with made-up replies that only show the UI: name the step that sends it, several joined with `then`, or `reopen` for the first screen. ' +
           '`fake /trips: 422 {"message":"Full"}` answers it with your own reply until the call ends. ' +
           '`match design/reference/trips.png` gives the pixels that differ and each text that is off; add `47/34` for other top and bottom insets.',
@@ -258,7 +258,8 @@ async function driveApp({ steps = [], picture, rebuilds, device }) {
     for await (const part of driver.run(given)) {
       await reported.mark(part.screen.at);
       const shown = picture && !part.compared && (await screenPicture(app));
-      parts.push({ ...part, before: parts.findLast(({ aside }) => !aside)?.screen ?? start, picture: shown?.data !== drawn && shown });
+      const faults = part.faultsOnly && faultLines(part.screen.items, screenLines(parts.at(-1).screen, true));
+      parts.push({ ...part, faults, before: parts.findLast(({ aside }) => !aside)?.screen ?? start, picture: shown?.data !== drawn && shown });
       drawn = shown?.data ?? drawn;
     }
     faked = await fakes.report(await requests.since());
@@ -272,6 +273,7 @@ async function driveApp({ steps = [], picture, rebuilds, device }) {
   }
   const found = await reported.found();
   parts.forEach((part, index) => Object.assign(part, { errors: found[index] }));
+  for (const part of parts.filter(({ faults, errors }) => faults?.length === 0 && errors.length === 0)) part.picture = undefined;
   const logged = await live.loggedErrors(app, start.at);
   const sent = await requests.since();
   const errors = found.flat();
@@ -304,7 +306,8 @@ function screenReport(part, driven) {
 }
 
 function partReport(part, first) {
-  const { title, problem, before, screen, aside, verdict } = part;
+  const { title, problem, before, screen, aside, verdict, faults } = part;
+  if (faults) return faults.length > 0 ? list(`${title}, also:`, faults) : `${title}: nothing else is cut off or split.`;
   if (verdict) return part.lines.length > 0 ? list(`${title}: ${verdict}:`, part.lines) : `${title}: ${verdict}.`;
   const lines = screenLines(screen, aside);
   if (problem) return list('On the screen now:', lines);

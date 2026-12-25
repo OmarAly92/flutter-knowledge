@@ -88,7 +88,8 @@ else:
             picture = {'elements': [{'kind': 'PlainInstance', 'id': 'objects/bytes'}]}
             drawn = app.get('png') or (base64.b64encode(app['screens'][0].encode()).decode() if 'screens' in app else '')
             assets = {'elements': [{'kind': 'String', 'valueAsString': '\n'.join(app.get('manifest', app.get('bundle', [])))}]}
-            return {'objects/assets': assets, 'objects/picture': picture, 'objects/bytes': {'bytes': drawn}, 'libraries/dio': {'classes': [{'name': 'BaseOptions', 'id': 'classes/1'}, {'name': 'Dio', 'id': 'classes/2'}]}}[given['objectId']]
+            texts = {'elements': [{'kind': 'String', 'valueAsString': app.get('texts', 'shown')}]}
+            return {'objects/assets': assets, 'objects/texts': texts, 'objects/picture': picture, 'objects/bytes': {'bytes': drawn}, 'libraries/dio': {'classes': [{'name': 'BaseOptions', 'id': 'classes/1'}, {'name': 'Dio', 'id': 'classes/2'}]}}[given['objectId']]
         if method == 'getInstances':
             assert given == {'objectId': 'classes/2', 'limit': 20, 'includeSubclasses': True, 'includeImplementers': True}
             return {'instances': [{'id': client} for client in app['clients']]}
@@ -136,6 +137,9 @@ else:
         if given['targetId'] == 'libraries/media':
             log('text size', code.split('TextScaler.linear(')[1].split(')')[0])
             return {'type': '@Instance', 'id': 'objects/media'}
+        if '_EasyLocalizationState' in code and 'supportedLocales' not in code:
+            log('new texts')
+            return {'type': '@Instance', 'id': 'objects/texts'}
         if 'supportedLocales' in code:
             log('fit', given['targetId'], '_locale = locale' in code)
             return {'type': '@Instance', 'id': 'objects/languages'}
@@ -160,9 +164,9 @@ else:
             return answer
         if 'toByteData' in code:
             return {'type': '@Instance', 'id': 'objects/picture'}
-        fits = next((name for part, name in (('ViewConfiguration', 'small'), (' state();', 'own size'), ("state['speak'](0)", 'speak'), ("state['stop']()", 'own language')) if part in code), None)
+        fits = next((name for part, name in (('ViewConfiguration', 'small'), ('Timer.run(state)', 'larger'), (' state();', 'own size'), ("state['speak'](0)", 'speak'), ("state['stop']()", 'own language')) if part in code), None)
         if fits:
-            assert given['scope'] == {'small': {'media': 'objects/media'}, 'own size': {'state': 'objects/small'}}.get(fits, {'state': 'objects/languages'})
+            assert given['scope'] == {'small': {'media': 'objects/media'}, 'larger': {'state': 'objects/media'}, 'own size': {'state': 'objects/small'}}.get(fits, {'state': 'objects/languages'})
             log('fit', fits)
             app['screens'].pop(0)
             return {'type': '@Instance', 'id': 'objects/small'} if fits == 'small' else answer
@@ -366,11 +370,11 @@ class RunningAppCase(unittest.TestCase):
         return answer['content'][0]['text']
 
 
-    def logged(self, kind):
+    def logged(self, *kinds):
         log = self.fake / 'calls.log'
         found = [json.loads(line) for line in log.read_text().splitlines()]
         log.unlink()
-        return [call[1:] for call in found if call[0] == kind]
+        return [call[1:] for call in found if call[0] in kinds]
 
     def steps(self):
         return [code for code, in self.logged('step')]
@@ -462,11 +466,19 @@ class ServerTests(RunningAppCase):
         self.assertEqual(self.calls('step'), [])
 
     def test_restarts_when_a_reload_does_not_apply_the_change(self):
-        for path in ('assets/translations/en.json', 'lib/app_injection.dart'):
-            with self.subTest(path=path):
-                self.write(path, 'changed\n')
-                self.assertIn('this restarted the app. No runtime errors.', self.ask('hot_reload'))
-                self.assertEqual(self.calls('hot_reload', 'hot_restart'), ['hot_restart'])
+        self.write('lib/app_injection.dart', 'changed\n')
+        self.assertIn('this restarted the app. No runtime errors.', self.ask('hot_reload'))
+        self.assertEqual(self.calls('hot_reload', 'hot_restart'), ['hot_restart'])
+
+    def test_new_texts_need_a_restart_only_when_the_app_cannot_load_them(self):
+        for texts, answer, calls in (('shown', 'Hot reloaded the app. No runtime errors.', ['hot_reload', 'new texts']),
+                                     ('NoSuchMethodError', 'A hot reload could not apply this change, so this restarted the app. No runtime errors.', ['hot_reload', 'new texts', 'hot_restart'])):
+            with self.subTest(texts=texts):
+                self.write('assets/translations/en.json', '{"new": "New"}\n')
+                self.update(texts=texts)
+                self.calls()
+                self.assertEqual(self.ask('hot_reload'), answer)
+                self.assertEqual(self.calls('hot_reload', 'hot_restart', 'new texts'), calls)
                 self.age_files()
 
     def bundle(self, *others):
@@ -615,6 +627,31 @@ class ServerTests(RunningAppCase):
         self.assertIn('Step 1, `tap City Maadi`: nothing on the screen has that text.', self.ask('drive_app', {'steps': ['tap City Maadi']}))
         self.assertIn('Step 1, `tap \u00b7`: nothing on the screen has that text.', self.ask('drive_app', {'steps': ['tap \u00b7']}))
 
+    def test_understands_a_control_named_as_the_answer_prints_it(self):
+        first = screen(('text', 'Trips'), ('icon', 'Profile settings', 'button', '30', '40'), ('field', 'Name', '', '30', '80'))
+        for step, used in (('tap icon "Profile settings"', ''), ('tap icon Settings', '`tap icon Settings` used "Profile settings".\n')):
+            with self.subTest(step=step):
+                self.update(screens=[first, screen(('text', 'Profile'))])
+                self.assertEqual(self.ask('drive_app', {'steps': [step]}), f'{used}On the screen now:\n- "Profile"\nNo new runtime errors.')
+                self.assertIn('position: Offset(30, 40)', self.steps()[0])
+        self.update(screens=[first, screen(('text', 'Saved'))])
+        self.assertIn('- "Saved"', self.ask('drive_app', {'steps': ['enter field "Name": Mona']}))
+        self.assertIn('"Mona"', self.steps()[0])
+        self.update(screens=[screen(('text', 'Icon size', 'button', '30', '40'), ('text', 'Size', 'button', '30', '80')), first])
+        self.ask('drive_app', {'steps': ['tap icon size']})
+        self.assertIn('position: Offset(30, 40)', self.steps()[0])
+
+    def test_counts_a_covered_control_too(self):
+        page, sheet = ('text', 'Clear all', 'button', '30', '40', 'covered'), ('text', 'Clear all', 'button', '30', '90')
+        asked = screen(('text', 'Trips', '', '1', '1', 'covered'), page, ('text', 'Clear your trips?'), sheet, behind='2')
+        self.update(screens=[asked, screen(('text', 'No trips'))])
+        self.assertIn('- "No trips"', self.ask('drive_app', {'steps': ['tap Clear all #2']}))
+        self.assertIn('position: Offset(30, 90)', self.steps()[0])
+        for step, why in (('tap Clear all #3', 'only one thing matches `Clear all`.'), ('tap Clear none #2', 'nothing on the screen has that text.')):
+            with self.subTest(step=step):
+                self.update(screens=[asked])
+                self.assertEqual(self.ask('drive_app', {'steps': [step]}).splitlines()[0], f'Step 1, `{step}`: {why}')
+
     def test_closes_a_snackbar_that_covers_what_it_taps(self):
         covered, free = [screen(('text', 'Next ride', 'button', '30', '700', place), *more) for place, more in (('covered', [('text', 'We will tell you')]), ('', []))]
         self.update(screens=[covered, covered, free, screen(('text', 'Rides'))], message='We will tell you')
@@ -656,7 +693,7 @@ class ServerTests(RunningAppCase):
         self.assertEqual(self.calls('hot_reload', 'hot_restart', 'step'), ['hot_reload', 'step'])
         self.ask('drive_app')
         self.assertEqual(self.calls('hot_reload', 'hot_restart'), [])
-        self.write('assets/translations/en.json', 'changed\n')
+        self.write('lib/app_injection.dart', 'changed\n')
         self.assertEqual(self.ask('drive_app').splitlines()[:2], ['A hot reload could not apply this change, so this restarted the app. No runtime errors.', 'On the screen now:'])
 
     def test_look_returns_every_screen_of_a_walk(self):
@@ -688,26 +725,37 @@ class ServerTests(RunningAppCase):
         items = [('text', f'Row {number}') for number in range(5)]
         home, details = screen(('text', 'Home'), *items), screen(('text', 'Details'))
         small = screen(('text', 'Home', 'cut off'), *items[:4], ('text', 'Row 4', '', '1', '1', 'covered'))
+        larger = screen(('text', 'Home', 'cut off'), ('text', 'Row 0', 'button,splits Row'), items[1], ('text', 'Row 2', 'splits Row', '1', '700', 'off'), ('text', 'Row 3', 'cut off', '1', '1', 'covered'))
         arabic = screen(('text', '\u0627\u0644\u0631\u062d\u0644\u0627\u062a'))
+        wide = screen(('text', '\u0627\u0644\u0631\u062d\u0644\u0627\u062a', 'cut off'))
         easy = {'package:easy_localization/src/easy_localization_controller.dart': 'libraries/easy'}
         for libraries, target in ((easy, 'libraries/easy'), ({}, 'libraries/app')):
             with self.subTest(target=target):
-                self.update(screens=[home, small, home, arabic, home, details], languages='ar', libraries=libraries)
+                self.update(screens=[home, small, larger, home, arabic, wide, arabic, home, details], languages='ar', libraries=libraries)
                 self.assertEqual(self.ask('drive_app', {'steps': ['look', 'fit', 'tap Home']}).splitlines(), [
                     'At the start:', '- "Home"', *[f'- "Row {number}"' for number in range(5)],
                     'On a 320x568 phone with text at 1.3:', '- "Home", cut off', *[f'- "Row {number}"' for number in range(4)], '- Hidden behind something else: "Row 4"',
-                    'In `ar`:', '- "\u0627\u0644\u0631\u062d\u0644\u0627\u062a"', 'After `tap Home`:', '- "Details"', 'No new runtime errors.'])
-                self.assertEqual(self.logged('fit'), [['small'], ['own size'], [target, target == 'libraries/easy'], ['speak'], ['own language']])
+                    'With text at 2, also:', '- "Row 0", button, splits Row', '- "Row 2", splits Row, out of view',
+                    'In `ar`:', '- "\u0627\u0644\u0631\u062d\u0644\u0627\u062a"',
+                    'In `ar` on a 320x568 phone with text at 2, also:', '- "\u0627\u0644\u0631\u062d\u0644\u0627\u062a", cut off', 'After `tap Home`:', '- "Details"', 'No new runtime errors.'])
+                self.assertEqual(self.logged('text size', 'fit'), [['1.3'], ['small'], ['2'], ['larger'], ['own size'], [target, target == 'libraries/easy'], ['speak'], ['2'], ['small'], ['own size'], ['own language']])
         moved = screen(('text', 'Home', '', '1', '1'), *items)
-        self.update(screens=[home, moved, home], languages='')
-        self.assertIn('On a 320x568 phone with text at 1.3: the same texts and controls.', self.ask('drive_app', {'steps': ['look', 'fit']}))
-        self.assertEqual(self.logged('fit'), [['small'], ['own size'], ['libraries/app', False]])
-        self.update(screens=[home, small, home])
+        self.update(screens=[home, moved, moved, home], languages='')
+        answer = self.ask('drive_app', {'steps': ['look', 'fit']})
+        self.assertIn('On a 320x568 phone with text at 1.3: the same texts and controls.\nWith text at 2: nothing else is cut off or split.\n', answer)
+        self.assertEqual(self.logged('fit'), [['small'], ['larger'], ['own size'], ['libraries/app', False]])
+        self.update(screens=[home, small, small, home])
         self.assertIn('Now: the screen looks the same as before.', self.ask('drive_app', {'steps': ['look', 'fit', 'look']}))
-        self.assertEqual(self.logged('fit')[:2], [['small'], ['own size']])
+        self.assertEqual(self.logged('fit')[:3], [['small'], ['larger'], ['own size']])
         self.update(screens=[home, moved, home])
-        self.assertIn('On a 320x568 phone with text at 2: the same texts and controls.', self.ask('drive_app', {'steps': ['look', 'fit 2']}))
-        self.assertEqual(self.logged('text size'), [['2']])
+        self.assertIn('On a 320x568 phone with text at 2.5: the same texts and controls.', self.ask('drive_app', {'steps': ['look', 'fit 2.5']}))
+        self.assertEqual(self.logged('text size'), [['2.5']])
+        for wrong, pictures in ((False, 2), (True, 3)):
+            with self.subTest(wrong=wrong):
+                self.update(screens=[home, moved, larger if wrong else moved, home], languages='')
+                answer, = self.talk({'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': ['look', 'fit'], 'picture': True}}})
+                self.assertEqual([part['type'] for part in answer['content']].count('image'), pictures)
+        self.logged('fit')
         self.update(screens=[home, 'gone', home])
         self.assertIn('the app went away', self.ask('drive_app', {'steps': ['fit']}))
         self.assertEqual(self.logged('fit'), [['small'], ['own size']])
@@ -972,9 +1020,10 @@ class ServerTests(RunningAppCase):
         targets = {
             '/trips': (['/trips', '/v1/trips/', '/trips/1/trips'], ['/trips/1', '/mytrips']),
             'https://api.example.invalid/v1/trips/:id/book': (['/v1/trips/7/book'], ['/v1/trips/book', '/v1/trips/7/8/book', '/trips/7/book']),
-            'trips/{id}': (['/trips/7'], ['/trips']), '/trips/*/a.b': (['/x/trips/7/a.b'], ['/trips/7/a-b']), '/': (['/', '/trips/'], ['/trips']),
+            'trips/{id}': (['/trips/7'], ['/trips']), '/trips/*/a.b': (['/x/trips/7/a.b'], ['/trips/7/a-b']), '/': (['/', '/trips/', '/trips', '/v1/trips/7'], []),
             '/trips*': (['/trips', '/trips/7', '/v1/trips/7/book', '/trips-old'], ['/mytrips']), '/trips?*': (['/trips'], ['/trips/7', '/trips-old']),
             '/trips$': (['/trips', '/v1/trips/'], ['/trips/7', '/trips/count']),
+            '/trips/': (['/trips/', '/trips/7', '/v1/trips/7/book'], ['/trips', '/mytrips/7']),
         }
         self.with_dio(screen(('text', 'My trips')))
         self.ask('drive_app', {'steps': [f'fake {target}: 204' for target in targets] + ['FAKE post /trips?page=2&sort=a%20b: 422 Not now', 'fake /trips: [1]']})
@@ -988,10 +1037,32 @@ class ServerTests(RunningAppCase):
         self.assertEqual((posted['status'], posted['type'], posted['body']), (422, 'text/plain', 'Not now'))
         self.assertEqual((listed['status'], listed['type'], listed['body']), (200, 'application/json', '[1]'))
 
+    def test_a_fake_without_a_path_holds_every_request_of_its_method(self):
+        self.with_dio(screen(('text', 'My trips')))
+        self.ask('drive_app', {'steps': ['fake DELETE /: {}', 'fake delete: {}', 'fake POST /*: {}']})
+        for (request, fake), method in zip(self.fakes(), ('DELETE', 'DELETE', 'POST')):
+            with self.subTest(request=request):
+                self.assertEqual((fake['method'], fake['body']), (method, '{}'))
+                self.assertTrue(all(re.search(fake['path'], path) for path in ('/trips', '/v1/trips/7', '/v1/recent/')))
+
+    def test_an_earlier_fake_answers_again_after_the_states(self):
+        form, saving, failed, offline = [screen(('text', 'Save'), ('text', status)) for status in ('New trip', 'Saving', 'Try later', 'No network')]
+        uri = 'https://api.example.invalid/trips'
+        self.with_dio(form, form, saving, failed, form, offline, told=[[number, 'POST', uri, 0] for number in (1, 2, 3)])
+        self.ask('drive_app', {'steps': ['fake POST /trips: {"id": 9}', 'states POST /trips: tap Save', 'fake /seats: 500']})
+        found = [(request, fake.get('id'), fake.get('kind')) for request, fake in self.fakes()]
+        self.assertEqual(found, [('POST /trips', 0, 'reply'), ('POST /trips', 1, 'loading'), ('POST /trips', 2, 'reply'), ('POST /trips', 3, 'offline'), ('POST /trips', 0, 'reply'), (' /seats', 4, 'reply')])
+        trips, loading, empty, failed, offline = [screen(('text', 'My trips'), ('text', status)) for status in ('Cairo', 'One moment', 'No trips', 'Try later', 'No network')]
+        self.with_dio(trips, trips, loading, empty, trips, failed, trips, offline, trips, told=[[number, 'GET', uri, 1] for number in (1, 2, 3, 4)])
+        answer = self.ask('drive_app', {'steps': ['fake /trips: [1]', 'states /trips: tap My trips']})
+        self.assertEqual([request for request, fake in self.fakes() if fake.get('id') == 0], [' /trips', ' /trips'])
+        self.assertIn('`/trips`, with the fake before it', answer)
+        self.assertNotIn('without a fake', answer)
+
     def test_a_fake_that_cannot_be_used_says_why_and_leaves_nothing_behind(self):
         shown = screen(('text', 'My trips'))
         form = 'write it as `fake /trips: <reply>`, with `loading`, `empty`, `offline`, a status such as `500`'
-        reasons = {'fake /trips': form, 'fake /trips:': form, 'fake /trips: 5000': form, 'fake /trips: broken': form, 'fake /trips: 500 {"message"': 'its body is not valid JSON: '}
+        reasons = {'fake /trips': form, 'fake /trips:': form, 'fake : 500': form, 'fake /trips: 5000': form, 'fake /trips: broken': form, 'fake /trips: 500 {"message"': 'its body is not valid JSON: '}
         self.with_dio(shown)
         answers = self.talk(*({'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': [step, 'tap My trips']}}} for step in reasons))
         for (step, why), answer in zip(reasons.items(), answers):
@@ -1577,8 +1648,13 @@ class ReloadHookTests(RunningAppCase):
 
     def test_a_restart_is_told_to_the_user_and_not_to_the_agent(self):
         self.write('assets/translations/en.json', '{"a": "b"}\n')
+        self.assertIsNone(self.finish_turn())
+        self.assertEqual(self.calls(), ['daemons', 'dtd', 'hot_reload', 'new texts'])
+        self.age_files()
+        self.write('assets/translations/en.json', '{"a": "c"}\n')
+        self.update(texts='NoSuchMethodError')
         self.assertEqual(self.finish_turn(), {'systemMessage': 'Hot restarted the running app, because a hot reload does not apply this change.'})
-        self.assertEqual(self.calls(), ['daemons', 'dtd', 'hot_restart'])
+        self.assertEqual(self.calls(), ['daemons', 'dtd', 'hot_reload', 'new texts', 'hot_restart'])
 
     def test_an_error_the_app_always_starts_with_is_not_news_after_a_restart(self):
         always = self.error('MissingPluginException(No implementation found)')

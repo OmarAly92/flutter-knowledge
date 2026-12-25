@@ -23,6 +23,12 @@ the mini skills and helpers load on demand through those descriptions, the
 `flutter-knowledge` map or an explicit `/<skill-name>` request. Description-based
 selection depends on the host and agent; it does not guarantee invocation.
 
+**The code is fixed, the way to it is free.** The conventions decide how the code is
+written: architecture, names, placement and style. How the agent gets there is up to it.
+The tools and routes are written as the shortest way found so far, each with what it
+saves, and what is asked for is a result: the agent saw it work, it matches its design,
+and the project's checks pass. An agent that knows a better way can take it.
+
 The configured Claude Code and Codex `SessionStart` hooks check for
 `pubspec.yaml`, also when you open the top of a repository with one app in a folder below,
 and inject the map and hard rules, with the layout of your project: its
@@ -42,7 +48,7 @@ In Claude Code, Codex and OpenCode the plugin also connects a small MCP server n
 | Tool | What the agent gets |
 | --- | --- |
 | `hot_reload`, `hot_restart` | Your running app with the new code, the runtime errors that follow, and what analysis and the conventions find in the changed files |
-| `drive_app` | The running app with the new code after a whole flow of taps, texts and scrolls in one call: what each screen shows, new errors, what analysis and the conventions find in the changed files, the requests it sent and, on request, pictures and the widgets that were rebuilt. One kind of step shows a screen on a small phone with large text and in the app's other languages. Another compares it with the picture of its design and names each text that is off. Another shows it in every state, loading, empty, failed and offline, by answering its `dio` request with made-up replies |
+| `drive_app` | The running app with the new code after a whole flow of taps, texts and scrolls in one call: what each screen shows, new errors, what analysis and the conventions find in the changed files, the requests it sent and, on request, pictures and the widgets that were rebuilt. One kind of step shows a screen on a small phone with large text and in the app's other languages, and names what breaks with the text twice as large. Another compares it with the picture of its design and names each text that is off. Another shows it in every state, loading, empty, failed and offline, by answering its `dio` request with made-up replies |
 | `get_runtime_errors` | Exceptions, overflows and logged errors in the running app, one line each with file and line |
 | `http_requests` | What the running app sent and what the server answered, with passwords, tokens and other secrets hidden, and the reply to a GET that no screen sends yet |
 | `widget_inspector` | The widgets on the current screen, with the file and line that creates each |
@@ -198,7 +204,7 @@ categories using the skill package catalog. Existing selections are preserved;
 ambiguous alternatives are reported with unresolved choices. The helper requires
 Python 3.10+ and PyYAML (requirements are bundled with `flutter-init`). Config-only discovery records recommendations without installing packages; explicit empty-starter initialization has the dependency setup described above.
 
-All task skills read the [configuration contract](plugins/flutter-knowledge/skills/flutter-init/references/configuration.md).
+All task skills follow the [configuration contract](plugins/flutter-knowledge/skills/flutter-init/references/configuration.md).
 Source evidence also records shared widget/component locations, custom contract
 entry points and asset declarations without creating a component inventory.
 Package mechanics adapt while naming, layer ownership and other conventions

@@ -20,7 +20,7 @@ Treat a quoted path as one argument. Resolve relative paths from the current pro
 
 If the argument is omitted, use an unambiguous HTML source already supplied in the current request or conversation; otherwise ask for its path. If the supplied path is missing or unreadable, report that exact path and request a correction. For a single-screen HTML file, proceed with implementation. For a multi-screen prototype, use the requested screen/task or established scope; if neither selects a scope, ask which screen to build before implementing the whole prototype.
 
-For implementation, read the [project configuration contract](../flutter-init/references/configuration.md) once per task before package-specific code. These conventions and names stay fixed; only the package mechanics in the examples follow it.
+The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 Natural-language requests use the same route as this command. For an existing screen, follow [natural-language design updates](../flutter-knowledge/references/design-work.md#natural-language-design-updates): resolve its known source, inspect and preserve its logic, modify the existing UI and verify against the updated HTML. The user need not provide a selector, name the specialist skills or repeat a source path that is already unambiguous.
 
@@ -42,7 +42,7 @@ Before repeating source extraction, check the [source/profile cache](../visual-v
 python3 "<skill-directory>/scripts/capture_html.py" <page.html> <more.html> --size 390x844 --out design/reference
 ```
 
-Run it before you open the HTML. `--size` is the design's viewport: 375x812, or the inner size of the device frame the prototype draws. It prints the layout of each page, one line per element, with sizes that already hold the padding and border and with the text styles the browser computed. Then come the fonts, text styles, colors, radii, shadows and gaps of all the pages together: your list for the tokens. It also writes:
+It answers what one would read the HTML for, so start with it. `--size` is the design's viewport: 375x812, or the inner size of the device frame the prototype draws. It prints the layout of each page, one line per element, with sizes that already hold the padding and border and with the text styles the browser computed. Then come the fonts, text styles, colors, radii, shadows and gaps of all the pages together: your list for the tokens. It also writes:
 
 - `<page>.png` and `<page>.json`, the reference picture and its texts, for [`match`](../visual-verification/SKILL.md#the-two-pictures), which gives the app the safe area of that phone: 47 at the top and 34 at the bottom at 390x844;
 - `icons/`, every inline SVG as a file `flutter_svg` can draw;
