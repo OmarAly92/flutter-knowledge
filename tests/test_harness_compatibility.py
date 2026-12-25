@@ -363,7 +363,7 @@ class HarnessRuntimeTests(unittest.TestCase):
     def test_the_map_names_the_checks_of_the_stop_hook_only_where_it_runs(self):
         first = read_json(PLUGIN / 'hooks/hooks.json')['hooks']['SessionStart'][0]['hooks'][0]['command']
         payload = json.dumps({'cwd': str(self.nested)})
-        note = 'hot reloads the app the user is running'
+        note = 'hot reloads the running app'
         self.assertNotIn(note, self.run_session_hook(first, payload, self.plain))
         (self.flutter / '.git').mkdir()
         self.assertIn(note, self.run_session_hook(first, payload, self.plain))

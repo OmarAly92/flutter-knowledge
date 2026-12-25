@@ -40,7 +40,7 @@ CI has no Flutter, so it can't compile Dart. When it prints
 - Keep two kinds of text apart. A rule about the code is absolute. The way of working is
   advice: write what has to be true at the end and what a step saves, not an order to take
   it, so that a better agent can go another way. What an agent may do in the user's name
-  stays absolute too, such as launching the app or trusting a made-up reply.
+  stays absolute too, such as running the app for production or trusting a made-up reply.
 - Leave out closing lists that repeat the body, and capitals for emphasis.
 - If a scan can judge the rule, add the check to
   `flutter-review/scripts/conventions.py`. The review helper reports it, and
@@ -157,6 +157,27 @@ ignores.
   server has it read them again. A restart would close the screen the agent is on, and
   its next walk would stop at the first step. It still comes when the app can't read the
   new texts, as with another localization package.
+- `drive_app` starts the app when none is running. `mcp/app-launch.mjs` keeps
+  `flutter run --machine` as a child, so it has the console, with the errors of a build and
+  of uncaught code, which no running app gives away. It ends the app with `app.stop`, since
+  closing the input or killing the child leaves it open. `mcp/devices.mjs` chooses the
+  simulator and claims it in the temporary folder: two sessions with the same bundle id would
+  otherwise replace each other's app. `mcp/run-config.mjs` reads the run configurations of
+  the IDEs. Code written during a build isn't in the app yet, so the `launch` record dates
+  such an app by the beginning of its build. `flutter run` reads the sources once when it
+  starts and takes what changes until the app is up for known, so no later reload would bring
+  it in. `mcp/live-app.mjs` dates those files anew before the first one and restarts the app.
+- `mcp/app-build.mjs` decides whether the last build still holds. Then `drive_app` opens it
+  with `--use-application-binary` and restarts the app with the current Dart code, which
+  takes about 10 seconds where Xcode takes 30 to 60 on a simulator that was closed. Anything
+  else in the app that is new, such as an asset, a package or native code, means a build. In
+  doubt it has to build: an old build shown as the current one would cost more than the wait.
+- A simulator is busy for up to half a minute after it was opened, and the app waits as long
+  to be installed. One that the tool opened therefore stays open for half an hour after the
+  session. The process that closes it knows by the process of the simulator itself whether it
+  is still the one that the tool opened, and leaves it alone when an app runs on it.
+- No test starts a simulator, so after a change to these four files call `drive_app` in a
+  project with an `ios` folder too.
 - `tests/test_harness_compatibility.py` runs the hooks locally. It doesn't start
   the real harnesses.
 

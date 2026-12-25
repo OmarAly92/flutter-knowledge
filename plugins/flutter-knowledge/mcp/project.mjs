@@ -70,11 +70,20 @@ export function packageConfig(root) {
   }
 }
 
-export function dartCommand(root) {
+function inFlutter(root, ...path) {
   const flutter = packageConfig(root)?.flutterRoot;
-  if (!flutter) return 'dart';
-  const dart = join(fileURLToPath(flutter), 'bin', 'cache', 'dart-sdk', 'bin', WINDOWS ? 'dart.exe' : 'dart');
-  return existsSync(dart) ? dart : 'dart';
+  const file = flutter && join(fileURLToPath(flutter), 'bin', ...path);
+  return file && existsSync(file) ? file : null;
+}
+
+export function dartCommand(root) {
+  return inFlutter(root, 'cache', 'dart-sdk', 'bin', WINDOWS ? 'dart.exe' : 'dart') ?? 'dart';
+}
+
+export function flutterCall(root, args) {
+  const call = [inFlutter(root, WINDOWS ? 'flutter.bat' : 'flutter') ?? 'flutter', ...args];
+  const [command, ...rest] = WINDOWS ? call.map((part) => (/\s/.test(part) ? `"${part}"` : part)) : call;
+  return [command, rest, { cwd: root, shell: WINDOWS }];
 }
 
 export function pathInside(root, file) {
@@ -135,6 +144,24 @@ export function writeRecord(key, record, kind = 'app') {
   try {
     writeFileSync(recordFile(key, kind), JSON.stringify(record), { mode: 0o600 });
   } catch {}
+}
+
+export function claim(key, kind) {
+  const file = recordFile(key, kind);
+  const { pid } = readRecord(key, kind);
+  if (pid === process.pid) return true;
+  if (pid !== undefined && isRunning(pid)) return false;
+  try {
+    rmSync(file, { force: true });
+    writeFileSync(file, JSON.stringify({ pid: process.pid }), { mode: 0o600, flag: 'wx' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function release(key, kind) {
+  if (readRecord(key, kind).pid === process.pid) rmSync(recordFile(key, kind), { force: true });
 }
 
 function isRunning(pid) {

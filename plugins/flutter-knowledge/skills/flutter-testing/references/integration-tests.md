@@ -1,6 +1,6 @@
 # Integration tests
 
-Only when the user asks for them. They run the real app on a device or emulator, so they follow the same run authorization as any app launch.
+Only when the user asks for them. They run the real app on a simulator or emulator, in the place of the one that `drive_app` has open there.
 
 ```
 integration_test/<flow>_test.dart     # one user flow per file

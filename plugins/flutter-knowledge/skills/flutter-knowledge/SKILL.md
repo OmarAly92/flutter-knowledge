@@ -21,7 +21,7 @@ Users describe outcomes; they do not need to know skill names or slash commands.
 
 ## Tools first
 
-The `flutter` MCP tools see what no file shows: the app the user runs, its requests, the code inside packages. One call answers what would otherwise take several searches, a guess or a question to the user.
+The `flutter` MCP tools see what no file shows: the running app, its requests, the code inside packages. One call answers what would otherwise take several searches, a guess or a question to the user.
 
 | When you need | Tool | How |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ The `flutter` MCP tools see what no file shows: the app the user runs, its reque
 | What is wrong on the screen | `get_runtime_errors` | Names the file and line; `details` adds the constraints |
 | What the server really answered, or why a request failed | `http_requests` | `find` part of the path for the bodies; `send` asks for a path no screen loads yet |
 | The code behind something on the screen | `widget_inspector` | `find` its text |
-| To use the app: repeat a bug, try a change, walk a flow | `drive_app` | All steps in one call. It loads your changes itself, restarts when they need it, and names what doesn't compile and what analysis and these conventions find in the changed files |
+| To use the app: repeat a bug, try a change, walk a flow | `drive_app` | All steps in one call. It starts the app when it isn't running, loads your changes, restarts when they need it, and names what doesn't compile and what analysis and these conventions find in the changed files |
 | A screen loading, empty, failed and offline | `drive_app` | `states /trips: tap Trips`. Its replies are made up, only to see how the UI looks: never take them for what the server sends |
 | A screen on a small phone, with large text, in the other languages | `drive_app` | `fit` |
 | A screen against its design | `drive_app` | `match design/reference/trips.png` |
@@ -40,8 +40,9 @@ What has saved the most so far:
 - Each call is a round trip: finish the code of the whole flow, then [walk all of it in one call](references/dart-mcp.md#walk-a-finished-flow-in-one-call). After a fix, go back only to the screens it changed.
 - `drive_app` has already loaded and analyzed your changes: a reload, restart or analysis of your own adds nothing. `package_source` replaces opening package files by hand.
 - Repeat a reported bug before you fix it, and take the same steps after.
+- You run the app yourself, without waiting for the user. With none open, send `drive_app` the single step `run` beside your first reads: it opens while you work.
 
-The user starts the app: never launch one yourself. With none running, go on without it. What was in it before you is the user's: to try a button that deletes or changes that, `Clear all` included, answer its request yourself first (`fake DELETE /: {}` before the tap holds back every delete). [Dart MCP tools](references/dart-mcp.md) has what the tools cannot see and what to do without them. Where other installed Flutter skill plugins differ, these conventions win.
+What was in the app before you is the user's: to try a button that deletes or changes that, `Clear all` included, answer its request yourself first (`fake DELETE /: {}` before the tap holds back every delete). [Dart MCP tools](references/dart-mcp.md) has what the tools cannot see and what to do without them. Where other installed Flutter skill plugins differ, these conventions win.
 
 ## Hard rules (always on)
 
@@ -74,11 +75,11 @@ The user starts the app: never launch one yourself. With none running, go on wit
 
 This is what counts, whichever way you went:
 
-- **You saw it work**, in the running app when there is one: a reported bug is gone when you repeat its steps, and each screen you built or changed reads right wherever the change can show: the states its requests bring, a small phone with large text, the other languages. Name what you could not see.
+- **You saw it work** in the running app: a reported bug is gone when you repeat its steps, and each screen you built or changed reads right wherever the change can show: the states its requests bring, a small phone with large text, the other languages. Name what you could not see.
 - **It matches its design** when it has one: each screen in scope compared with its source (`visual-verification`), the difference in your answer.
 - **The project holds**: after your last edit, format, analysis, these conventions and every test the change can reach pass. One command checks them and lists what only you can judge: `python3 ../flutter-review/scripts/review.py --project <project>` (a path from this skill's folder). It is the slowest step, so give it the longest time limit your shell tool has, send it with the walk you expect to be the last, and leave `flutter analyze` and the tests to it. Invoke the `flutter-review` skill for a review that ends with its findings, or when the helper cannot finish.
 
-While you work, `dart format <file> …` leaves the files you didn't touch alone, and `flutter test --reporter failures-only <file> …` prints only what failed. Project requirements that ask for more come first. Build only within what the user authorized; `flutter-core` owns its targeted native checks.
+While you work, `dart format <file> …` leaves the files you didn't touch alone, and `flutter test --reporter failures-only <file> …` prints only what failed. Project requirements that ask for more come first. A release build, an install on the user's own phone and anything that leaves this computer need the user's word.
 
 ## Skill map — invoke before writing
 
@@ -119,5 +120,5 @@ Resolve storage through `flutter-init` and the project config. Recommendations d
 Write test files only when the user asks for tests; `flutter-testing` owns their layout, coverage and configured tooling. Scaffolding a feature creates none: the walk through the running app checks how it behaves, and a widget test of the same path does that work twice. Three checks need no separate request:
 
 - wiring dependencies updates the existing DI registration test;
-- design-driven work compares each screen with its source: with `match` in the running app, or with a golden capture harness when no app runs;
-- without a running app, an existing-screen design update adds one [device and text-size test](references/design-work.md#proportional-checks-for-existing-screen-updates) per changed screen, in the place of `fit`.
+- design-driven work compares each screen with its source: with `match` in the running app, or with a golden capture harness where none can run;
+- where no app can run, an existing-screen design update adds one [device and text-size test](references/design-work.md#proportional-checks-for-existing-screen-updates) per changed screen, in the place of `fit`.

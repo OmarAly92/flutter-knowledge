@@ -48,16 +48,26 @@ In Claude Code, Codex and OpenCode the plugin also connects a small MCP server n
 | Tool | What the agent gets |
 | --- | --- |
 | `hot_reload`, `hot_restart` | Your running app with the new code, the runtime errors that follow, and what analysis and the conventions find in the changed files |
-| `drive_app` | The running app with the new code after a whole flow of taps, texts and scrolls in one call: what each screen shows, new errors, what analysis and the conventions find in the changed files, the requests it sent and, on request, pictures and the widgets that were rebuilt. One kind of step shows a screen on a small phone with large text and in the app's other languages, and names what breaks with the text twice as large. Another compares it with the picture of its design and names each text that is off. Another shows it in every state, loading, empty, failed and offline, by answering its `dio` request with made-up replies |
+| `drive_app` | Your app, started when it isn't running, with the new code after a whole flow of taps, texts and scrolls in one call: what each screen shows, new errors, what analysis and the conventions find in the changed files, the requests it sent and, on request, pictures and the widgets that were rebuilt. One kind of step shows a screen on a small phone with large text and in the app's other languages, and names what breaks with the text twice as large. Another compares it with the picture of its design and names each text that is off. Another shows it in every state, loading, empty, failed and offline, by answering its `dio` request with made-up replies |
 | `get_runtime_errors` | Exceptions, overflows and logged errors in the running app, one line each with file and line |
 | `http_requests` | What the running app sent and what the server answered, with passwords, tokens and other secrets hidden, and the reply to a GET that no screen sends yet |
 | `widget_inspector` | The widgets on the current screen, with the file and line that creates each |
 | `package_source` | The code of classes, functions and members, any file, or the versions, requirements and changes of a package at the version your project resolves, Flutter included. A package your project does not have is fetched into the pub cache first, and your project stays as it is |
 | `pub_dev_search` | Packages on pub.dev with their version, its date, the Dart and Flutter it needs, likes and points |
 
-Run your app as usual, with `flutter run` or from the IDE, and the server finds it. It
-works through the Dart SDK's own `dart mcp-server`, so it needs Dart 3.13 or newer, and
-`node` like the hooks. Nothing is added to your app. In Gemini CLI, Cursor, Kimi and Pi, connect the official server
+You don't have to run your app for this. When you do, with `flutter run` or from the IDE,
+the server finds it. Otherwise the agent starts it: on the simulator that already has it,
+so you stay signed in, or on a free iPhone simulator or an open Android emulator. It leaves
+a simulator alone that shows another app, and asks before it uses your own phone. The
+simulator it opens has no window (`open -a Simulator` shows it). The app ends with the
+session or after an hour without use. That simulator stays open for another half hour, so
+the next session doesn't wait for it. While only Dart code is new since the last build, the
+app is up within seconds instead of being built again.
+In a project with several flavors or run configurations the agent takes the one for
+development and keeps to it.
+
+The server works through the Dart SDK's own `dart mcp-server`, so it needs Dart 3.13 or
+newer, and `node` like the hooks. Nothing is added to your app. In Gemini CLI, Cursor, Kimi and Pi, connect the official server
 yourself with the command `dart mcp-server`; the skills cover it too.
 
 In Claude Code and Codex the agent also gets the state of the running app with each of

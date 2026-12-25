@@ -494,6 +494,27 @@ Two of the 17.8 minutes are a command that waited for input, which the plugin's 
 
 Fourteen more runs asked for one thing, a question before a button empties a list: eight before the last two of these fixes and six after. None of the six lost a walk to them, and they took 9.3 messages instead of 10.5. With so few runs that is no proof.
 
+### The agent starts the app itself (2026-12-25)
+
+An agent without a running app wrote its change, ran the tests and asked the user to open the app and look. `drive_app` now starts the app on a simulator when none is open. "Before" is the version the section above ends with, in which only the user starts the app. The plan was written before the first run: every change seen working in the app, as many requests solved, no app for a question, and at most the time of one build and two messages more.
+
+Eight requests about a small app and one question, with no app open: three bugs, text cut off on a small phone, two new lines from the server's reply, a list redesigned from HTML, pull to refresh, another word on a button. Sonnet 5.6, both versions of a request at the same moment, 13 pairs. Every request was solved in both, mostly with the same code, and both redesigns are at 0.00 % of the pixels. **The change was seen working in the app in 12 of 12 runs that made one, before in none of 12.** The question started no app.
+
+| Mean per request | before | starts the app |
+|---|---|---|
+| Simulator already open, 3 pairs: seconds | 58 | 56 |
+| messages | 8.0 | 7.3 |
+| tokens read from the cache | 641k | 537k |
+| Simulator closed, 4 pairs: seconds | 146 | 169 |
+| messages | 10.2 | 8.8 |
+| tokens read from the cache | 1,008k | 739k |
+
+So with an open simulator the check costs no time: 8 of the 12 runs before wrote a temporary test to look at their own screen, now it was 1 of 12. A closed one costs about 20 seconds, and more on a busy computer: Docker, tests and up to four simulators of another project ran beside all of this, so the seconds only compare within a pair. With so few pairs none of these gaps is proof (p = 0.25 at best). The pair for pull to refresh is left out of the table, because a command of the older run waited for input for 235 seconds. With the app already open, two more pairs made the same changes in as many messages, and the tools answered as fast.
+
+**What the first round changed.** Its three pairs took 132 seconds against 53. The agents asked for the app at once, wanted to see the bug four seconds later, and then waited 68 to 91 seconds for Xcode. Since then the tool opens the last build when only Dart code is new, and leaves the simulator open for half an hour.
+
+**What a run found.** One agent changed two words while the app was starting, read "Hot restarted the app" and still saw the old words. `flutter run` reads sources and assets once when it starts, and takes what changes until the app is up for known, so no reload brings it in. The tool now dates such files anew before its first load. The live check changes the code at that moment and fails without it. Two more cases were corrected after these runs: the first change made once the app is up is hot reloaded like any other, where it had restarted the app, and a build that resolved the packages itself counts as the last one too.
+
 ### Description discovery: scoped Codex comparison
 
 The pre-change working-tree catalog and shortened catalog were tested on the

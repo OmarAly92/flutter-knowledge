@@ -49,7 +49,7 @@ function firstHalf(half, root) {
     ...(checked
       ? [
           'When you finish a turn, this plugin formats the changed Dart files, analyzes ' +
-            'them, hot reloads the app the user is running, and sends back only what is ' +
+            'them, hot reloads the running app, and sends back only what is ' +
             'wrong, so none of these needs a last step of yours. It runs no tests.',
         ]
       : []),

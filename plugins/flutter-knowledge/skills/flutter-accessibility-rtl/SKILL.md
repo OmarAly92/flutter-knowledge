@@ -39,4 +39,4 @@ Use the project's supported target sizes and theme-level contrast checks. Flutte
 
 In existing or explicitly requested widget tests, enable semantics and use the guideline checks for target labels, size and contrast. Under the design golden workflow, include the existing Arabic/large-text variants; add a focused Arabic + large-text + narrow-container case when the changed layout makes their interaction relevant. Do not generate unrelated unit suites. [Testing APIs](https://docs.flutter.dev/ui/accessibility/accessibility-testing).
 
-Runtime screen-reader inspection requires the project's permission to run the app. Report that check as not performed when unavailable; a golden does not prove screen-reader behavior.
+Runtime screen-reader inspection needs a device with its screen reader on. Report that check as not performed without one; neither a golden nor `drive_app` proves screen-reader behavior.

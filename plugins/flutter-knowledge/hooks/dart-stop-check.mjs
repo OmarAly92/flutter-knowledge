@@ -133,9 +133,9 @@ async function appSections(root) {
     return {
       notice: restarted ? 'Hot restarted the running app, because a hot reload does not apply this change.' : undefined,
       sections: [
-        ...section('The app the user is running still has the old code, because the project does not compile. Fix what your change caused:', broken),
+        ...section('The running app still has the old code, because the project does not compile. Fix what your change caused:', broken),
         ...section(
-          `The app the user is running now has this change and reports ${errors.length} runtime error(s). ` +
+          `The running app now has this change and reports ${errors.length} runtime error(s). ` +
             'Fix the ones your change caused and name any other in one line instead of fixing it unasked. ' +
             '`get_runtime_errors` with `details` has the constraints and stack.',
           errorLines(errors),

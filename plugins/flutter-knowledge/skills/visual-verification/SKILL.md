@@ -7,7 +7,7 @@ description: Use after design-driven Flutter implementation/updates, or for matc
 
 The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
-An agent with no feedback loop declares a screen finished the moment it compiles — the largest source of "looks roughly right but is wrong" UI. This skill is the loop. It runs headless with `flutter test`: no device, no emulator, no running app.
+An agent with no feedback loop declares a screen finished the moment it compiles — the largest source of "looks roughly right but is wrong" UI. This skill is the loop. It runs in the app itself, with `match`, or headless with `flutter test` where no app can run.
 
 Use the [task workflow](../flutter-knowledge/references/workflows.md) for entry and final handoff. This skill owns source comparison and its correction loop, then returns evidence to the workflow for findings-only review.
 
@@ -36,7 +36,7 @@ For variants with no supplied design, record source comparison as NOT VERIFIED (
 
 ## Preflight and repeatable runs
 
-This section is for the golden harness. While the user runs the app, compare there with [`match`](#the-two-pictures) and skip it.
+This section is for the golden harness. Where the app can run, compare there with [`match`](#the-two-pictures) and skip it.
 
 Before the first screen matrix, run the [core and capture preflight](references/preflight.md): shared-core wiring, expected-state assertions, fonts, shadows, text metrics, inputs, loading frames and the source capture profile on one or two representative rows. Apply the applicable pending-operation, disposal and combined Arabic/large-text/narrow/keyboard checks from it before spending visual rounds on polish.
 
@@ -66,7 +66,7 @@ python3 "<html-to-widget-directory>/scripts/capture_html.py" <prototype.html> <m
 - A Figma frame — export it at 2x.
 - A prototype with a theme switch has a design per skin: capture a reference in each, and compare each skin's golden with its own.
 
-**The screen (actual).** While the user runs the app, compare it there, with `match` steps in [the walk through the flow](../flutter-knowledge/references/dart-mcp.md#walk-a-finished-flow-in-one-call):
+**The screen (actual).** Compare it in the running app, with `match` steps in [the walk through the flow](../flutter-knowledge/references/dart-mcp.md#walk-a-finished-flow-in-one-call):
 
 ```json
 ["tap Trips", "match design/reference/trips.png", "tap Cairo", "match design/reference/trip.png"]
@@ -74,7 +74,7 @@ python3 "<html-to-widget-directory>/scripts/capture_html.py" <prototype.html> <m
 
 Each one shows the app at the design's size and answers in a few seconds with the result of `compare.py`, the two pictures, and what is off: a space or a line height that moves everything below it once, and each text with a wrong size, weight, color or horizontal place. Fix everything it names before you compare again, and go on until it says `matches`: the pixel limit alone lets a text sit several pixels off. Where the server's data differs from the design's, `fake` the reply with the design's. The numbers are those of a golden test, so write one only when the user asks for it or the project already keeps goldens of its screens.
 
-Without a running app, a golden test is the camera. Use [the shared capture harness](../golden-tests/references/capture.md), composed with the configured project APIs and set up in the same state, and run it with:
+Where no app can run, a golden test is the camera. Use [the shared capture harness](../golden-tests/references/capture.md), composed with the configured project APIs and set up in the same state, and run it with:
 
 ```bash
 flutter test --reporter failures-only --update-goldens <path/to/screen_golden_test.dart>

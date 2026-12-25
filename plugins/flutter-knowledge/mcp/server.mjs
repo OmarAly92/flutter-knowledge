@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { AppErrors } from './app-errors.mjs';
 import { AppFakes } from './app-fakes.mjs';
+import { AppLaunch } from './app-launch.mjs';
 import { AppRebuilds } from './app-rebuilds.mjs';
 import { AppRequests } from './app-requests.mjs';
 import { faultLines, screenLines, screenOf } from './app-screen.mjs';
@@ -19,11 +20,9 @@ const PLUGIN = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const START = resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd());
 const MAX_SCREEN = 8000;
 const CHECK_PATIENCE = 8000;
-const NO_APP =
-  'No debug build of this project is running, so there is nothing to look at or reload. ' +
-  'Do not start one yourself: the user runs it with `flutter run` or from the IDE.';
-
-const CONSOLE_ONLY = 'An uncaught error in async code shows only in the console of `flutter run`.';
+const NO_APP = 'No debug build of this project is running, so there is nothing to look at or reload. `drive_app` starts one.';
+const CONSOLE_ONLY = ' An uncaught error in async code shows only in the console of `flutter run`.';
+const RUN = /^run\b\s*/i;
 
 const text = (description) => ({ type: 'string', description });
 const flag = (description) => ({ type: 'boolean', description });
@@ -33,7 +32,7 @@ const TOOLS = [
   {
     name: 'hot_reload',
     description:
-      'Load your code changes into the Flutter app the user is running, as `drive_app` does by itself. Restarts the app when a reload cannot apply the change. ' +
+      'Load your code changes into the running Flutter app, as `drive_app` does by itself. Restarts the app when a reload cannot apply the change. ' +
       'Returns the new runtime errors and what analysis and the conventions find in the changed files, each with its line, or the compile errors.',
     loads: true,
     call: () => reload(false),
@@ -48,7 +47,7 @@ const TOOLS = [
   {
     name: 'drive_app',
     description:
-      'Use the running app yourself: tap, type and scroll by the text on the screen. Loads and analyzes your code changes first and waits after each step, so one call walks a whole flow. ' +
+      'Use the app yourself: tap, type and scroll by the text on the screen. Starts it on a simulator when it is not running, loads and analyzes your code changes first and waits after each step, so one call walks a whole flow. ' +
       '`look` returns the screen, `fit` returns it on a small phone with large text and in the other languages, `states` loading, empty, failed and offline, `match` against its design. ' +
       'Returns texts, fields, button states, what is cut off or hidden, new runtime errors and the requests sent. ' +
       'Take only steps the task needs, with invented data. Paying, writing to real people and deleting what you did not create are for the user.',
@@ -61,6 +60,7 @@ const TOOLS = [
           'In order, such as ["reopen", "tap Trips", "look", "enter Phone: 0100", "tap Save", "look", "fit"] (`reopen` is the first screen), or none to only read the screen. Also `scroll down`, `swipe left <text>`, `hold <text>`, `submit`, `back`, `tap Save #2`, `tap 120,300` in the picture. ' +
           '`states /trips: tap Trips` answers that request with made-up replies that only show the UI: name the step that sends it, several joined with `then`, or `reopen` for the first screen. ' +
           '`fake /trips: 422 {"message":"Full"}` answers it with your own reply until the call ends. ' +
+          '`run` alone builds and starts the app in the background, while you go on; add the name of a run configuration, `--flavor`, `-t` or `-d <simulator>` when it needs one. ' +
           '`match design/reference/trips.png` gives the pixels that differ and each text that is off; add `47/34` for other top and bottom insets.',
       },
       picture: flag('Also return a picture of each screen.'),
@@ -123,14 +123,16 @@ const TOOLS = [
 
 let root = null;
 let live = null;
+let launch = null;
 let dart = null;
 let source = null;
 
 function useProject(found) {
   live?.close();
+  launch?.close();
   dart?.close();
   source?.close();
-  live = dart = null;
+  live = launch = dart = null;
   if (root) recordServer(root, false);
   root = found;
   source = root && new SourceCheck(root);
@@ -142,7 +144,9 @@ function openProject(meta) {
   const found = START === PLUGIN ? folders.map(projectRoot).find(Boolean) : projectRoot(START);
   if (!found) throw new Error('No pubspec.yaml was found for this session.');
   if (found !== root) useProject(found);
-  live ??= new LiveApp(root);
+  live ??= new LiveApp(root, { uncaught: (app) => launch.uncaught(app) });
+  launch ??= new AppLaunch(root);
+  launch.used();
 }
 
 async function runningApps() {
@@ -150,12 +154,16 @@ async function runningApps() {
   return apps.map((app) => ({ app, on: apps.length > 1 ? ` on ${app.device}` : '' }));
 }
 
+function noApp() {
+  return launch.news() ?? NO_APP;
+}
+
 function list(title, lines) {
   return [title, ...lines.map((line) => `- ${line}`)].join('\n');
 }
 
 async function reload(restart) {
-  return (await load(restart)).answer || NO_APP;
+  return (await load(restart)).answer || noApp();
 }
 
 async function load(restart) {
@@ -164,16 +172,17 @@ async function load(restart) {
   const apps = await runningApps();
   source.start(apps.flatMap(({ app }) => live.changed(app)));
   for (const { app, on } of apps) {
-    const { broken, restarted, errors } = await live.reload(app, { restart });
+    const { broken, restarted, fellBack, errors } = await live.reload(app, { restart });
     refused ||= broken !== undefined;
     if (broken?.length > 0) {
       answers.push(list(`The app${on} still runs the old code, because the project does not compile:`, broken.slice(0, 20)));
     } else if (broken) {
-      answers.push(`The app${on} refused a hot reload and a hot restart. The user's \`flutter run\` console has the reason.`);
+      answers.push(`The app${on} refused a hot reload and a hot restart. The console of \`flutter run\` has the reason.`);
     } else {
-      const done = !restarted ? 'Hot reloaded' : restart ? 'Hot restarted' : 'A hot reload could not apply this change, so this restarted';
+      const done = fellBack ? 'A hot reload could not apply this change, so this restarted' : `Hot ${restarted ? 'restarted' : 'reloaded'}`;
       markTold(root, errors);
-      answers.push(errors.length > 0 ? list(`${done} the app${on}. It now reports:`, errorLines(errors)) : `${done} the app${on}. No runtime errors.`);
+      const outdated = launch.isOutdated(app) ? ' Its native code is new, which only a build brings in: `drive_app` does that.' : '';
+      answers.push(errors.length > 0 ? list(`${done} the app${on}.${outdated} It now reports:`, errorLines(errors)) : `${done} the app${on}. No runtime errors.${outdated}`);
     }
   }
   return { refused, answer: answers.join('\n\n') };
@@ -194,10 +203,10 @@ async function runtimeErrors({ details }) {
     const errors = await live.errors(app);
     const logged = await live.loggedErrors(app);
     markTold(root, errors);
-    answers.push(errors.length > 0 ? list(`Runtime errors${on} since the last reload:`, errorLines(errors, details)) : `No runtime errors${on} since the last reload. ${CONSOLE_ONLY}`);
+    answers.push(errors.length > 0 ? list(`Runtime errors${on} since the last reload:`, errorLines(errors, details)) : `No runtime errors${on} since the last reload.${launch.owns(app) ? '' : CONSOLE_ONLY}`);
     if (logged.length > 0) answers.push(list(`The app${on} logged:`, logged));
   }
-  return answers.join('\n') || NO_APP;
+  return answers.join('\n') || noApp();
 }
 
 function widgetLines(widgets) {
@@ -226,22 +235,31 @@ async function screenWidgets({ find, picture }) {
     if (selected) answers.push(`Selected in the inspector: ${widgetLines([selected])[0]}`);
     if (picture) pictures.push(await screenPicture(app));
   }
-  return [answers.join('\n') || NO_APP, ...pictures];
+  return [answers.join('\n') || noApp(), ...pictures];
 }
 
 async function screenPicture(app) {
   return { type: 'image', data: await live.picture(app), mimeType: 'image/png' };
 }
 
-async function driveApp({ steps = [], picture, rebuilds, device }) {
-  let apps = await live.find();
+async function driveApp({ steps = [], picture, rebuilds, device: named }) {
+  const given = steps.map((step) => step.trim());
+  const run = RUN.test(given[0] ?? '') ? given.shift().replace(RUN, '') : undefined;
+  const opened = await launch.open(() => live.find(), { step: run, walks: given.length > 0 || run === undefined, device: named });
+  if (opened.answer) return opened.answer;
+  const device = named ?? opened.device;
+  let apps = await (opened.started ? appsAgain() : live.find());
   const loaded = apps.some((app) => live.changed(app).length > 0) && (await load(false));
-  if (loaded?.refused) return loaded.answer;
+  if (loaded?.refused) return [opened.started, loaded.answer].filter(Boolean).join('\n');
   if (loaded) apps = await appsAgain();
-  if (apps.length === 0) return NO_APP;
-  const app = device ? apps.find((item) => item.device.toLowerCase().includes(device.toLowerCase())) : apps[0];
+  if (apps.length === 0) return `${opened.started ?? 'The app was running, but'} It does not answer.`;
+  const isWanted = ({ device: name }) => !device || name.toLowerCase().includes(device.toLowerCase());
+  const app = apps.find((item) => opened.started && launch.owns(item)) ?? apps.find(isWanted);
   const devices = apps.map((item) => item.device).join(', ');
   if (!app) return `The app does not run on "${device}". It runs on ${devices}.`;
+  const shown = !opened.started || (await live.showsScreen(app));
+  const early = opened.started && !loaded ? await live.errors(app) : [];
+  if (!shown) return [opened.started, 'It shows no screen, so none of the steps was taken: `main()` stopped before `runApp`, or a splash still waits.', ...errorLines(early)].join('\n');
   const requests = new AppRequests(live, app);
   const counter = rebuilds && new AppRebuilds(live, app);
   await requests.record();
@@ -249,7 +267,6 @@ async function driveApp({ steps = [], picture, rebuilds, device }) {
   const fakes = new AppFakes(live, app);
   const driver = new AppSteps(live, app, requests, fakes, root);
   const parts = [];
-  const given = steps.map((step) => step.trim());
   const start = await driver.start(given.length > 0 && !rebuilds);
   const reported = new AppErrors(live, app, start.at);
   let drawn;
@@ -274,12 +291,14 @@ async function driveApp({ steps = [], picture, rebuilds, device }) {
   const found = await reported.found();
   parts.forEach((part, index) => Object.assign(part, { errors: found[index] }));
   for (const part of parts.filter(({ faults, errors }) => faults?.length === 0 && errors.length === 0)) part.picture = undefined;
-  const logged = await live.loggedErrors(app, start.at);
+  const logged = await live.loggedErrors(app, opened.started ? undefined : start.at);
   const sent = await requests.since();
-  const errors = found.flat();
+  const errors = [...early, ...found.flat()];
   const several = parts.length > 1;
   markTold(root, errors);
   const answer = [
+    opened.started,
+    early.length > 0 && list('Since its start it reports:', errorLines(early)),
     loaded?.answer,
     apps.length > 1 && !device && `This is ${app.device}. The app runs on ${devices}: pass \`device\` for another.`,
     parts.at(-1).problem,
@@ -339,7 +358,7 @@ async function httpRequests({ find, send: path }) {
     const requests = new AppRequests(live, app);
     answers.push(await (path ? requests.send(path) : requests.report(find)));
   }
-  return answers.join('\n') || NO_APP;
+  return answers.join('\n') || noApp();
 }
 
 async function searchPubDev({ query }) {
@@ -384,7 +403,8 @@ async function callTool({ name, arguments: args, _meta: meta }) {
     const checked = await source.report(tool.loads ? CHECK_PATIENCE : 0, said);
     return { content: contentOf(checked ? [...answer, checked] : answer) };
   } catch (error) {
-    return { content: [{ type: 'text', text: `${name} failed: ${error.message}` }], isError: true };
+    const text = (await launch?.lost()) ?? `${name} failed: ${error.message}`;
+    return { content: [{ type: 'text', text }], isError: true };
   }
 }
 

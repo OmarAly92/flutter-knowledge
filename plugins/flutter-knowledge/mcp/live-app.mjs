@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
-import { existsSync, realpathSync, utimesSync } from 'node:fs';
+import { existsSync, realpathSync, statSync, utimesSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { DartServer } from './dart-server.mjs';
-import { WINDOWS, changedAfter, dartCommand, packageName, pathInside, readRecord, standIns, writeRecord } from './project.mjs';
+import { WINDOWS, changedAfter, dartCommand, packageConfig, packageName, pathInside, readRecord, standIns, writeRecord } from './project.mjs';
 
 const CORE_WIDGETS = 'lib/core/widgets/';
 const APP_WIDGET = /^(?:Material|Cupertino|Widgets)App\b/;
@@ -53,6 +53,7 @@ const NEW_TEXTS = `() {
 }()`;
 const MAX_ERRORS = 5;
 const START_UP = 10000;
+const SCREEN_WAIT = 20000;
 const COLOR = /\u001b\[[\d;]*m/g;
 const LOGGED_ERROR = /\[[\w-]*(?:error|exception|critical|fail)[\w-]*\]|\b\w*(?:Exception|Error)\b/i;
 
@@ -157,9 +158,11 @@ export class LiveApp {
   #server;
   #findLimit;
   #limits;
+  #uncaught;
 
-  constructor(root, { find = 15000, ...limits } = {}) {
+  constructor(root, { find = 15000, uncaught = () => [], ...limits } = {}) {
     this.#root = root;
+    this.#uncaught = uncaught;
     this.#name = packageName(root);
     this.#findLimit = find;
     this.#limits = limits;
@@ -194,19 +197,40 @@ export class LiveApp {
     const apps = (await Promise.all((await this.listed()).map((app) => this.#inspect(app)))).filter(Boolean);
     writeRecord(this.#root, { apps: apps.map(({ uri, device, exact }) => ({ uri, device, exact })) }, 'found');
     if (apps.length > 0 && apps.every(({ quiet }) => quiet)) {
-      throw new Error(`the app on ${apps.map(({ device }) => device).join(', ')} does not answer. It may be in the background or on a locked device, so ask the user to open it.`);
+      const asleep = apps.map(({ device }) => device).join(', ');
+      throw Object.assign(new Error(`the app on ${asleep} does not answer. It may be in the background or on a locked device. \`drive_app\` starts one on a simulator.`), { asleep });
     }
     return apps.filter(({ quiet }) => !quiet);
   }
 
   changed(app) {
-    return changedAfter(this.#root, Math.max(readRecord(this.#root).at ?? 0, app.started));
+    const { uri, begun } = readRecord(this.#root, 'launch');
+    return changedAfter(this.#root, Math.max(readRecord(this.#root).at ?? 0, uri === app.uri ? begun : app.started));
+  }
+
+  #missedByTheStart(app, changed) {
+    const { uri, begun, up } = readRecord(this.#root, 'launch');
+    if (uri !== app.uri || (readRecord(this.#root).at ?? 0) > begun) return [];
+    const dated = (file) => (file && statSync(resolve(this.#root, file), { throwIfNoEntry: false })?.mtimeMs) || 0;
+    const missed = changed.filter((file) => dated(file) <= up);
+    if (missed.length === 0) return [];
+    const { file: packages } = packageConfig(this.#root) ?? {};
+    const resolved = dated(packages);
+    return [
+      ...missed.filter((file) => file !== 'pubspec.yaml'),
+      ...(missed.includes('pubspec.yaml') ? changedAfter(this.#root, 0).filter((file) => file.startsWith('assets/')) : []),
+      ...(resolved > begun && resolved <= up && resolved >= dated('pubspec.yaml') ? [packages] : []),
+    ];
   }
 
   async reload(app, { restart = false } = {}) {
     const record = readRecord(this.#root);
     const { errors: before, last, early } = await this.history(app, record.seen?.[app.uri]);
-    const { done, restarted, broken } = await this.#bringIn(app, this.changed(app), restart);
+    const changed = this.changed(app);
+    const missed = this.#missedByTheStart(app, changed);
+    this.#dateAnew(missed);
+    const isWanted = restart || missed.length > 0;
+    const { done, restarted, broken } = await this.#bringIn(app, changed, isWanted);
     if (!done) return { app, broken, errors: [] };
     const at = Date.now();
     await sleep(restarted ? 4000 : 1200);
@@ -216,7 +240,7 @@ export class LiveApp {
     const told = Object.fromEntries(errors.map(({ key }) => [key, record.told?.[key] ?? 0]));
     const seen = { ...record.seen, [app.uri]: last };
     writeRecord(this.#root, { at, seen, told, startup: restarted ? Object.keys(told) : startup });
-    return { app, restarted, errors: errors.map((error) => ({ ...error, old: known.has(error.key), told: told[error.key] })) };
+    return { app, restarted, fellBack: restarted && !isWanted, errors: errors.map((error) => ({ ...error, old: known.has(error.key), told: told[error.key] })) };
   }
 
   async #bringIn(app, changed, restart) {
@@ -299,6 +323,15 @@ export class LiveApp {
     return this.#text(app, valid(await this.ask(app, 'invoke', given)));
   }
 
+  async showsScreen(app) {
+    for (const start = Date.now(); Date.now() - start < SCREEN_WAIT; await sleep(200)) {
+      const shown = await this.evaluate(app, `'\${WidgetsBinding.instance.debugDidSendFirstFrameEvent}'`).catch(() => '');
+      if (shown === 'true') return true;
+      if (Date.now() - start > SCREEN_WAIT / 4 && (await this.errors(app)).length > 0) return false;
+    }
+    return false;
+  }
+
   async picture(app, scale = 1) {
     const found = await this.#later(app, picture(scale));
     if (!found) throw new Error('the app drew no picture in 5 seconds');
@@ -335,9 +368,13 @@ export class LiveApp {
 
   async #update(app, tool, assets = []) {
     if (/succeeded/i.test(await this.#dart(tool, { appUri: app.uri }))) return true;
-    const now = new Date();
-    for (const file of assets) if (existsSync(join(this.#root, file))) utimesSync(join(this.#root, file), now, now);
+    this.#dateAnew(assets);
     return false;
+  }
+
+  #dateAnew(files) {
+    const now = new Date();
+    for (const path of files.map((file) => resolve(this.#root, file))) if (existsSync(path)) utimesSync(path, now, now);
   }
 
   async ask(app, method, args, limit) {
@@ -378,21 +415,25 @@ export class LiveApp {
 
   async history(app, since = 0) {
     const history = await this.stream(app, 'Extension');
-    const reports = history.filter(isError);
+    const reports = this.#reports(app, history);
     return {
       errors: this.distinctErrors(reports.filter(({ timestamp }) => timestamp > since)),
-      early: reports.filter(({ timestamp }) => timestamp < app.started + START_UP).map(({ extensionData }) => this.#describe(extensionData).key),
-      last: history.at(-1)?.timestamp ?? 0,
+      early: reports.filter(({ timestamp }) => timestamp < app.started + START_UP).map((report) => this.#describe(report).key),
+      last: Math.max(history.at(-1)?.timestamp ?? 0, reports.at(-1)?.timestamp ?? 0),
     };
   }
 
   async errorReports(app) {
-    return (await this.stream(app, 'Extension')).filter(isError);
+    return this.#reports(app, await this.stream(app, 'Extension'));
+  }
+
+  #reports(app, history) {
+    return [...history.filter(isError), ...this.#uncaught(app)].sort((one, other) => one.timestamp - other.timestamp);
   }
 
   distinctErrors(reports) {
-    const firstSinceReload = reports.findLastIndex(({ extensionData }) => extensionData.errorsSinceReload === 0);
-    return distinct(reports.slice(Math.max(firstSinceReload, 0)).map(({ extensionData }) => this.#describe(extensionData)));
+    const firstSinceReload = reports.findLastIndex(({ extensionData }) => extensionData?.errorsSinceReload === 0);
+    return distinct(reports.slice(Math.max(firstSinceReload, 0)).map((report) => this.#describe(report)));
   }
 
   path(uri) {
@@ -414,7 +455,21 @@ export class LiveApp {
     return `${message}${place ? ` (${place.at})` : ''}`;
   }
 
-  #describe(report) {
+  #describe({ extensionData, uncaught }) {
+    return uncaught ? this.#describeUncaught(uncaught) : this.#describeReport(extensionData);
+  }
+
+  #describeUncaught(block) {
+    const place = block.map((line) => this.#place(line)).find(Boolean);
+    return {
+      key: `${block[0].replace(/#\w+|\d+/g, '')} ${place?.path ?? ''}`,
+      at: place?.at ?? '',
+      line: `Uncaught: ${this.#logged(block)}`,
+      details: block.join('\n').slice(0, 3000),
+    };
+  }
+
+  #describeReport(report) {
     const nodes = [];
     const facts = [];
     const visit = (node) => {

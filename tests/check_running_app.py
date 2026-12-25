@@ -3,6 +3,7 @@ import base64
 import contextlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -20,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / 'plugins/flutter-knowledge/mcp/server.mjs'
 STATE_HOOK = ROOT / 'plugins/flutter-knowledge/hooks/app-state.mjs'
 START_LIMIT = 240
+READS_SOURCES = 5
 
 
 class Backend(BaseHTTPRequestHandler):
@@ -332,10 +334,39 @@ def start(project, env, log):
     return app
 
 
+def running(project):
+    return subprocess.run(['pgrep', '-f', str(project)], capture_output=True, text=True).stdout.split()
+
+
+def launch(check, project, env):
+    source, main = project / 'lib/counter.dart', project / 'lib/main.dart'
+    check('starts the app itself and goes on meanwhile', 'drive_app', 'Starting the app on Flutter test device with `--dart-define SERVER`',
+          steps=[f"run -d flutter-tester --dart-define SERVER={env['BACKEND']}"])
+    check('says that the app is starting', 'get_runtime_errors', 'The app is still starting on Flutter test device')
+    time.sleep(READS_SOURCES)
+    source.write_text(re.sub(r"'\w+ \$count'", "'Early $count'", source.read_text()))
+    check('waits for it and brings in what changed after Flutter had read the sources', 'drive_app', 'Started the app on Flutter test device with `--dart-define SERVER`.\nHot restarted the app.', '- "Trips"', '"Early 0"', steps=['look'])
+    check('uses the one it started', 'drive_app', '"Early 1"', absent=('Started the app',), steps=['tap Early 0'])
+    code = main.read_text()
+    main.write_text(code.replace('  WidgetsFlutterBinding.ensureInitialized();', "  WidgetsFlutterBinding.ensureInitialized();\n  Future<void>.delayed(const Duration(milliseconds: 500), () => throw StateError('No key was found'));"))
+    check('names the reason when the app closes', 'drive_app', 'The app closed by itself. `drive_app` starts it again.', 'Exception: Bad state: No key was found', steps=['look'])
+    main.write_text(code)
+    check.tools.close()
+    limit = time.monotonic() + 15
+    while (left := running(project)) and time.monotonic() < limit:
+        time.sleep(0.2)
+    check.that('closes the app with the session', not left, left)
+    check.tools = Tools(project, env)
+    main.write_text(code.replace('  WidgetsFlutterBinding.ensureInitialized();', '  WidgetsFlutterBinding.ensureInitialized()'))
+    check('names the error of a build', 'drive_app', 'The app could not be started on Flutter test device', "lib/main.dart:22:43: Error: Expected ';' after this.", steps=['run -d flutter-tester', 'look'])
+    main.write_text(code)
+
+
 def main():
     parser = argparse.ArgumentParser(description='Run a small Flutter app on the Flutter tester device and use every tool of the MCP server on it.')
     parser.add_argument('--fetch', action='store_true', help='Permit package downloads for the app; default resolution is offline')
-    fetch = parser.parse_args().fetch
+    parser.add_argument('--only', choices=('user', 'own'), help='Check only the app that the user started, or only the one that the server starts')
+    options = parser.parse_args()
     for tool in ('flutter', 'node'):
         if not shutil.which(tool):
             raise SystemExit(f'{tool} is not on PATH')
@@ -345,20 +376,22 @@ def main():
         project = Path(folder).resolve() / 'running_app'
         shutil.copytree(ROOT / 'tests/fixtures/running-app', project)
         env = {**os.environ, 'BACKEND': f'http://127.0.0.1:{backend.server_port}', 'CLAUDE_PROJECT_DIR': str(project)}
-        subprocess.run(['flutter', 'pub', 'get', *([] if fetch else ['--offline'])], cwd=project, env=env, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(['flutter', 'pub', 'get', *([] if options.fetch else ['--offline'])], cwd=project, env=env, check=True, stdout=subprocess.DEVNULL)
         os.environ['CHECKED_PROJECT'] = str(project)
-        app = start(project, env, Path(folder) / 'run.log')
-        tools = Tools(project, env)
-        check = Check(tools)
+        check = Check(Tools(project, env))
         try:
-            drive(check, project)
+            if options.only != 'own':
+                app = start(project, env, Path(folder) / 'run.log')
+                try:
+                    drive(check, project)
+                finally:
+                    check.that('the app ran to the end', app.poll() is None, (Path(folder) / 'run.log').read_text()[-3000:])
+                    if app.poll() is None:
+                        app.communicate(b'q', timeout=60)
+            if options.only != 'user':
+                launch(check, project, env)
         finally:
-            tools.close()
-            if app.poll() is None:
-                app.communicate(b'q', timeout=60)
-            else:
-                check.failed += 1
-                print('FAIL  the app ended by itself:\n' + (Path(folder) / 'run.log').read_text()[-3000:])
+            check.tools.close()
     print(f'{check.failed} failed' if check.failed else 'All passed')
     return 1 if check.failed else 0
 

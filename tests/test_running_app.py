@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socketserver
 import struct
 import subprocess
@@ -186,6 +187,8 @@ else:
                 app['screens'].pop(0)
         elif 'popUntil' in code:
             answer['valueAsString'] = str(app.get('home', '') in app['screens'][0])
+        elif 'debugDidSendFirstFrameEvent' in code:
+            answer['valueAsString'] = app.get('first frame', 'true')
         elif 'round()},${at.dy' in code:
             answer['valueAsString'] = app.get('point', '')
         else:
@@ -268,6 +271,86 @@ else:
                 reply(message, answer)
 '''
 
+FAKE_TOOLS = r'''#!/usr/bin/env python3
+import json, os, shutil, signal, sys, time
+from pathlib import Path
+folder = Path(os.environ['FK_FAKE'])
+
+def load():
+    return json.loads((folder / 'state.json').read_text())
+
+def save(state):
+    (folder / 'state.json').write_text(json.dumps(state))
+
+def log(*call):
+    with open(folder / 'calls.log', 'a') as file:
+        file.write(json.dumps(call) + '\n')
+
+def event(name, **params):
+    print(json.dumps([{'event': name, 'params': {'appId': 'app-1', **params}}]), flush=True)
+
+def leave(how):
+    save({**load(), 'daemons': [], 'apps': {}})
+    log(how)
+    os._exit(0)
+
+tool, args = Path(sys.argv[0]).name, sys.argv[1:]
+state = load()
+if tool == 'ps':
+    print(state.get('processes', ''))
+    for key, item in state.get('simulators', {}).items():
+        if item['state'] == 'Booted':
+            print(f"{item.get('boot', 7)} launchd_sim /Devices/{key}/data/var/run/launchd_bootstrap.plist")
+elif tool == 'xcrun':
+    simulators, (_, action, *names) = state.get('simulators', {}), args
+    if action == 'list':
+        devices = [{'udid': key, 'name': item['name'], 'state': item['state'], 'dataPath': str(folder / key),
+                    'deviceTypeIdentifier': 'SimDeviceType.' + item.get('type', 'iPhone-17')} for key, item in simulators.items()]
+        print(json.dumps({'devices': {'iOS-27': devices}}))
+    elif action == 'spawn':
+        print('\n'.join(f'12\t0\tUIKitApplication:{app}[1a2b][rb-legacy]' for app in simulators[names[0]].get('apps', [])))
+    else:
+        log(action, *names)
+        if action in ('boot', 'shutdown'):
+            simulators[names[0]].update(state='Booted' if action == 'boot' else 'Shutdown', boot=os.getpid())
+            save(state)
+elif args[:1] == ['devices']:
+    log(*args)
+    print('A notice of Flutter\n' + json.dumps(state.get('devices', [])))
+else:
+    device = args[args.index('-d') + 1]
+    run, last = state.get('run', {}), '--use-application-binary' in args
+    log('run', os.getpid(), *(['last build'] if last else []), *args[args.index('-d') + 1:])
+    signal.signal(signal.SIGTERM, lambda *_: leave('killed'))
+    if run.get('resolves'):
+        Path('pubspec.lock').write_text('resolved')
+    event('app.start', deviceId=device)
+    event('app.progress', message='Running Xcode build...')
+    time.sleep(run.get('takes', 0))
+    for path in run.get('writes', []):
+        Path(path).write_text('built')
+    print('\n'.join(run.get('says', [])), flush=True)
+    if run.get('fails') or (last and run.get('last build fails')):
+        event('app.stop')
+        sys.exit(1)
+    if not last:
+        bundle = Path('build/ios/iphonesimulator/Runner.app')
+        shutil.copytree('assets', bundle / 'Frameworks/App.framework/flutter_assets/assets', dirs_exist_ok=True)
+        for name in ('Info.plist', 'Frameworks/App.framework/flutter_assets/kernel_blob.bin'):
+            (bundle / name).write_text('built')
+    state = load()
+    state['daemons'] = [{'wsUri': 'ws://daemon', 'workspaceRoot': os.getcwd()}]
+    names = {**{key: item['name'] for key, item in state['simulators'].items()}, **{item['id']: item['name'] for item in state.get('devices', [])}}
+    state['apps'] = {f'ws://{os.getpid()}': {**state['built'], 'device': names[device], 'started': time.time() * 1000}}
+    save(state)
+    event('app.debugPort', wsUri=f'ws://{os.getpid()}')
+    event('app.started')
+    print('\n'.join(run.get('then', [])), flush=True)
+    for line in sys.stdin:
+        if json.loads(line)[0]['method'] == 'app.stop':
+            leave('stopped')
+'''
+
 SCREEN = 'lib/feature/trips/presentation/trips_screen/ui/widgets/trips_screen_body.dart'
 CARD = 'lib/feature/trips/presentation/trips_screen/ui/widgets/trip_item.dart'
 CLEAN = 'Analysis of the changed Dart file: nothing to fix.'
@@ -292,8 +375,9 @@ class RunningAppCase(unittest.TestCase):
         self.age_files()
         tools = self.base / 'bin'
         tools.mkdir()
-        (tools / 'dart').write_text(FAKE_DART)
-        (tools / 'dart').chmod(0o755)
+        for name, code in {'dart': FAKE_DART, 'flutter': FAKE_TOOLS, 'xcrun': FAKE_TOOLS, 'ps': FAKE_TOOLS}.items():
+            (tools / name).write_text(code)
+            (tools / name).chmod(0o755)
         self.env = {**os.environ, 'PATH': str(tools) + os.pathsep + os.environ['PATH'], 'FK_FAKE': str(self.fake), 'TMPDIR': str(self.base)}
         for name in ('CLAUDE_PROJECT_DIR', 'FLUTTER_KNOWLEDGE_STOP_HOOK', 'FLUTTER_KNOWLEDGE_HOT_RELOAD'):
             self.env.pop(name, None)
@@ -344,7 +428,7 @@ class RunningAppCase(unittest.TestCase):
         return {'timestamp': time.time() * 1000 + 1, 'bytes': base64.b64encode('\n'.join([*lines, '']).encode()).decode()}
 
     def talk(self, *messages, cwd=None, env=None):
-        lines = [json.dumps({'jsonrpc': '2.0', 'id': index, **message}, ensure_ascii=False) for index, message in enumerate(messages)]
+        lines = [message if callable(message) else json.dumps({'jsonrpc': '2.0', 'id': index, **message}, ensure_ascii=False) for index, message in enumerate(messages)]
         process = subprocess.Popen([NODE, str(SERVER)], cwd=cwd or self.project, env={**self.env, **(env or {})}, encoding='utf-8',
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         answers = []
@@ -352,6 +436,9 @@ class RunningAppCase(unittest.TestCase):
         limit.start()
         try:
             for line in lines:
+                if callable(line):
+                    line()
+                    continue
                 process.stdin.write(line + '\n')
                 process.stdin.flush()
                 answers.append(json.loads(process.stdout.readline()))
@@ -360,7 +447,7 @@ class RunningAppCase(unittest.TestCase):
             limit.cancel()
             process.kill()
         self.assertEqual((process.returncode, errors), (0, ''))
-        self.assertEqual([answer['id'] for answer in answers], list(range(len(lines))))
+        self.assertEqual([answer['id'] for answer in answers], [index for index, line in enumerate(lines) if not callable(line)])
         return [answer.get('result', answer.get('error')) for answer in answers]
 
     def ask(self, tool, args=None, **options):
@@ -424,9 +511,9 @@ class ServerTests(RunningAppCase):
     def test_says_when_no_app_runs_or_the_sdk_is_too_old(self):
         self.state['daemons'] = []
         self.save()
-        for tool in ('hot_reload', 'get_runtime_errors', 'widget_inspector', 'drive_app', 'http_requests'):
+        for tool in ('hot_reload', 'get_runtime_errors', 'widget_inspector', 'http_requests'):
             with self.subTest(tool=tool):
-                self.assertIn('Do not start one yourself', self.ask(tool))
+                self.assertIn('`drive_app` starts one', self.ask(tool))
         self.state['daemons'] = 'Usage: dart tooling-daemon [arguments]'
         self.save()
         self.assertIn('needs the Dart SDK 3.13 or newer', self.ask('get_runtime_errors'))
@@ -1123,7 +1210,7 @@ class ServerTests(RunningAppCase):
             console.log(await live.find().catch(failure));
             console.log((await live.find()).length);
             live.close();
-        '''), ['the app on Test Phone does not answer. It may be in the background or on a locked device, so ask the user to open it.', '1'])
+        '''), ['the app on Test Phone does not answer. It may be in the background or on a locked device. `drive_app` starts one on a simulator.', '1'])
 
     def test_a_call_without_an_answer_leaves_a_live_dart_server_running(self):
         self.state['hold'] = ['connect', 1]
@@ -1386,6 +1473,319 @@ class ServerTests(RunningAppCase):
         self.assertLess(len(first), 360)
         self.assertEqual(second, 'crate 0.1.0 (released 2024-01-02, before it 1.9.0 on 2024-01-02, needs Dart ^3.9.0, Flutter >=3.35.0, discontinued, replaced by parcel): ')
         self.assertTrue(self.ask('pub_dev_search', {'query': 'boxes'}, env=site).startswith('parcel 2.1.0 (12 likes, 900 downloads, 150/160 points, example.invalid): Sends boxes.'))
+
+
+class LaunchTests(RunningAppCase):
+    def setUp(self):
+        super().setUp()
+        self.write('ios/Runner.xcodeproj/project.pbxproj', 'PRODUCT_BUNDLE_IDENTIFIER = com.example.app;\n')
+        self.age_files()
+        self.state = {'daemons': [], 'apps': {}, 'built': self.app(screens=[screen(('text', 'Trips'))]),
+                      'simulators': {'SIM-1': {'name': 'iPhone One', 'state': 'Shutdown'}, 'SIM-2': {'name': 'iPhone Two', 'state': 'Shutdown'}}}
+        self.save()
+        self.install('SIM-2', 'com.example.app')
+
+        self.addCleanup(self.end_closing)
+
+    def record(self, kind, key):
+        return self.base / f'flutter-knowledge-{kind}-{hashlib.sha256(key.encode()).hexdigest()}.json'
+
+    def end_closing(self):
+        for simulator in self.state['simulators']:
+            opened, closing = self.record('opened', simulator), self.record('closing', simulator)
+            deadline = time.time() + 5
+            while opened.exists() and 'left' in opened.read_text() and not closing.exists() and time.time() < deadline:
+                time.sleep(0.05)
+            if closing.exists():
+                try:
+                    os.kill(json.loads(closing.read_text())['pid'], signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+    def install(self, simulator, app, age=0):
+        owner = self.fake / simulator / 'Containers/Bundle/Application/1A2B/.com.apple.mobile_container_manager.metadata.plist'
+        owner.parent.mkdir(parents=True, exist_ok=True)
+        owner.write_bytes(b'bplist00\x5f\x10' + app.encode() + b'\x00')
+        os.utime(owner, (time.time() - age,) * 2)
+
+    def change(self, **values):
+        self.state = {**json.loads((self.fake / 'state.json').read_text()), **values}
+        self.save()
+
+    def drive(self, *given, **options):
+        def message(steps):
+            return {'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': steps}}}
+
+        answers = self.talk(*(steps if callable(steps) else message(steps) for steps in given), **options)
+        return [answer['content'][0]['text'] for answer in answers]
+
+    def runs(self):
+        log = self.fake / 'calls.log'
+        deadline = time.time() + 5
+        while time.time() < deadline and not any(word in log.read_text() for word in ('"stopped"', '"killed"', '"failed"')) and '"run"' in log.read_text():
+            time.sleep(0.05)
+        found = [json.loads(line) for line in log.read_text().splitlines()]
+        log.unlink()
+        return [[*call[:1], *call[2:]] if call[0] == 'run' else call for call in found if call[0] in ('run', 'boot', 'shutdown', 'stopped', 'killed', 'devices')]
+
+    def test_it_starts_the_app_where_it_is_installed_and_closes_it_with_the_session(self):
+        answer, = self.drive(['look'])
+        self.assertEqual(answer.splitlines(), ['Started the app on iPhone Two, a simulator without a window.', 'The screen looks the same as before the steps:', '- "Trips"', 'No new runtime errors.'])
+        self.assertEqual(self.runs(), [['boot', 'SIM-2'], ['run', 'SIM-2'], ['stopped']])
+
+    def test_the_simulator_stays_open_for_the_next_session_and_closes_later(self):
+        def close_after(minutes, **simulator):
+            self.end_closing()
+            self.record('closing', 'SIM-2').unlink(missing_ok=True)
+            opened = self.record('opened', 'SIM-2')
+            opened.write_text(json.dumps({**json.loads(opened.read_text()), 'left': (time.time() - 60 * minutes) * 1000}))
+            simulators = json.loads((self.fake / 'state.json').read_text())['simulators']
+            before = simulators['SIM-2']
+            self.change(simulators={**simulators, 'SIM-2': {**before, **simulator}})
+            closing = subprocess.Popen([NODE, str(PLUGIN / 'mcp/devices.mjs'), 'SIM-2'], env=self.env)
+            try:
+                closing.wait(2)
+            except subprocess.TimeoutExpired:
+                closing.kill()
+                closing.wait()
+            state = json.loads((self.fake / 'state.json').read_text())['simulators']['SIM-2']['state']
+            self.change(simulators={**simulators, 'SIM-2': before})
+            return state
+
+        self.drive(['look'])
+        self.runs()
+        self.assertIn('Started the app on iPhone Two, a simulator without a window.', self.drive(['look'])[0])
+        self.assertEqual(self.runs(), [['run', 'SIM-2'], ['stopped']])
+        self.assertEqual(close_after(25), 'Booted')
+        self.assertEqual(close_after(31, apps=['com.example.app']), 'Booted')
+        self.assertEqual(close_after(31, boot=8), 'Booted')
+        self.assertEqual(close_after(31), 'Shutdown')
+
+    def test_it_opens_the_last_build_while_only_dart_code_is_new(self):
+        flutter = self.base / 'flutter'
+        (flutter / 'bin/cache').mkdir(parents=True)
+        (flutter / 'bin/cache/engine.stamp').write_text('one')
+
+        def packages(*others):
+            listed = [{'name': 'app', 'rootUri': '../'}, {'name': 'flutter', 'rootUri': (flutter / 'packages/flutter').as_uri()}, {'name': 'http', 'rootUri': 'file:///cache/hosted/pub.dev/http-1.0.0'}, *others]
+            self.write('.dart_tool/package_config.json', json.dumps({'packages': listed, 'flutterRoot': flutter.as_uri(), 'pubCache': 'file:///cache'}))
+
+        packages()
+        self.write('stage.json', '{}')
+        flags = '--dart-define-from-file=stage.json'
+        self.write('.vscode/launch.json', json.dumps({'configurations': [{'name': 'Staging', 'type': 'dart', 'toolArgs': [flags]}]}))
+        self.age_files()
+        self.drive(['look'])
+        self.assertEqual(self.runs(), [['boot', 'SIM-2'], ['run', 'SIM-2', flags], ['stopped']])
+        for reason, change, begins, restarts in (
+            ('nothing is new', lambda: None, True, False),
+            ('Dart code', lambda: self.write(SCREEN, 'new\n'), True, True),
+            ('a text', lambda: self.write('assets/translations/en.json', '{}'), False, False),
+            ('one more asset', lambda: self.write('assets/translations/ar.json', '{}'), False, False),
+            ('one asset less', lambda: (self.project / 'assets/translations/ar.json').unlink(), False, False),
+            ('a resource of the localizations', lambda: self.write('lib/l10n/app_en.arb', '{}'), False, False),
+            ('native code', lambda: self.write('ios/Runner/AppDelegate.swift', 'new'), False, False),
+            ('the project of Xcode', lambda: self.write('ios/Runner.xcodeproj/project.pbxproj', 'PRODUCT_BUNDLE_IDENTIFIER = com.example.app;\n'), False, False),
+            ('a file that pub get writes', lambda: self.write('ios/Flutter/Generated.xcconfig', 'new'), True, False),
+            ('the packages', lambda: self.write('pubspec.lock', 'new'), False, False),
+            ('the values given by a file', lambda: self.write('stage.json', '{"A": 1}'), False, False),
+            ('a build of someone else', lambda: self.write('build/ios/iphonesimulator/Runner.app/Info.plist', 'other'), False, False),
+            ('another Flutter', lambda: (flutter / 'bin/cache/engine.stamp').write_text('two'), False, False),
+            ('a package beside the project', lambda: packages({'name': 'own', 'rootUri': '../../git/own'}), False, False),
+            ('a package inside the project', lambda: packages({'name': 'own', 'rootUri': '../packages/own'}), False, False),
+        ):
+            with self.subTest(reason=reason):
+                change()
+                answer, = self.drive(['look'])
+                self.assertEqual(answer.splitlines()[0], f'Started the app on iPhone Two, a simulator without a window with `{flags}`.')
+                self.assertEqual('Hot restarted the app.' in answer, restarts, answer)
+                self.assertEqual(self.runs(), [['run', *(['last build'] if begins else []), 'SIM-2', flags], ['stopped']])
+        packages()
+        self.write('pubspec.yaml', 'name: app\nversion: 1.0.0\n')
+        self.change(run={'resolves': True})
+        self.drive(['look'])
+        self.runs()
+        self.change(run={'last build fails': True})
+        self.assertIn('Started the app', self.drive(['look'])[0])
+        self.assertEqual(self.runs(), [['run', 'last build', 'SIM-2', flags], ['run', 'SIM-2', flags], ['stopped']])
+        self.drive(['run --flavor stage', 'look'])
+        self.assertEqual(self.runs()[0], ['run', 'SIM-2', '--flavor', 'stage'])
+
+    def test_an_early_start_answers_at_once_and_the_next_call_brings_in_the_changes(self):
+        self.change(run={'takes': 1.5})
+        up, times = [], []
+
+        (self.fake / 'calls.log').touch()
+        missed = (SCREEN, 'assets/translations/en.json', '.dart_tool/package_config.json')
+        self.write('assets/translations/ar.json', '{}\n')
+        self.age_files()
+
+        def change():
+            up.append(self.record('launch', str(self.project)).exists())
+            while '"run"' not in (self.fake / 'calls.log').read_text():
+                time.sleep(0.05)
+            self.write('pubspec.yaml', 'name: app\nversion: 1.0.0\n')
+            for path in missed:
+                self.write(path, '{"packages": []}\n')
+            times.append((self.project / missed[-1]).stat().st_mtime)
+
+        first, waiting, second, third = self.drive(['run'], change, ['run'], ['look'], lambda: self.write(SCREEN, 'again\n'), ['look'])
+        self.assertEqual((up, self.record('launch', str(self.project)).exists()), ([False], True))
+        for path in (*missed, 'assets/translations/ar.json'):
+            self.assertGreater((self.project / path).stat().st_mtime, times[0], path)
+        self.assertIn('Starting the app on iPhone Two: some seconds, or a few minutes', first)
+        self.assertEqual(waiting, first)
+        self.assertEqual(second.splitlines()[:2], ['Started the app on iPhone Two, a simulator without a window.', 'Hot restarted the app. No runtime errors.'])
+        self.assertEqual(third.splitlines()[0], 'Hot reloaded the app. No runtime errors.')
+        self.assertEqual(self.runs(), [['boot', 'SIM-2'], ['run', 'SIM-2'], ['stopped']])
+
+    def test_a_change_to_the_open_app_leaves_it_on_its_screen(self):
+        changed = self.drive(['look'], lambda: self.write(SCREEN, 'new\n'), ['look'])[1]
+        self.assertEqual(changed.splitlines()[0], 'Hot reloaded the app. No runtime errors.')
+
+    def test_the_other_tools_say_that_it_is_starting(self):
+        self.change(run={'takes': 3})
+        ask = {'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': ['run']}}}
+        answers = self.talk(ask, lambda: time.sleep(0.8), *({'method': 'tools/call', 'params': {'name': name}} for name in ('get_runtime_errors', 'hot_reload')))
+        for answer in answers[1:]:
+            self.assertRegex(answer['content'][0]['text'], r'^The app is still starting on iPhone Two \(.*, \d+ s so far\)\. `drive_app` waits for it\.$')
+        self.assertEqual(self.runs()[-1], ['killed'])
+
+    def test_a_failed_build_is_told_once_without_the_chatter_and_tried_again(self):
+        error = "lib/main.dart:3:7: Error: Expected ';' after this."
+        self.change(run={'fails': True, 'says': ['Launching lib/main.dart on iPhone Two in debug mode...', 'Failed to build iOS app', error, '** BUILD FAILED **']})
+        reason = f'The app could not be started on iPhone Two:\n  {error}'
+        late = lambda: time.sleep(0.6)
+        self.assertEqual(self.drive(['run'], late, ['look'], ['look'])[1:], [reason, reason])
+        self.assertEqual([call for call in self.runs() if call[0] == 'run'], [['run', 'SIM-2']] * 2)
+
+        def fix():
+            late()
+            self.write(SCREEN, 'fixed\n')
+            self.change(run={})
+
+        self.assertIn('Started the app on iPhone Two, a simulator without a window with `--flavor stage`.', self.drive(['run --flavor stage'], fix, ['look'])[1])
+
+    def test_a_project_with_several_ways_asks_once_and_remembers(self):
+        def config(name, flavor, more=''):
+            return (f'<configuration name="{name}" type="FlutterRunConfigurationType" factoryName="Flutter"><option name="additionalArgs" value="{more}" />'
+                    f'<option name="buildFlavor" value="{flavor}" /><option name="filePath" value="$PROJECT_DIR$/lib/main.dart" /></configuration>')
+
+        self.write('.idea/workspace.xml', f"<project>{config('Live', 'prod')}{config('Staging', 'stage', '--dart-define=KEY=secret --dart-define-from-file=stage.json')}</project>")
+        self.write('.vscode/launch.json', '{\n  // notes\n  "configurations": [\n    {"name": "Speed", "type": "dart", "flutterMode": "profile"},\n  ],\n}')
+        question, = self.drive(['look'])
+        self.assertIn('this project runs in several ways: `run Live`, `run Staging`.', question)
+        self.assertIn('never the one for production unless the user says so', question)
+        chosen = ['--flavor', 'stage', '--dart-define=KEY=secret', '--dart-define-from-file=stage.json']
+        self.assertIn('Started the app on iPhone Two, a simulator without a window with `--flavor stage --dart-define=KEY --dart-define-from-file=stage.json`.', self.drive(['run staging', 'look'])[0])
+        self.assertIn('Started the app', self.drive(['look'])[0])
+        self.assertEqual([call for call in self.runs() if call[0] == 'run'], [['run', 'SIM-2', *chosen]] * 2)
+        unknown, wrong = self.drive(['run dev', 'look'], ['run --release', 'look'])
+        self.assertIn('there is no run configuration named "dev", only "Live", "Staging"', unknown)
+        self.assertIn('`run` does not take `--release`', wrong)
+
+    def test_flavors_and_entry_points_are_ways_too(self):
+        self.write('lib/main_dev.dart', '\n')
+        self.write('android/app/build.gradle.kts', 'android {\n    productFlavors {\n        create("dev") {\n        }\n        create("prod") {\n        }\n    }\n    buildTypes {\n        release {\n        }\n    }\n}\n')
+        question, = self.drive(['look'])
+        self.assertIn('`run --flavor dev`, `run --flavor prod`, `run --flavor dev --target lib/main_dev.dart`, `run --flavor prod --target lib/main_dev.dart`', question)
+        self.assertIn('Started the app', self.drive(['run --flavor dev -t lib/main_dev.dart --dart-define "A=b c"', 'look'])[0])
+        self.assertIn(['run', 'SIM-2', '--flavor', 'dev', '--target', 'lib/main_dev.dart', '--dart-define', 'A=b c'], self.runs())
+
+    def test_it_takes_no_simulator_that_is_in_use(self):
+        simulators = self.state['simulators']
+        flutter = 'dartvm /flutter/bin/cache/flutter_tools.snapshot run --machine'
+        waiting = subprocess.Popen(['sleep', '60'])
+        self.addCleanup(waiting.wait)
+        self.addCleanup(waiting.kill)
+        claims = self.record('device', 'SIM-2')
+        for reason, change, device in (
+            ('nothing open', {}, 'SIM-2'),
+            ('an open one', {'SIM-1': {'state': 'Booted'}}, 'SIM-2'),
+            ('the app left open', {'SIM-2': {'state': 'Booted', 'apps': ['com.example.app', 'com.apple.springboard']}}, 'SIM-2'),
+            ('the app that someone runs', {'SIM-2': {'state': 'Booted', 'apps': ['com.example.app']}, 'processes': flutter}, 'SIM-1'),
+            ('another app', {'SIM-2': {'state': 'Booted', 'apps': ['com.example.other']}}, 'SIM-1'),
+            ('another session', {'claim': waiting.pid}, 'SIM-1'),
+            ('a session that is gone', {'claim': 99999999}, 'SIM-2'),
+        ):
+            with self.subTest(reason=reason):
+                now = {key: {**item, **change.get(key, {})} for key, item in simulators.items()}
+                self.change(simulators=now, processes=change.get('processes', ''), daemons=[], apps={})
+                claims.unlink(missing_ok=True)
+                if 'claim' in change:
+                    claims.write_text(json.dumps({'pid': change['claim']}))
+                self.assertIn('Started the app on', self.drive(['look'])[0])
+                self.assertIn(['run', device], self.runs())
+
+    def test_a_named_device_and_what_is_open_for_android(self):
+        self.change(devices=[{'id': 'emulator-5554', 'name': 'Pixel 9', 'targetPlatform': 'android-arm64', 'emulator': True}, {'id': 'PHONE', 'name': 'Phone of the user', 'targetPlatform': 'ios', 'emulator': False}])
+        self.assertIn('Started the app on Phone of the user.', self.drive(['run -d phone of', 'look'])[0])
+        self.assertIn(['run', 'PHONE'], self.runs())
+        self.assertIn('there is no device named "Galaxy". There are Pixel 9, Phone of the user, iPhone Two, iPhone One.', self.drive(['run -d Galaxy', 'look'])[0])
+        shutil.move(self.project / 'ios', self.project / 'android')
+        self.assertIn('Started the app on Pixel 9.', self.drive(['look'])[0])
+        self.change(devices=[])
+        self.assertIn('no simulator or emulator is free here. `flutter emulators` lists them', self.drive(['look'])[0])
+        shutil.rmtree(self.project / 'android')
+        self.assertIn('this project has no `ios` or `android` folder', self.drive(['look'])[0])
+
+    def test_an_app_that_closed_or_has_new_native_code_starts_again(self):
+        def crash():
+            log = self.fake / 'calls.log'
+            pid = next(json.loads(line)[1] for line in log.read_text().splitlines() if line.startswith('["run"'))
+            self.change(daemons=[], apps={}, run={})
+            os.kill(pid, 9)
+            time.sleep(0.5)
+
+        def message(name):
+            return {'method': 'tools/call', 'params': {'name': name, 'arguments': {}}}
+
+        def plugin():
+            self.write('.dart_tool/../.flutter-plugins-dependencies', json.dumps({'plugins': {'ios': [{'name': 'camera', 'path': '/cache/camera-1.0.0/', 'native_build': True}, {'name': 'dart_only', 'path': '/cache/dart_only-1.0.0/', 'native_build': False}]}}))
+
+        self.change(run={'then': ['A fine line', '*** Terminating app due to uncaught exception NSInternalInconsistencyException']})
+        _, crashed, same, native = self.drive(['look'], crash, ['look'], ['look'], plugin, ['look'])
+        self.assertEqual(crashed.splitlines()[:2], ['Started the app on iPhone Two, a simulator without a window. It had closed by itself.', '  *** Terminating app due to uncaught exception NSInternalInconsistencyException'])
+        self.assertNotIn('Started', same)
+        self.assertIn('Its native code is new, so it was built again.', native.splitlines()[0])
+        self.assertEqual([call[0] for call in self.runs()], ['boot', 'run', 'run', 'stopped', 'run', 'stopped'])
+        self.change(run={'then': ['*** Terminating app due to uncaught exception NSInternalInconsistencyException']})
+        _, first, second = self.talk(message('drive_app'), crash, message('get_runtime_errors'), message('get_runtime_errors'))
+        closed = 'The app closed by itself. `drive_app` starts it again.'
+        self.assertEqual(first['content'][0]['text'].splitlines(), [closed, '  *** Terminating app due to uncaught exception NSInternalInconsistencyException'])
+        self.assertEqual(second['content'][0]['text'], closed)
+
+    def test_it_starts_one_beside_an_app_that_does_not_answer(self):
+        self.change(daemons=[{'wsUri': 'ws://daemon', 'workspaceRoot': str(self.project)}], apps={'ws://asleep': self.app(device='Phone of the user')}, hold=['ws://asleep', 1])
+        self.assertEqual(self.drive(['look'])[0].splitlines()[0], 'Started the app on iPhone Two, a simulator without a window. The one on Phone of the user does not answer.')
+
+    def test_errors_from_its_console_and_a_start_without_a_screen_are_told(self):
+        uncaught = ['flutter: [ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled Exception: Bad state: No key', f'#0      load (package:app/{SCREEN[4:]}:7:3)', '#1      main (package:app/main.dart:3:1)', 'flutter: fine again']
+        self.change(run={'then': uncaught})
+        late = lambda: time.sleep(0.3)
+        line = f'Uncaught: Bad state: No key ({SCREEN}:7:3)'
+        ask = {'method': 'tools/call', 'params': {'name': 'get_runtime_errors', 'arguments': {}}}
+        look = {'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': ['look']}}}
+        errors = self.talk(look, late, ask)[1]['content'][0]['text']
+        self.assertEqual(errors, f'Runtime errors since the last reload:\n- {line}')
+        self.change(built={**self.state['built'], 'first frame': 'false'}, run={'then': uncaught}, daemons=[], apps={})
+        self.assertEqual(self.drive(['look'])[0].splitlines()[1:], ['It shows no screen, so none of the steps was taken: `main()` stopped before `runApp`, or a splash still waits.', line])
+
+    def test_it_names_the_project_files_that_the_build_changed(self):
+        subprocess.run([GIT, '-C', str(self.project), 'init', '-q'], check=True)
+        self.write('ios/Podfile', 'mine')
+        self.change(run={'writes': [str(self.project / 'ios' / name) for name in ('Podfile', 'Podfile.lock', 'notes.txt')]})
+        self.assertIn('The build itself changed `ios/Podfile.lock`: leave that and name it in your answer.', self.drive(['look'])[0])
+
+    def test_two_sessions_do_not_meet_on_one_simulator(self):
+        other = subprocess.Popen([NODE, str(SERVER)], cwd=self.project, env=self.env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(other.communicate)
+        self.change(run={'takes': 1.5})
+        other.stdin.write(json.dumps({'id': 1, 'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': ['run']}}}) + '\n')
+        other.stdin.flush()
+        self.assertIn('on iPhone Two', other.stdout.readline())
+        self.assertIn('on iPhone One', self.drive(['run'])[0])
+        self.assertIn('another session runs its app on iPhone Two', self.drive(['run -d iPhone Two'])[0])
 
 
 class SourceCheckTests(RunningAppCase):
