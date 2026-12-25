@@ -194,7 +194,7 @@ class ReferenceCaptureTests(unittest.TestCase):
             '<div class="switch"></div><div class="item">Cairo</div>'
             f'<div style="height:20px;background:url(data:image/png;base64,{"A" * 900}) center/cover"></div>'
             '<input type="checkbox" checked style="display:block;margin:0;width:20px;height:20px">'
-            '<select style="display:block;border:0;width:60px;height:20px"><option>One</option><option selected>Two</option></select>')
+            '<select style="display:block;border:0;width:60px;height:20px;background:#fff"><option>One</option><option selected>Two</option></select>')
         self.assertEqual(lines[1:lines.index('')], [
             '  "Trips" 24/700 #111827 lh:30 font:Georgia @0,0 390x30',
             '  box @0,30 390x50 border-top:2,dashed,#94a3b8 border-right:2,dashed,#94a3b8 border-bottom:2,transparent border-left:2,dashed,#94a3b8',
