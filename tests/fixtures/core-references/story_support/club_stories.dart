@@ -79,7 +79,7 @@ void someoneReports([String fault = 'club']) =>
       await person.tapsOn('the menu', find.byTooltip('More'));
       await person.taps('Report');
       await person.taps('Give back');
-      await person.taps('Yes, give it back');
+      await person.taps('Give back');
     });
 
 void someoneInvites([String fault = 'club']) =>

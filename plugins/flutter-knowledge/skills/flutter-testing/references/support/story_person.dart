@@ -1025,9 +1025,10 @@ class Person {
       return true;
     }
     await _settles(_rest, _second);
-    await _canSoonDo(_acts.last);
+    final closed = _places.where((one) => !one.route.isActive).firstOrNull;
+    var from = closed?.step ?? _acts.length - 1;
+    await _canSoonDo(_acts[from]);
     final known = {...server.failed.values};
-    var from = _acts.length - 1;
     while (from > 0 && !_canDo(_acts[from])) {
       from--;
     }

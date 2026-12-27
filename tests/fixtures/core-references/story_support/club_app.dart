@@ -344,7 +344,7 @@ class _CourtScreenState extends State<CourtScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Yes, give it back'),
+            child: const Text('Give back'),
           ),
         ],
       ),

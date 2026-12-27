@@ -13,7 +13,7 @@ taps "Report"
   POST /courts/3/report is refused: The server says no to POST /courts/*/report.
   POST /courts/3/report breaks down: You seem to be offline.
 
-taps "Yes, give it back"
+taps "Give back"
   POST /courts/3/leave loses its connection: You seem to be offline.
   POST /courts/3/leave is refused: The server says no to POST /courts/*/leave.
   POST /courts/3/leave breaks down: You seem to be offline.

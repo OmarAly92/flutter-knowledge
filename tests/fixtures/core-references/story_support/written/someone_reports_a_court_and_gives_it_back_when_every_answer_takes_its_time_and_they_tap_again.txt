@@ -9,7 +9,7 @@ taps "Report", and waits
   - Thank you.
   + (it is working)
 
-taps "Yes, give it back", and waits
+taps "Give back", and waits
   as after it, but
   - [Book]
   - It is free again.

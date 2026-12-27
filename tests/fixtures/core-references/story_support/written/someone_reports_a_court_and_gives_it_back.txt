@@ -77,10 +77,19 @@ taps "Report"
   Thank you.
 
 taps "Give back"
-  Give it back?
-  [Yes, give it back]
+  - [Back]
+  - Court 3
+  - [Like]
+  - [More]
+  - (x) [Times]
+  - ( ) [Rules]
+  - Open until 10 pm
+  - [Book]
+  - [Bookings]
+  - Thank you.
+  + Give it back?
 
-taps "Yes, give it back"
+taps "Give back"
   -> POST /courts/3/leave
   [Back]
   Court 3
