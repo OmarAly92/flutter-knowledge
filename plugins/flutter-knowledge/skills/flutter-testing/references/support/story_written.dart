@@ -279,6 +279,7 @@ class _Untouched {
   static final _sizes = <String, Set<int>>{};
   static final _additions = <String, Set<int>>{};
   static final _facts = <String, List<Map<String, bool>>>{};
+  static final _questions = <String>{};
   static const _mostPairs = 8;
 
   static void beginsFile() {
@@ -350,6 +351,8 @@ class _Untouched {
 
   static void hasOneAlready(String request) => _additions[request]?.add(1);
 
+  static void asks(String what) => _questions.add(what);
+
   static void _tells() {
     final left = [
       for (final MapEntry(:key, :value) in [
@@ -381,6 +384,9 @@ class _Untouched {
       stdout.writeln(
         'Never in one reply of $key: ${apart.join(', ')}. Which of these can there be?',
       );
+    }
+    for (final one in _questions) {
+      stdout.writeln('On one day $one. Would they expect that?');
     }
     if (held.isEmpty) return;
     stdout.writeln(

@@ -1,0 +1,2 @@
+taps "Order it", and the server does it, but its answer is lost
+  as after taps "Order it"

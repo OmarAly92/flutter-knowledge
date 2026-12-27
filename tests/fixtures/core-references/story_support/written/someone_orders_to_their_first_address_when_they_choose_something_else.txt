@@ -1,0 +1,2 @@
+taps "Check out", with one in GET /basket already
+  + (x) [My work (older)]

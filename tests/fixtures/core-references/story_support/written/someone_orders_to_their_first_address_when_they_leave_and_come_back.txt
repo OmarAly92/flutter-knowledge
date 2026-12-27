@@ -1,0 +1,46 @@
+pulls down after opens the app with no connection
+  + You seem to be offline.
+
+taps "Add an address" again, after all they did there
+  as the first time: nothing is left of what they did there
+
+goes back at the end from what "Check out" opened
+  - [Check out]
+  + [Check out | It is on its way]
+
+taps "Check out" again, after all they did there
+  as after taps "Order it"
+
+goes back before "Save it", and taps "Add an address" again
+  as the first time, and this is forgotten
+  - [Its name | <My work>]
+
+goes back before "Order it"
+  - [Check out]
+  + [Check out | To My work]
+
+goes back before "Order it", and taps "Check out" again
+  as they left it
+
+taps "Order it", and goes back while POST /orders is on its way
+  - [Check out]
+  + [Check out | To My work]
+
+taps "Check out" again, while POST /orders is on its way
+  - Order it
+  + (x) [My work]
+  + (it is working)
+
+then the answer to POST /orders comes
+  as after taps "Order it"
+
+taps "Order it", goes back, and only then POST /orders is refused
+  + The server says no to POST /orders.
+
+taps "Check out" again, after POST /orders was refused
+  as after taps "Save it", but
+  + The server says no to POST /orders.
+
+reads the refusal of POST /orders, goes back, and taps "Check out" again
+  as after taps "Save it", but
+  + The server says no to POST /orders.

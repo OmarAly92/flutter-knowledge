@@ -352,6 +352,10 @@ class _TurnsBack {
     for (final step in _ends(plain._steps)) {
       await _tale.isTold(turn: _LeavesHalfway(plain._steps, _tale.notes, step));
     }
+    for (final step in plain._steps) {
+      final turn = _LeavesWithAChoice.of(_tale, plain._steps, step);
+      if (turn != null) await _tale.isTold(turn: turn);
+    }
     for (final (:at, :request) in _changesOf(plain, inAPlace: true)) {
       await _tale.isTold(
         turn: _LeavesWhileItIsSent(plain._steps, _tale, at, request),
@@ -652,11 +656,37 @@ List<_Step> _ends(List<_Step> steps) {
         step.left == place && step.path != null;
     if (!isEnd) {
       begun.add(place);
-    } else if (begun.contains(place) && ended.add(place)) {
-      ends.add(step);
+      continue;
     }
+    if (begun.contains(place) && ended.add(place)) ends.add(step);
+    final under = steps[place].place;
+    if (under != null) begun.add(under);
   }
   return ends;
+}
+
+List<String> _under(
+  Person person,
+  _Step opener,
+  List<String> left,
+  List<_Step> first, [
+  int? end,
+]) {
+  final reads = _reads(person._now, not: opener.before, known: first);
+  final isChosen = _without(
+    left,
+    opener.after,
+  ).any((line) => line.startsWith('(x) '));
+  final made = first
+      .sublist(opener.index + 1, end)
+      .where((one) => one.place != opener.index)
+      .where((one) => one.sent.any((sent) => sent.changes && !sent.isDirected))
+      .lastOrNull;
+  if (reads.isNotEmpty || !isChosen || made == null) return reads;
+  _Untouched.asks(
+    'they go back after "${made.name}", and the screen reads as before it',
+  );
+  return ['  as before: nothing here tells of "${made.name}"'];
 }
 
 class _LeavesHalfway extends _Turn {
@@ -678,7 +708,7 @@ class _LeavesHalfway extends _Turn {
     if (!hadDone || !await person._goesOut(byButton: true)) throw _Enough();
     _notes.add(
       'goes back before "${_end.name}"',
-      _reads(person._now, not: opener.before, known: _first),
+      _under(person, opener, then, _first, _end.index),
     );
     if (!await person._redoes(opener.index)) throw _Enough();
     final now = person._now;
@@ -702,6 +732,102 @@ class _LeavesHalfway extends _Turn {
   }
 
   static final _isTheirs = RegExp(r'\(x\)|<[^>]*[^>#\s][^>]*>');
+}
+
+class _LeavesWithAChoice extends _Turn {
+  _LeavesWithAChoice(this._tale, this._opener, this._step, this._said);
+
+  static _LeavesWithAChoice? of(_Tale tale, List<_Step> steps, _Step step) {
+    final (choice, place) = (step.choice, step.place);
+    if (choice == null || place == null || step.opens) return null;
+    if (choice.now.isEmpty) return null;
+    final said = _naming(choice, steps[place]);
+    if (said.isEmpty) return null;
+    return _LeavesWithAChoice(tale, steps[place], step, said);
+  }
+
+  final _Tale _tale;
+  final _Step _opener;
+  final _Step _step;
+  final List<String> _said;
+
+  _Choice get _choice => _step.choice!;
+
+  @override
+  String get situation => 'they choose "${_step.label}" and go back';
+
+  static String _tight(String text) => text.replaceAll(RegExp(r'[\s-]'), '');
+
+  static bool _names(String line, String word) =>
+      _tight(line).contains(_tight(word));
+
+  static List<String> _naming(_Choice choice, _Step opener) {
+    final page = opener.before;
+    final besides = [...choice.now, ...choice.besides];
+    Set<String> namedIn(String line) => {
+      if (!line.startsWith('(') && !besides.any((one) => _names(line, one)))
+        ...choice.was.where((one) => _names(line, one)),
+    };
+    bool isAValue(String line, Set<String> named) {
+      var rest = _tight(line);
+      for (final one in [opener.label, ...named]) {
+        rest = rest.replaceAll(_tight(one), '');
+      }
+      return !rest.contains(_digit);
+    }
+
+    bool isTheirs(String line, String word) =>
+        opener.label.isNotEmpty &&
+        line.contains('[') &&
+        line.contains(opener.label) &&
+        RegExp(
+          '(^|[^\\p{L}\\d])${RegExp.escape(word)}\\]?(\$|[,،]| [|·])',
+          unicode: true,
+        ).hasMatch(line);
+    for (final (at, line) in page.indexed) {
+      final named = namedIn(line);
+      if (named.isEmpty || !isAValue(line, named)) continue;
+      if (named.length > 1) return [line];
+      if (named.any((one) => isTheirs(line, one))) return [line];
+      final next = page.elementAtOrNull(at + 1) ?? '';
+      final alsoNamed = namedIn(next).difference(named);
+      if (alsoNamed.isNotEmpty && isAValue(next, alsoNamed)) {
+        return [line, next];
+      }
+    }
+    return const [];
+  }
+
+  static final _digit = RegExp(r'\p{Nd}', unicode: true);
+
+  @override
+  Future<void> after(Person person, _Step step) async {
+    if (step.index != _step.index) return;
+    final isOut = step.left != null || await person._goesOut(byButton: true);
+    if (!isOut) throw _Enough();
+    final page = person._now;
+    final isTold = _without(page, _opener.before)
+        .any((line) => _choice.now.any((one) => _names(line, one)));
+    if (isTold || _without(_said, page).isNotEmpty) throw _Enough();
+    if (!await person._redoes(_opener.index)) throw _Enough();
+    bool isChosen(List<String> words) => person._now.any(
+      (line) =>
+          line.startsWith('(x) ') && words.every((one) => _names(line, one)),
+    );
+    final said = 'the screen still says "${_said.join(' ')}"';
+    if (isChosen(_choice.now)) {
+      _tale.has(
+        '$situation: $said, but opened again "${_step.label}" is chosen',
+      );
+    } else if (isChosen(_choice.was)) {
+      _tale.notes.add('chooses "${_step.label}", and goes back', [
+        for (final line in _said) '  still "$line"',
+        '  and opened again it is forgotten',
+      ]);
+      _Untouched.asks('$situation: $said, and the choice is forgotten');
+    }
+    throw _Enough();
+  }
 }
 
 const _nothingIsLeft =
@@ -751,7 +877,7 @@ class _LeavesEachPlace extends _Turn {
       if (!await person._goesOut()) return;
       _notes.add(
         'goes back at the end from what "${opener.name}" opened',
-        _reads(person._now, not: opener.before, known: _first),
+        _under(person, _first[opener.index], then, _first),
       );
       await _comesAgain(person, opener.index, then);
     }

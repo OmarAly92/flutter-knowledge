@@ -1,0 +1,8 @@
+"Home · 12 Nile Street" instead of "My work · 7 Garden Road"
+  + -> POST /orders {address: 3, total: 120}
+
+taps "Order it", and "Home · 12 Nile Street" while POST /orders is on its way
+  - ( ) [Home · 12 Nile Street]
+  - (x) [My work · 7 Garden Road]
+  + (x) [Home · 12 Nile Street]
+  + ( ) [My work · 7 Garden Road]

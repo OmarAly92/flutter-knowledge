@@ -94,6 +94,10 @@ STORY_FAULTS = {
     'orders quiet': (LEAVES, 'now: nobody tells them', True),
     'orders sheet': (LEAVES, 'now: still "For your basket of EGP 120", and it is 127 now', True),
     'orders older': (LEAVES, 'they pull down, go on, and the older answer comes after taps "Order it"', True),
+    'orders shop card': (LEAVES, 'they choose "My work · 7 Garden Road" and go back: the screen still says "[Check out | To Home]", but opened again "My work · 7 Garden Road" is chosen', True),
+    'orders shop forgets': (LEAVES, 'now: chooses "My work · 7 Garden Road", and goes back now: still "[Check out | To Home]" now: and opened again it is forgotten', True),
+    'orders shop nameless': (LEAVES, 'was: goes back before "Order it" was: + [Check out | To My work]', False),
+    'orders shop silent': (LEAVES, 'now: as before: nothing here tells of "Save it"', True),
 }
 WORDS_OF_A_PROGRAM = 9
 OLDEST_DART = '3.0'
@@ -301,6 +305,19 @@ def check_stories(project):
     said = subprocess.run(command, cwd=project, capture_output=True, text=True, timeout=300).stdout
     if 'Never in one reply of GET /parcel: is_paid without courier, courier without is_paid.' not in said:
         problems.append(f'Nothing names what no reply holds together: {said[-1500:]}')
+    asking = project / 'test/stories/asking_test.dart'
+    asking.write_text("import 'orders_stories.dart';\n\nvoid main() {\n  someoneOrdersElsewhere('orders shop forgets');\n  someoneOrdersToTheirFirst('orders shop silent');\n}\n")
+    kept = {path: path.read_text() for path in written.parent.glob('someone_orders_to_their_*')}
+    command = ['flutter', 'test', '--no-pub', '--update-goldens', 'test/stories/asking_test.dart']
+    print('Running: ' + ' '.join(command), flush=True)
+    said = subprocess.run(command, cwd=project, capture_output=True, text=True, timeout=300).stdout
+    for what in ('they choose "My work · 7 Garden Road" and go back: the screen still says "[Check out | To Home]", and the choice is forgotten.',
+                 'they go back after "Save it", and the screen reads as before it.'):
+        if f'On one day {what} Would they expect that?' not in said:
+            problems.append(f'Nothing asks: {what} {said[-1500:]}')
+    for path, text in kept.items():
+        path.write_text(text)
+    asking.unlink()
     cases = project / 'test/stories/parcels_cases.txt'
     text = cases.read_text()
     cases.write_text(text.replace(' -> slow', ''))

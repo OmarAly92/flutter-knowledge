@@ -33,6 +33,7 @@ class BasketScreen extends StatefulWidget {
 
 class BasketScreenState extends State<BasketScreen> {
   final total = ValueNotifier(0);
+  final news = ValueNotifier(0);
   Json? basket;
   int? address;
   String? problem;
@@ -43,8 +44,33 @@ class BasketScreenState extends State<BasketScreen> {
 
   bool has(String fault) => widget.fault == 'orders $fault';
 
+  bool get isShop => widget.fault.startsWith('orders shop');
+
+  bool get isBehind => has('shop card') || has('shop silent');
+
   List<Json> addressesOf(Json basket) =>
       (basket['addresses'] as List).cast<Json>();
+
+  int? usualOf(Json basket) =>
+      addressesOf(
+            basket,
+          ).where((one) => one['is_usual'] as bool).firstOrNull?['id']
+          as int?;
+
+  String? get nameOfAddress {
+    if (has('shop nameless')) return null;
+    final id = isBehind ? usualOf(basket!) : address;
+    return addressesOf(
+          basket!,
+        ).where((one) => one['id'] == id).firstOrNull?['name']
+        as String?;
+  }
+
+  @override
+  void setState(VoidCallback change) {
+    super.setState(change);
+    news.value++;
+  }
 
   @override
   void initState() {
@@ -55,6 +81,7 @@ class BasketScreenState extends State<BasketScreen> {
   @override
   void dispose() {
     total.dispose();
+    news.dispose();
     super.dispose();
   }
 
@@ -90,11 +117,7 @@ class BasketScreenState extends State<BasketScreen> {
     basket = fresh;
     total.value = fresh['total'] as int;
     _firstTotal ??= fresh['total'] as int;
-    address ??=
-        addressesOf(fresh)
-                .where((one) => one['is_usual'] as bool)
-                .firstOrNull?['id']
-            as int?;
+    address ??= usualOf(fresh);
   }
 
   void says(String text) => ScaffoldMessenger.of(context)
@@ -110,6 +133,14 @@ class BasketScreenState extends State<BasketScreen> {
       isCutOff = true;
       return null;
     }
+  }
+
+  Future<void> checksOut() async {
+    final before = address;
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => Checkout(home: this)));
+    if (has('shop forgets')) setState(() => address = before);
   }
 
   Future<void> adds() async {
@@ -174,7 +205,8 @@ class BasketScreenState extends State<BasketScreen> {
             Text(
               'It costs EGP ${has('total') ? _firstTotal : basket['total']}',
             ),
-            OrderCard(home: this),
+            if (basket['last'] case final last?) Text('$last'),
+            if (isShop) ToCheckout(home: this) else OrderCard(home: this),
           ],
         ),
       ),
@@ -188,7 +220,55 @@ class BasketScreenState extends State<BasketScreen> {
     },
   );
 
-  void chooses(int id) => setState(() => address = id);
+  void chooses(int id) => setState(() {
+    address = id;
+    problem = null;
+  });
+}
+
+class ToCheckout extends StatelessWidget {
+  const ToCheckout({required this.home, super.key});
+
+  final BasketScreenState home;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (home.problem case final problem?) Text(problem),
+      InkWell(
+        onTap: home.checksOut,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            children: [
+              const Text('Check out'),
+              if (home.basket!['order'] != null)
+                const Text('It is on its way')
+              else if (home.nameOfAddress case final name?)
+                Text('To ${name.split(' · ').first}'),
+            ],
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+class Checkout extends StatelessWidget {
+  const Checkout({required this.home, super.key});
+
+  final BasketScreenState home;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Where to')),
+    body: ListenableBuilder(
+      listenable: home.news,
+      builder: (_, _) =>
+          SingleChildScrollView(child: OrderCard(home: home)),
+    ),
+  );
 }
 
 class OrderCard extends StatelessWidget {

@@ -1,3 +1,7 @@
 import 'orders_stories.dart';
 
-void main() => someoneOrders();
+void main() {
+  someoneOrders();
+  someoneOrdersElsewhere();
+  someoneOrdersToTheirFirst();
+}

@@ -1,0 +1,9 @@
+opens the app
+  GET /basket loses its connection: You seem to be offline.  [Try again]
+  GET /basket is refused: The server says no to GET /basket.  [Try again]
+  GET /basket breaks down: You seem to be offline.  [Try again]
+
+taps "Order it"
+  POST /orders loses its connection: You seem to be offline.
+  POST /orders is refused: The server says no to POST /orders.
+  POST /orders breaks down: You seem to be offline.

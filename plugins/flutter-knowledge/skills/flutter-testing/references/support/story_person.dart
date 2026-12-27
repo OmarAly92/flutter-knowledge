@@ -21,6 +21,8 @@ const _cutOff = 'outside the screen, and nothing scrolls there';
 
 typedef _Option = ({String path, String text});
 
+typedef _Choice = ({List<String> now, List<String> was, List<String> besides});
+
 typedef _Place = ({
   ModalRoute<Object?> route,
   ModalRoute<Object?> from,
@@ -43,6 +45,7 @@ class _Step {
   bool isTyped = false;
   String typed = '';
   List<_Option> others = const [];
+  _Choice? choice;
   List<String> after = const [];
   String icons = '';
   List<String>? whileWaiting;
@@ -283,6 +286,8 @@ class Person {
           if (link.isNotEmpty || around.chosen == null) return;
           if (server.day == Day.undecided) {
             step.others = _othersOf(around.button!, like: one);
+          } else if (server.day == Day.restless) {
+            step.choice = _choiceAt(around.button!);
           } else if (server.day == Day.good) {
             _besides.addAll(_rivalsOf(around.button!).map(_wordsIn));
           }
@@ -1275,6 +1280,29 @@ class Person {
     final alike = at == null ? null : _at('${_pathOf(button)}$at');
     final word = alike != null && _hasText(alike) ? alike : _wordIn(button);
     return (path: _pathOf(word), text: _textOf(word.widget) ?? _nameOf(word));
+  }
+
+  static final _betweenWords = RegExp(r' [·•|–—-] |[,:،] ');
+
+  _Choice? _choiceAt(Element button) {
+    final rivals = _rivalsOf(button);
+    final before = rivals.where((one) => _itself(one).chosen ?? false);
+    if (before.isEmpty) return null;
+    final seen = _look();
+    Set<String> wordsOf(Iterable<Element> options) => {
+      for (final one in seen)
+        if (options.contains(one.button))
+          for (final word in one.shown.split(_betweenWords))
+            if (word.length > 2) word,
+    };
+    final (now, was) = (wordsOf([button]), wordsOf(before));
+    return (
+      now: [...now.difference(was)],
+      was: [...was.difference(now)],
+      besides: [
+        ...wordsOf(rivals).difference(was).difference(now),
+      ],
+    );
   }
 
   Future<bool> _chooses(_Option option) async {

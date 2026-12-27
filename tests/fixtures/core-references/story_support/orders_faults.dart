@@ -22,4 +22,14 @@ void main() {
   ]) {
     group('orders $fault:', () => someoneOrders('orders $fault'));
   }
+  for (final fault in ['card', 'forgets', 'nameless']) {
+    group(
+      'orders shop $fault:',
+      () => someoneOrdersElsewhere('orders shop $fault'),
+    );
+  }
+  group(
+    'orders shop silent:',
+    () => someoneOrdersToTheirFirst('orders shop silent'),
+  );
 }

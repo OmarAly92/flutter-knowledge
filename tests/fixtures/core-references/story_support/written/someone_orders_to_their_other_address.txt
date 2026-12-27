@@ -1,0 +1,30 @@
+opens the app
+  -> GET /basket
+  Your basket
+  Two loaves of bread
+  Olive oil
+  Six eggs
+  Honey
+  It costs EGP 120
+  Order 29 went to Home · 12 Nile Street
+  [Check out | To Home]
+
+taps "Check out"
+  [Back]
+  Where to
+  (x) [Home · 12 Nile Street]
+  ( ) [My work · 7 Garden Road]
+  [Add an address]
+  [Order it]
+
+taps "My work · 7 Garden Road"
+  - (x) [Home · 12 Nile Street]
+  - ( ) [My work · 7 Garden Road]
+  + ( ) [Home · 12 Nile Street]
+  + (x) [My work · 7 Garden Road]
+
+taps "Order it"
+  -> POST /orders {address: 5, total: 120}
+  - [Add an address]
+  - [Order it]
+  + It is on its way

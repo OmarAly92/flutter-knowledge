@@ -1,0 +1,39 @@
+pulls down after opens the app with no connection
+  + You seem to be offline.
+
+goes back at the end from what "Check out" opened
+  - [Check out | To Home]
+  + [Check out | It is on its way]
+
+taps "Check out" again, after all they did there
+  as after taps "Order it"
+
+goes back before "Order it"
+  - [Check out | To Home]
+  + [Check out | To My work]
+
+goes back before "Order it", and taps "Check out" again
+  as they left it
+
+taps "Order it", and goes back while POST /orders is on its way
+  - [Check out | To Home]
+  + [Check out | To My work]
+
+taps "Check out" again, while POST /orders is on its way
+  as after taps "My work · 7 Garden Road", but
+  - [Order it]
+  + (it is working)
+
+then the answer to POST /orders comes
+  as after taps "Order it"
+
+taps "Order it", goes back, and only then POST /orders is refused
+  + The server says no to POST /orders.
+
+taps "Check out" again, after POST /orders was refused
+  as after taps "My work · 7 Garden Road", but
+  + The server says no to POST /orders.
+
+reads the refusal of POST /orders, goes back, and taps "Check out" again
+  as after taps "My work · 7 Garden Road", but
+  + The server says no to POST /orders.

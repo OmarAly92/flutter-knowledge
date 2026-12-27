@@ -1,0 +1,3 @@
+opens the app, and waits
+  Your basket
+  (it is working)
