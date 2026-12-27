@@ -23,7 +23,10 @@ class FocusedCheckSelectionTests(unittest.TestCase):
         cases = {
             'flutter-init/scripts/dart_source.py': CHECKS.INIT | {'stop_hook'},
             'flutter-init/scripts/empty_project.py': CHECKS.INIT,
+            'flutter-init/scripts/project_folder.py': CHECKS.INIT | {'project_folder'},
             'flutter-init/package-catalog.json': CHECKS.INIT,
+            'flutter-knowledge/scripts/plugin_feedback.mjs': {'plugin_feedback'},
+            'flutter-knowledge/references/project-folder.md': {'harness_compatibility', 'plugin_feedback'},
             'flutter-core/scripts/inspect_core.py': {'flutter_core'},
             'flutter-review/scripts/affected_tests.py': {'flutter_review', 'stop_hook'},
             'flutter-review/scripts/checks.py': {'flutter_review', 'stop_hook'},
@@ -72,7 +75,7 @@ class FocusedCheckSelectionTests(unittest.TestCase):
         }
         for path in sorted({*paths, *hook_paths}):
             with self.subTest(path=path):
-                expected = ['generated_guard', 'harness_compatibility', 'package_guard', 'running_app', 'stop_hook'] if path in hook_paths else ['harness_compatibility']
+                expected = ['generated_guard', 'harness_compatibility', 'package_guard', 'plugin_feedback', 'project_folder', 'running_app', 'stop_hook'] if path in hook_paths else ['harness_compatibility']
                 self.assertEqual(CHECKS.select([path])['suites'], expected)
         self.assertIn('harness_compatibility', CHECKS.select(['package.json'])['suites'])
         self.assertEqual(CHECKS.select(['tests/test_stop_hook.py'])['suites'], ['stop_hook'])

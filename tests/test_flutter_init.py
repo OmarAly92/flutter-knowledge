@@ -16,7 +16,8 @@ class FlutterInitTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.project = Path(self.temp.name)
         self.pubspec = self.project / 'pubspec.yaml'
-        self.config = self.project / 'flutter-knowledge.yaml'
+        self.config = self.project / '.flutter-knowledge/config.yaml'
+        self.older = self.project / 'flutter-knowledge.yaml'
 
     def write_project(self, dependencies=None, dev_dependencies=None):
         self.pubspec.write_text(yaml.safe_dump({
@@ -24,6 +25,38 @@ class FlutterInitTests(unittest.TestCase):
             'dependencies': {'flutter': {'sdk': 'flutter'}, **(dependencies or {})},
             'dev_dependencies': dev_dependencies or {},
         }, sort_keys=False))
+
+    def write_config(self, text):
+        self.config.parent.mkdir(exist_ok=True)
+        self.config.write_text(text)
+
+    def test_a_new_configuration_offers_the_level_of_feedback_and_a_wrong_one_is_named(self):
+        self.write_project()
+        self.assertEqual(self.run_init().returncode, 0)
+        self.assertEqual(list(self.read_config())[:2], ['schema_version', 'feedback'])
+        self.assertEqual(self.read_config()['feedback'], 'balanced')
+        for value, fine in (('all', True), ('important', True), ('off', True), ('loud', False)):
+            with self.subTest(value):
+                self.write_config(self.config.read_text().replace('feedback: balanced', f'feedback: {value}'))
+                done = self.run_init('--check')
+                self.assertEqual((done.returncode == 0, 'feedback must be all, balanced, important or off' in done.stderr), (fine, not fine))
+                self.assertEqual(self.run_init().returncode == 0, fine)
+                self.assertEqual(self.read_config()['feedback'], False if value == 'off' else value)
+                self.write_config(self.config.read_text().replace(f'feedback: {"false" if value == "off" else value}', 'feedback: balanced'))
+
+    def test_an_older_configuration_is_refreshed_where_it_lies(self):
+        self.write_project({'dio': '^5.0.0'})
+        self.older.write_text('schema_version: 1\npackages:\n  routing: go_router\n')
+        done = self.run_init()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn('project_folder.py', done.stdout)
+        self.assertFalse(self.config.exists())
+        found = yaml.safe_load(self.older.read_text())['packages']
+        self.assertEqual((found['routing'], found['http_client']), ('go_router', 'dio'))
+        self.assertEqual(self.run_init('--check').returncode, 0)
+        self.write_config('schema_version: 1\npackages:\n  routing: navigator\n')
+        self.assertNotIn('older place', self.run_init().stdout)
+        self.assertEqual(self.read_config()['packages']['routing'], 'navigator')
 
     def run_init(self, *args):
         return subprocess.run([sys.executable, str(SCRIPT), '--project', str(self.project), *args],
@@ -53,7 +86,7 @@ class FlutterInitTests(unittest.TestCase):
         self.assertFalse(config['resolution']['state_management']['declared'])
         self.assertEqual(config['resolution']['state_management']['source'], 'recommended')
         self.assertEqual(self.pubspec.read_bytes(), original)
-        self.assertEqual({p.name for p in self.project.iterdir()}, {'pubspec.yaml', 'flutter-knowledge.yaml'})
+        self.assertEqual({p.name for p in self.project.iterdir()}, {'pubspec.yaml', '.flutter-knowledge'})
 
     def test_existing_alternatives_and_companion_packages_are_detected(self):
         self.write_project({'flutter_riverpod': '^2.0.0', 'riverpod': '^2.0.0',
@@ -81,7 +114,7 @@ class FlutterInitTests(unittest.TestCase):
         self.assertEqual(config['packages']['preferences'], 'shared_preferences')
         self.assertEqual(config['project_contracts']['secure_cache'], 'lib/platform/credentials.dart')
         config['packages']['secure_storage'] = 'none'
-        self.config.write_text(yaml.safe_dump(config))
+        self.write_config(yaml.safe_dump(config))
         self.assertEqual(self.run_init().returncode, 0)
         self.assertEqual(self.read_config()['packages']['secure_storage'], 'none')
         self.assertEqual(self.pubspec.read_bytes(), original)
@@ -95,12 +128,12 @@ class FlutterInitTests(unittest.TestCase):
         self.assertIsNone(config['packages']['state_testing'])
         self.assertEqual(self.run_init('--check').returncode, 1)
         config['packages'].update(local_database='hive_ce', state_management='flutter_bloc', state_testing='bloc_test')
-        self.config.write_text(yaml.safe_dump(config))
+        self.write_config(yaml.safe_dump(config))
         self.assertEqual(self.run_init('--check').returncode, 0)
 
     def test_rerun_preserves_choices_custom_fields_and_is_byte_stable(self):
         self.write_project({'dio': 'any', 'http': 'any'})
-        self.config.write_text('schema_version: 1\npackages:\n  http_client: http\n  local_database: none\nproject_contracts:\n  api: lib/custom/client.dart\n')
+        self.write_config('schema_version: 1\npackages:\n  http_client: http\n  local_database: none\nproject_contracts:\n  api: lib/custom/client.dart\n')
         self.assertEqual(self.run_init().returncode, 0)
         config = self.read_config()
         self.assertEqual(config['packages']['http_client'], 'http')
@@ -130,7 +163,7 @@ class FlutterInitTests(unittest.TestCase):
                         'schema_version: 1\npackages: {state_managment: flutter_riverpod}\n']:
             with self.subTest(invalid=invalid):
                 self.write_project()
-                self.config.write_text(invalid)
+                self.write_config(invalid)
                 run = self.run_init()
                 self.assertEqual(run.returncode, 2)
                 self.assertEqual(self.config.read_text(), invalid)
@@ -156,7 +189,7 @@ class FlutterInitTests(unittest.TestCase):
         self.write_project()
         self.assertEqual(self.run_init('--check').returncode, 2)
         self.assertFalse(self.config.exists())
-        self.config.write_text('schema_version: 1\npackages: {}\n')
+        self.write_config('schema_version: 1\npackages: {}\n')
         original = self.config.read_bytes()
         self.assertEqual(self.run_init('--check').returncode, 1)
         self.assertEqual(self.config.read_bytes(), original)
@@ -201,7 +234,7 @@ class FlutterInitTests(unittest.TestCase):
 
     def test_discovery_reports_locations_without_changing_fixed_conventions_or_explicit_choices(self):
         self.write_project({'flutter_bloc': 'any', 'flutter_riverpod': 'any'})
-        self.config.write_text('schema_version: 1\npackages:\n  state_management: flutter_bloc\nproject_contracts:\n  api: lib/custom/api.dart\n')
+        self.write_config('schema_version: 1\npackages:\n  state_management: flutter_bloc\nproject_contracts:\n  api: lib/custom/api.dart\n')
         self.write_source('lib/core/widgets/buttons/app_button.dart', 'class AppButton extends StatelessWidget {}')
         self.write_source('lib/design_system/components/app_action.dart', 'class AppAction extends StatelessWidget {}')
         self.write_source('lib/core/theme/app_tokens.dart', 'class AppTokens {}')

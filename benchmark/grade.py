@@ -97,7 +97,7 @@ def files(root):
 
 
 def mocking_selection(run_dir):
-    path = os.path.join(run_dir, 'flutter-knowledge.yaml')
+    path = next((place for place in (os.path.join(run_dir, name) for name in ('.flutter-knowledge/config.yaml', 'flutter-knowledge.yaml')) if os.path.exists(place)), '')
     if not os.path.isfile(path):
         return None
     config = yaml.safe_load(read(path))

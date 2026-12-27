@@ -11,9 +11,11 @@ import { AppRequests } from './app-requests.mjs';
 import { faultLines, screenLines, screenOf } from './app-screen.mjs';
 import { AT_START, AppSteps } from './app-steps.mjs';
 import { DartServer } from './dart-server.mjs';
+import { Journal, KINDS, WEIGHTS, feedbackLevel, worthATicket } from './feedback.mjs';
 import { LiveApp, errorLines, markTold } from './live-app.mjs';
 import { packageList, packageSource } from './packages.mjs';
 import { eachLine, projectRoot, recordServer } from './project.mjs';
+import { Refusal } from './refusal.mjs';
 import { SourceCheck } from './source-check.mjs';
 
 const PLUGIN = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -23,6 +25,8 @@ const CHECK_PATIENCE = 8000;
 const NO_APP = 'No debug build of this project is running, so there is nothing to look at or reload. `drive_app` starts one.';
 const CONSOLE_ONLY = ' An uncaught error in async code shows only in the console of `flutter run`.';
 const RUN = /^run\b\s*/i;
+const STOPPED = /^Step \d+, `.*$/m;
+const LOGGED = ' The plugin has written this down for its authors, so just go on another way.';
 
 const text = (description) => ({ type: 'string', description });
 const flag = (description) => ({ type: 'boolean', description });
@@ -119,6 +123,27 @@ const TOOLS = [
     required: ['query'],
     call: searchPubDev,
   },
+  {
+    name: 'plugin_feedback',
+    description: () =>
+      `Write a ticket about this plugin itself (its tools, skills, checks and scripts) the moment you notice something, then go on. Worth one here: ${worthATicket(root)}. ` +
+      'The plugin is improved from these; no later session sees them. Not for the app or your own code.',
+    destructive: false,
+    aside: true,
+    properties: {
+      kind: {
+        ...text('`bug`: broken, wrong or misleading, also a false alarm. `improvement`: works, but could be better. `idea`: a missing case, tool or rule. `correction`: the user wanted it another way than a skill had you do it.'),
+        enum: KINDS,
+      },
+      part: text('The tool, skill, script or rule.'),
+      weight: { ...text('`high` stopped you or gave a wrong result, `medium` cost you steps, `low` is small.'), enum: WEIGHTS },
+      title: text('One line that says it all.'),
+      happened: text('What it does now, with the words, file or call that show it, and what it cost you.'),
+      better: text('What would have been right or better, and why.'),
+    },
+    required: ['kind', 'part', 'weight', 'title', 'happened', 'better'],
+    call: (ticket) => journal.ticket(ticket),
+  },
 ];
 
 let root = null;
@@ -126,23 +151,27 @@ let live = null;
 let launch = null;
 let dart = null;
 let source = null;
+let journal = null;
+let harness = '';
 
 function useProject(found) {
   live?.close();
   launch?.close();
   dart?.close();
   source?.close();
+  journal?.close();
   live = launch = dart = null;
   if (root) recordServer(root, false);
   root = found;
   source = root && new SourceCheck(root);
+  journal = root && new Journal(root, harness);
   if (root) recordServer(root, true);
 }
 
 function openProject(meta) {
   const folders = Object.keys(meta?.['x-codex-turn-metadata']?.workspaces ?? {});
   const found = START === PLUGIN ? folders.map(projectRoot).find(Boolean) : projectRoot(START);
-  if (!found) throw new Error('No pubspec.yaml was found for this session.');
+  if (!found) throw new Refusal('No pubspec.yaml was found for this session.');
   if (found !== root) useProject(found);
   live ??= new LiveApp(root, { uncaught: (app) => launch.uncaught(app) });
   launch ??= new AppLaunch(root);
@@ -374,11 +403,12 @@ function send(message) {
 
 function listTools() {
   if (!root && START !== PLUGIN) return [];
-  return TOOLS.map(({ name, description, readOnly = false, destructive, properties = {}, required }) => ({
+  const listed = root && feedbackLevel(root) === 'off' ? TOOLS.filter(({ name }) => name !== 'plugin_feedback') : TOOLS;
+  return listed.map(({ name, description, readOnly = false, destructive, properties = {}, required }) => ({
     name,
-    description,
+    description: typeof description === 'function' ? description() : description,
     inputSchema: { type: 'object', properties, ...(required && { required }) },
-    annotations: { readOnlyHint: readOnly, ...(destructive && { destructiveHint: true }) },
+    annotations: { readOnlyHint: readOnly, ...(destructive !== undefined && { destructiveHint: destructive }) },
     _meta: { 'anthropic/alwaysLoad': true },
   }));
 }
@@ -395,25 +425,37 @@ function contentOf(answer) {
 
 async function callTool({ name, arguments: args, _meta: meta }) {
   const tool = TOOLS.find((item) => item.name === name);
+  const input = args ?? {};
+  const started = Date.now();
+  const note = (content, outcome) => journal?.add(name, input, content, Date.now() - started, outcome);
   try {
-    if (!tool) throw new Error(`There is no tool named ${name}.`);
+    if (!tool) throw new Refusal(`There is no tool named ${name}.`);
     openProject(meta);
-    const answer = [await tool.call(args ?? {})].flat();
+    const answer = [await tool.call(input)].flat();
     const said = answer.filter((part) => typeof part === 'string').join('\n');
     const checked = await source.report(tool.loads ? CHECK_PATIENCE : 0, said);
-    return { content: contentOf(checked ? [...answer, checked] : answer) };
+    const content = contentOf(checked ? [...answer, checked] : answer);
+    const [stopped] = STOPPED.exec(said) ?? [];
+    const call = !tool.aside && note(content, stopped && 'refused');
+    if (stopped) journal.refused(name, stopped, call);
+    return { content };
   } catch (error) {
-    const text = (await launch?.lost()) ?? `${name} failed: ${error.message}`;
-    return { content: [{ type: 'text', text }], isError: true };
+    const lost = await launch?.lost();
+    const content = [{ type: 'text', text: lost ?? `${name} failed: ${error.message}` }];
+    const refused = error instanceof Refusal;
+    const call = note(content, lost ? 'lost' : refused ? 'refused' : 'failed');
+    if (refused) journal?.refused(name, error.message, call);
+    else if (!lost && journal?.failed(name, error, call)) content[0].text += LOGGED;
+    return { content, isError: true };
   }
 }
 
 const METHODS = {
-  initialize: ({ protocolVersion }) => ({
-    protocolVersion,
-    capabilities: { tools: {} },
-    serverInfo: { name: 'flutter-knowledge', version: '1.0.0' },
-  }),
+  initialize: ({ protocolVersion, clientInfo }) => {
+    harness = [clientInfo?.name, clientInfo?.version].filter(Boolean).join(' ');
+    if (root) journal = new Journal(root, harness);
+    return { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'flutter-knowledge', version: '1.0.0' } };
+  },
   ping: () => ({}),
   'tools/list': () => ({ tools: listTools() }),
   'tools/call': callTool,

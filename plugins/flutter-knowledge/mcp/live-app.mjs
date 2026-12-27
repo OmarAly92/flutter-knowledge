@@ -5,6 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { DartServer } from './dart-server.mjs';
 import { WINDOWS, changedAfter, dartCommand, packageConfig, packageName, pathInside, readRecord, standIns, writeRecord } from './project.mjs';
+import { Refusal } from './refusal.mjs';
 
 const CORE_WIDGETS = 'lib/core/widgets/';
 const APP_WIDGET = /^(?:Material|Cupertino|Widgets)App\b/;
@@ -78,7 +79,7 @@ async function daemonsFor(root) {
   try {
     daemons = JSON.parse(await runDart(root, ['tooling-daemon', '--list', '--machine'], 10000));
   } catch {
-    throw new Error('`dart tooling-daemon --list` gave no answer. It needs the Dart SDK 3.13 or newer.');
+    throw new Refusal('`dart tooling-daemon --list` gave no answer. It needs the Dart SDK 3.13 or newer.');
   }
   return daemons.flatMap(({ wsUri, workspaceRoot, workingDirectory, workspaceRoots = [] }) => {
     const folders = [workspaceRoot, workingDirectory, ...workspaceRoots].filter(Boolean).map(real);

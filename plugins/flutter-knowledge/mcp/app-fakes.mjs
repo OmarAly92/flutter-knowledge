@@ -2,6 +2,7 @@ import { STATUS_CODES } from 'node:http';
 import { dioClients } from './app-dio.mjs';
 import { address } from './app-requests.mjs';
 import { dart } from './live-app.mjs';
+import { Refusal } from './refusal.mjs';
 
 const MAX_ANSWERS = 5;
 const STEP = /^fake\s+(?:(get|post|put|patch|delete|head)(?:\s+|(?=:)))?(\S*?):(?:\s+(.*))?$/is;
@@ -152,11 +153,11 @@ function readReply(reply) {
   if (['loading', 'empty', 'offline'].includes(word)) return { kind: word };
   const [, status, body] = /^(?:([2-5]\d\d)(?:\s+|$))?(.*)$/s.exec(reply);
   const json = /^[[{]/.test(body);
-  if (!status && !json) throw new Error(`write it as ${FORM}.`);
+  if (!status && !json) throw new Refusal(`write it as ${FORM}.`);
   try {
     if (json) JSON.parse(body);
   } catch (error) {
-    throw new Error(`its body is not valid JSON: ${error.message}.`);
+    throw new Refusal(`its body is not valid JSON: ${error.message}.`);
   }
   return { kind: 'reply', status: Number(status ?? 200), reason: STATUS_CODES[status ?? 200] ?? '', type: json || !body ? 'application/json' : 'text/plain', body };
 }
@@ -206,9 +207,9 @@ export class AppFakes {
 
   async set(step, known) {
     const { method, target, reply } = parse(step);
-    if (!target) throw new Error(`write it as ${FORM}.`);
+    if (!target) throw new Refusal(`write it as ${FORM}.`);
     const fake = { id: this.#fakes.length, step, known, method, ...readTarget(target, method), ...readReply(reply) };
-    if (!(await this.start())) throw new Error('the app has made no `dio` client yet. Open a screen that sends a request first.');
+    if (!(await this.start())) throw new Refusal('the app has made no `dio` client yet. Open a screen that sends a request first.');
     await this.#put(`${method} ${target}`, fake);
     this.#fakes.push(fake);
   }
@@ -269,7 +270,7 @@ export class AppFakes {
 
   async #install() {
     const found = await dioClients(this.#live, this.#app);
-    if (!found) throw new Error('only requests sent with `dio` can be answered this way, and this app does not use it.');
+    if (!found) throw new Refusal('only requests sent with `dio` can be answered this way, and this app does not use it.');
     const { library, clients } = found;
     this.#library = library('dio_mixin.dart');
     if (Object.keys(clients).length === 0) return undefined;

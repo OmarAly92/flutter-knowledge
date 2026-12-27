@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { folderAbove, pathInside, readRecord } from './project.mjs';
+import { Refusal } from './refusal.mjs';
 
 const MAIN = 'lib/main.dart';
 const DEVICE = new Set(['-d', '--device-id']);
@@ -21,7 +22,7 @@ export function parseRun(text) {
     const [, flag, given = ''] = /^([\w-]+)(?:[=\s]\s*(.*))?$/s.exec(part) ?? [];
     const value = given.replace(/^(["'])(.*)\1$/s, '$2');
     if (!value || !(DEVICE.has(flag) || TAKEN.has(flag))) {
-      throw new Error(`\`run\` does not take \`${part}\`, only the name of a run configuration, \`-d <simulator>\`, \`-t <file>\`, \`--flavor <name>\`, \`--dart-define <key=value>\` and \`--dart-define-from-file <file>\`.`);
+      throw new Refusal(`\`run\` does not take \`${part}\`, only the name of a run configuration, \`-d <simulator>\`, \`-t <file>\`, \`--flavor <name>\`, \`--dart-define <key=value>\` and \`--dart-define-from-file <file>\`.`);
     }
     if (DEVICE.has(flag)) wanted.device = value;
     else wanted.args.push(TAKEN.get(flag), value);
@@ -111,7 +112,7 @@ export function runArgs(root, { name, args }) {
     const configs = runConfigs(root);
     const same = (config) => config.name.toLowerCase() === name.toLowerCase();
     const found = configs.find(same) ?? configs.find((config) => config.name.toLowerCase().includes(name.toLowerCase()));
-    if (!found) throw new Error(`there is no run configuration named "${name}"${configs.length > 0 ? `, only ${configs.map((config) => `"${config.name}"`).join(', ')}` : ', so give its flags, such as `run --flavor dev -t lib/main_dev.dart`'}.`);
+    if (!found) throw new Refusal(`there is no run configuration named "${name}"${configs.length > 0 ? `, only ${configs.map((config) => `"${config.name}"`).join(', ')}` : ', so give its flags, such as `run --flavor dev -t lib/main_dev.dart`'}.`);
     return [...found.args, ...args];
   }
   if (args.length > 0) return args;
@@ -119,8 +120,8 @@ export function runArgs(root, { name, args }) {
   if (last) return last;
   const ways = waysToRun(root);
   if (ways.length > 1) {
-    throw new Error(`this project runs in several ways: ${ways.slice(0, 8).map(({ step }) => `\`${step}\``).join(', ')}. Put one first in the steps: the one for development, and never the one for production unless the user says so. The next start takes the same one by itself.`);
+    throw new Refusal(`this project runs in several ways: ${ways.slice(0, 8).map(({ step }) => `\`${step}\``).join(', ')}. Put one first in the steps: the one for development, and never the one for production unless the user says so. The next start takes the same one by itself.`);
   }
-  if (ways.length === 0 && !existsSync(join(root, MAIN))) throw new Error('this project has no `lib/main.dart` to run. Name its entry point: `run -t <file>`.');
+  if (ways.length === 0 && !existsSync(join(root, MAIN))) throw new Refusal('this project has no `lib/main.dart` to run. Name its entry point: `run -t <file>`.');
   return ways[0]?.args ?? [];
 }

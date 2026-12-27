@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 
 import { readFileSync } from 'node:fs';
+import { logBug } from '../mcp/feedback.mjs';
 import { projectRoot, readRecord, writeRecord } from '../mcp/project.mjs';
 
 const TIME_LIMIT = 3000;
 const NO_APP = 'No debug build of this project is running. When this task will need the app, start it yourself: send `drive_app` with the one step `run` beside your first reads, and it opens while you work.';
+
+let root = null;
 
 function readInput() {
   try {
@@ -17,7 +20,7 @@ function readInput() {
 async function main() {
   if (process.env.FLUTTER_KNOWLEDGE_APP_STATE === '0') return '';
   const { cwd, session_id: session = '' } = readInput();
-  const root = projectRoot(cwd || process.cwd());
+  root = projectRoot(cwd || process.cwd());
   if (!root) return '';
   const { LiveApp } = await import('../mcp/live-app.mjs');
   const { NearApp } = await import('../mcp/near-app.mjs');
@@ -59,4 +62,6 @@ function finish(additionalContext) {
   process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext } }), () => process.exit(0));
 }
 
-main().then(finish, () => finish(''));
+main()
+  .catch((error) => logBug(root, 'app-state', error))
+  .then(finish, () => finish(''));

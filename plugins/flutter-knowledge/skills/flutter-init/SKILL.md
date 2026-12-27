@@ -1,11 +1,11 @@
 ---
 name: flutter-init
-description: Use when initializing or refreshing flutter-knowledge.yaml, detecting project packages, or selecting missing package defaults; explicit initialization also sets up packages in empty starters.
+description: Use when initializing or refreshing .flutter-knowledge/config.yaml, moving an older flutter-knowledge.yaml into that folder, detecting project packages, or selecting missing package defaults; explicit initialization also sets up packages in empty starters.
 ---
 
 # Initialize Flutter Knowledge
 
-Create `flutter-knowledge.yaml` next to the project's `pubspec.yaml`. Inspect declared dependencies, dev dependencies and authored `lib/` source, then fill missing package categories from [package-catalog.json](package-catalog.json). The catalog owns defaults, recognized families and dependency sections. Explicit `/flutter-init` or a request to initialize a new project also adds the selected packages to a confirmed empty starter; established apps retain config-only initialization.
+Create `.flutter-knowledge/config.yaml` in the folder of the project's `pubspec.yaml`. Inspect declared dependencies, dev dependencies and authored `lib/` source, then fill missing package categories from [package-catalog.json](package-catalog.json). The catalog owns defaults, recognized families and dependency sections. Explicit `/flutter-init` or a request to initialize a new project also adds the selected packages to a confirmed empty starter; established apps retain config-only initialization.
 
 ## Run
 
@@ -38,6 +38,18 @@ The helper saves config first, then refreshes declaration metadata after success
 Discovery also records shared widget/component locations, contract entry points, declared assets and observed naming/import counts. It stores locations and evidence rather than a component inventory. Observations never replace the fixed conventions; explicit project_contracts win over discovered paths.
 
 After generation, show whether the project qualified for dependency setup, packages actually added/resolved, recommendations still absent from pubspec and unresolved categories. Resolve ambiguous choices before dependent implementation; an unresolved configuration does not trigger package setup. Existing selections that conflict with the project need a scoped decision, not automatic migration.
+
+## Move an older project
+
+Older versions kept the configuration in `flutter-knowledge.yaml` and the reports of the plugin in `docs/design/`. Both are still read there, but one folder shows a person at once what belongs to the plugin:
+
+```bash
+python3 "<skill-directory>/scripts/project_folder.py" --project "<flutter-project>"
+```
+
+It moves them with `git mv`, corrects each path to them in the repository and names what it could not judge, which you then look at. The designs, briefs and reference pictures in `docs/design/` are the project's own and stay. `--check` only lists what would move.
+
+Run it before the first edit of a task that changes the app and say so in one line of your answer. A question, a plan or a review leaves the project as it is.
 
 ## Check an existing configuration
 

@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
+import { logBug, logRules } from '../mcp/feedback.mjs';
 import { changedAfter, dartCommand, projectRoot, readRecord, writeRecord } from '../mcp/project.mjs';
 import { analysisFindings, conventionFindings, isAuthored, notToldYet, run } from '../mcp/source-check.mjs';
 
@@ -13,6 +14,9 @@ const MAX_ISSUES = 25;
 const STARTED = Date.now();
 const TIME_LIMIT = 110000;
 const RELOAD_LIMIT = 40000;
+const NAME = 'dart-stop-check';
+
+let root = null;
 
 function readInput() {
   try {
@@ -106,7 +110,9 @@ async function sourceSections(root, files, session) {
   const analysis = (analyzed ?? [])
     .filter(({ severity }) => BLOCKING.has(severity))
     .map(({ path, line, column, severity, message }) => `${path}:${line}:${column} ${severity}: ${message}`);
-  const conventions = scanned ? notRaisedYet(scanned, root, session).map(({ path, line, rule, message }) => `${path}:${line} ${rule}: ${message}`) : [];
+  const broken = scanned ? notRaisedYet(scanned, root, session) : [];
+  logRules(root, broken, true);
+  const conventions = broken.map(({ path, line, rule, message }) => `${path}:${line} ${rule}: ${message}`);
   return {
     compiles: !analysis.some((issue) => issue.includes(' error: ')),
     sections: [
@@ -142,7 +148,8 @@ async function appSections(root) {
         ),
       ],
     };
-  } catch {
+  } catch (error) {
+    logBug(root, NAME, error);
     return { sections: [] };
   }
 }
@@ -150,7 +157,7 @@ async function appSections(root) {
 async function main() {
   if (process.env.FLUTTER_KNOWLEDGE_STOP_HOOK === '0') return;
   const input = readInput();
-  const root = projectRoot(input.cwd || process.cwd());
+  root = projectRoot(input.cwd || process.cwd());
   if (!root) return;
   const files = await changedDartFiles(root);
   if (files.length > 0) await run(dartCommand(root), ['format', ...files], root, within(30000));
@@ -162,6 +169,6 @@ async function main() {
   if (Object.keys(output).length > 0) process.stdout.write(JSON.stringify(output));
 }
 
-main().catch(() => {
-  process.exitCode = 0;
-});
+main()
+  .catch((error) => logBug(root, NAME, error))
+  .catch(() => {});

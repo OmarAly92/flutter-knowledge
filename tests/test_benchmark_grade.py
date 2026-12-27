@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from itertools import product
 from pathlib import Path
 
 
@@ -22,8 +23,8 @@ class BenchmarkPackageTests(unittest.TestCase):
                 (translations / f'{locale}.json').write_text('{}')
             cases = [(package, package, declared) for package in ['mockito', 'mocktail']
                      for declared in [True, False]] + [('mockito', 'mocktail', True), ('mockito', None, True)]
-            for package, selected, declared in cases:
-                with self.subTest(package=package, selected=selected, declared=declared):
+            for place, (package, selected, declared) in product(['.flutter-knowledge/config.yaml', 'flutter-knowledge.yaml'], cases):
+                with self.subTest(place=place, package=package, selected=selected, declared=declared):
                     run = out / 'runs' / 'branch-forced-t1-r1'
                     if run.exists():
                         shutil.rmtree(run)
@@ -34,7 +35,9 @@ class BenchmarkPackageTests(unittest.TestCase):
                         'name: app\ndev_dependencies:\n  flutter_test:\n    sdk: flutter\n'
                         '  bloc_test: any\n' + dependencies)
                     if selected is not None:
-                        (run / 'flutter-knowledge.yaml').write_text(
+                        config = run / place
+                        config.parent.mkdir(exist_ok=True)
+                        config.write_text(
                             f'schema_version: 1\npackages:\n  mocking: {selected}\n')
                     (run / 'SKILLS_READ.txt').write_text('flutter-testing/SKILL.md\n')
                     test = run / 'test/feature/trips/data/repository/trips_repository_test.dart'

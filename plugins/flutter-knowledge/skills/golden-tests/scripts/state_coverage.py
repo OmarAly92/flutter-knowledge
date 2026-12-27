@@ -39,7 +39,7 @@ def project_snapshot(project):
                     continue
                 if path.is_file() and (folder != 'test' or path.suffix == '.dart'):
                     paths.add(path)
-    for filename in ('pubspec.yaml', 'pubspec.lock', 'dart_test.yaml', 'flutter-knowledge.yaml', '.dart_tool/package_config.json'):
+    for filename in ('pubspec.yaml', 'pubspec.lock', 'dart_test.yaml', '.flutter-knowledge/config.yaml', 'flutter-knowledge.yaml', '.dart_tool/package_config.json'):
         path = project / filename
         if path.is_file():
             paths.add(path)

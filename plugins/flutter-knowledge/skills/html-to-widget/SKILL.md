@@ -20,7 +20,7 @@ Treat a quoted path as one argument. Resolve relative paths from the current pro
 
 If the argument is omitted, use an unambiguous HTML source already supplied in the current request or conversation; otherwise ask for its path. If the supplied path is missing or unreadable, report that exact path and request a correction. For a single-screen HTML file, proceed with implementation. For a multi-screen prototype, use the requested screen/task or established scope; if neither selects a scope, ask which screen to build before implementing the whole prototype.
 
-The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
+The package mechanics in the examples follow the project's `.flutter-knowledge/config.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 Natural-language requests use the same route as this command. For an existing screen, follow [natural-language design updates](../flutter-knowledge/references/design-work.md#natural-language-design-updates): resolve its known source, inspect and preserve its logic, modify the existing UI and verify against the updated HTML. The user need not provide a selector, name the specialist skills or repeat a source path that is already unambiguous.
 
@@ -30,7 +30,7 @@ The failure mode this prevents: eyeballing a screenshot of the prototype, or cop
 
 Follow the [task workflow](../flutter-knowledge/references/workflows.md): resolve source/scope, apply its core readiness gate for implementation, build a requested single screen without unnecessary planning, and continue through every screen for explicit whole-app implementation. Whole-app planning uses the [shared design briefs](../flutter-knowledge/references/design-briefs.md) and does not create configuration/core or require Flutter tooling. This skill owns source inspection; convention skills own implementation and `visual-verification` owns source comparison.
 
-For requested whole-design theme/asset preparation, use [set-theme-from-html](../set-theme-from-html/SKILL.md) after its readiness handoff and before building screens; a manual `/flutter-core` step is not required. Read its `docs/design/` mappings/import evidence and validate source freshness; prepared tokens/assets do not establish screen fidelity or replace current project API inspection. Single-screen work retains its scoped route.
+For requested whole-design theme/asset preparation, use [set-theme-from-html](../set-theme-from-html/SKILL.md) after its readiness handoff and before building screens; a manual `/flutter-core` step is not required. Read its mapping report and import evidence in `.flutter-knowledge/design/` and validate source freshness; prepared tokens/assets do not establish screen fidelity or replace current project API inspection. Single-screen work retains its scoped route.
 
 ## Reusable source inputs
 

@@ -5,7 +5,7 @@ description: Use before writing Flutter state owners, Cubits, controllers, state
 
 # Flutter state management
 
-The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
+The package mechanics in the examples follow the project's `.flutter-knowledge/config.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 Related skills: `flutter-data-layer` for the repository the cubit calls, `flutter-routing-di` for registering the cubit and passing constructor parameters, `flutter-screen-ui` for how the UI consumes it, and `flutter-testing` when the user asks for cubit tests.
 

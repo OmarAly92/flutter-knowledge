@@ -14,9 +14,11 @@ except ImportError:
 
 from project_discovery import add_discovery, inspect_project, observed_family_candidates, usage_evidence
 from empty_project import BUILTINS, bootstrap_packages
+from project_folder import OLDER_CONFIG, config_path
 
 CATALOG = Path(__file__).resolve().parents[1] / 'package-catalog.json'
 PACKAGE_NAME = re.compile(r'^[a-z][a-z0-9_]*$')
+FEEDBACK = ('all', 'balanced', 'important', 'off', False)
 
 
 class ConfigError(ValueError):
@@ -155,6 +157,7 @@ def write_config(path, config):
     if path.exists() and path.read_text(encoding='utf-8') == rendered:
         return
     temporary = None
+    path.parent.mkdir(exist_ok=True)
     try:
         with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as stream:
             temporary = Path(stream.name)
@@ -171,15 +174,18 @@ def run(project, check, bootstrap_empty=False):
     pubspec = read_mapping(project / 'pubspec.yaml')
     declared = declared_packages(pubspec)
     usage, discovery = inspect_project(project, pubspec)
-    path = project / 'flutter-knowledge.yaml'
-    if path.is_symlink():
-        raise ConfigError('flutter-knowledge.yaml must be a regular project file, not a symlink')
+    path = config_path(project)
+    name = path.relative_to(project).as_posix()
+    if path.is_symlink() or path.parent.is_symlink():
+        raise ConfigError(f'{name} must be a regular project file, not a symlink')
     if check and not path.exists():
-        raise ConfigError('No flutter-knowledge.yaml; run flutter-init first')
-    existing = read_mapping(path) if path.exists() else {'schema_version': 1, 'packages': {}}
+        raise ConfigError(f'No {name}; run flutter-init first')
+    existing = read_mapping(path) if path.exists() else {'schema_version': 1, 'feedback': 'balanced', 'packages': {}}
     catalog = json.loads(CATALOG.read_text(encoding='utf-8'))
     resolved = add_discovery(resolve_config(existing, declared, catalog, usage), discovery)
     problems = findings(resolved, declared, catalog)
+    if existing.get('feedback', 'balanced') not in FEEDBACK:
+        problems.append('feedback must be all, balanced, important or off')
     if check:
         missing = sorted(set(catalog) - set(existing.get('packages', {})))
         problems.extend(f'Missing packages.{category}; rerun flutter-init' for category in missing)
@@ -189,6 +195,8 @@ def run(project, check, bootstrap_empty=False):
     else:
         write_config(path, resolved)
         print(f'Config ready: {path}')
+        if name == OLDER_CONFIG:
+            print('This is its older place: project_folder.py beside this script moves it into .flutter-knowledge/')
         if bootstrap_empty and not problems and bootstrap_packages(project, pubspec, resolved, catalog):
             pubspec = read_mapping(project / 'pubspec.yaml')
             declared = declared_packages(pubspec)
@@ -201,7 +209,7 @@ def run(project, check, bootstrap_empty=False):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Detect Flutter package choices and write flutter-knowledge.yaml.')
+    parser = argparse.ArgumentParser(description='Detect Flutter package choices and write .flutter-knowledge/config.yaml.')
     parser.add_argument('--project', type=Path, default=Path.cwd())
     parser.add_argument('--check', action='store_true', help='Validate choices without writing files')
     parser.add_argument('--bootstrap-empty', action='store_true',

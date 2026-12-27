@@ -5,7 +5,7 @@ description: Use before creating Flutter features, screens or files, or deciding
 
 # Flutter feature structure
 
-The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
+The package mechanics in the examples follow the project's `.flutter-knowledge/config.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 Related skills: `flutter-data-layer` for `data/`, `flutter-state-management` for `logic/`, `flutter-screen-ui` for `ui/`, `flutter-routing-di` for wiring, and `drift-local-database` / `hive-local-database` for local persistence.
 

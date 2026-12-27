@@ -31,7 +31,7 @@ Read [asset import and application](references/assets-and-application.md) and [f
 
 ## Verify and hand off
 
-Write a mapping report under the project's existing `docs/design/`: the source inventory and profiles, observed CSS facts kept separate from implementation choices, and one row per source role or resource naming its token, asset or wrapper consumer. Mark each row `extracted`, `applied` or `visually checked`, and list provisional, unchanged and unsupported roles with reasons. Link source extraction evidence rather than copying the recipe. Avoid shipped absolute source-machine paths or credentials.
+Write the mapping report `.flutter-knowledge/design/theme-mapping.md`: the source inventory and profiles, observed CSS facts kept separate from implementation choices, and one row per source role or resource naming its token, asset or wrapper consumer. Mark each row `extracted`, `applied` or `visually checked`, and list provisional, unchanged and unsupported roles with reasons. Link source extraction evidence rather than copying the recipe. Avoid shipped absolute source-machine paths or credentials.
 
 Invoke `visual-verification` and its [shared golden capture](../golden-tests/references/capture.md) for a compact set of source-backed component checks in every supplied skin: each shared control variant, text role and paint role the screens will reuse. Render the **actual applied project theme, skins, loaded fonts and core wrappers**; a separately styled replica proves nothing. This command does not implement screens or need a full-screen matrix. No threshold loosening, resized comparisons or ignored gaps. A composite's PASS cannot approve a failing child. Motion and shape behavior static PNGs cannot show need their own evidence.
 

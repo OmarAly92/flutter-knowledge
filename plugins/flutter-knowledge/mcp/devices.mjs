@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { claim, flutterCall, readRecord, release, writeRecord } from './project.mjs';
+import { Refusal } from './refusal.mjs';
 
 const TEST_DEVICE = { id: 'flutter-tester', name: 'Flutter test device' };
 const INSTALLED = 'Containers/Bundle/Application';
@@ -102,12 +103,12 @@ async function named(root, wanted, known) {
   const found = match(others);
   if (found) return found;
   const names = new Set([...others, ...known.filter(({ phone }) => phone)].map(({ name }) => name));
-  throw new Error(`there is no device named "${wanted}". There are ${[...names].slice(0, 12).join(', ')}.`);
+  throw new Refusal(`there is no device named "${wanted}". There are ${[...names].slice(0, 12).join(', ')}.`);
 }
 
 function reserved(device) {
   if (claimed(device)) return device;
-  throw new Error(`another session runs its app on ${device.name}. Without \`-d\` the app opens on a free simulator.`);
+  throw new Refusal(`another session runs its app on ${device.name}. Without \`-d\` the app opens on a free simulator.`);
 }
 
 export async function pickDevice(root, wanted, last) {
@@ -124,8 +125,8 @@ export async function pickDevice(root, wanted, last) {
   const emulators = attached.filter(({ emulator, platform }) => emulator && platform === 'android');
   const found = [...emulators, ...phones.filter(({ open }) => !open)].find(claimed);
   if (found) return found;
-  if (!['ios', 'android'].some((folder) => existsSync(join(root, folder)))) throw new Error('this project has no `ios` or `android` folder, so there is no app to run on a phone.');
-  throw new Error('no simulator or emulator is free here. `flutter emulators` lists them, and `flutter emulators --launch <id>` opens one; then send the same steps again.');
+  if (!['ios', 'android'].some((folder) => existsSync(join(root, folder)))) throw new Refusal('this project has no `ios` or `android` folder, so there is no app to run on a phone.');
+  throw new Refusal('no simulator or emulator is free here. `flutter emulators` lists them, and `flutter emulators --launch <id>` opens one; then send the same steps again.');
 }
 
 export async function openDevice({ id, open }) {

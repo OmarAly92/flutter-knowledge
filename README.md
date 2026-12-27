@@ -54,6 +54,7 @@ In Claude Code, Codex and OpenCode the plugin also connects a small MCP server n
 | `widget_inspector` | The widgets on the current screen, with the file and line that creates each |
 | `package_source` | The code of classes, functions and members, any file, or the versions, requirements and changes of a package at the version your project resolves, Flutter included. A package your project does not have is fetched into the pub cache first, and your project stays as it is |
 | `pub_dev_search` | Packages on pub.dev with their version, its date, the Dart and Flutter it needs, likes and points |
+| `plugin_feedback` | A place to say what is wrong or missing in the plugin itself, as a ticket in [its log](#the-plugins-folder-in-your-project) |
 
 You don't have to run your app for this. When you do, with `flutter run` or from the IDE,
 the server finds it. Otherwise the agent starts it: on the simulator that already has it,
@@ -90,7 +91,7 @@ restarts it when a reload does not apply the change, and sends back only the run
 errors the change brought. A clean reload says nothing. Set
 `FLUTTER_KNOWLEDGE_HOT_RELOAD=0` to turn off only this part.
 
-In a project with a `flutter-knowledge.yaml` it also scans the changed files under
+In a project with a `.flutter-knowledge/config.yaml` it also scans the changed files under
 `lib/` for broken conventions a scan can judge, such as a hardcoded color, a
 `Widget _buildX()` method, a `BlocBuilder` without `buildWhen` or a `throw` in a
 cubit. It sends back only the ones the last commit did not have, so moving or
@@ -112,6 +113,9 @@ A third one, in Claude Code only, refuses a `cat > file` that has nothing to rea
 command with a heredoc Claude Code keeps the input open, so such a `cat` waits until the
 command runs out of time. Agents wrote one in 10 of 116 benchmark runs, and most of those
 stood still for two minutes or more. Set `FLUTTER_KNOWLEDGE_INPUT_GUARD=0` to turn it off.
+
+The last one, in Claude Code only, writes a crash of one of the plugin's own scripts into
+[its log](#the-plugins-folder-in-your-project).
 
 Codex runs plugin hooks only after you trust them. OpenCode, Pi and the other harnesses
 have none of these hooks.
@@ -140,7 +144,7 @@ After installing the plugin, open your Flutter project's root folder in your cod
 /flutter-init
 ```
 
-The agent reads the project's packages and source, then creates `flutter-knowledge.yaml`. For a confirmed empty Flutter starter, it also adds the selected packages to `pubspec.yaml` with compatible versions, puts test packages in `dev_dependencies`, and resolves the dependencies. An existing app keeps its current pubspec; initialization only updates configuration there. Review the choices and resolve any ambiguity it reports. Initialization does not build core or screens, run app builds or add code generators. If package setup cannot run, the agent reports the incomplete step.
+The agent reads the project's packages and source, then creates `.flutter-knowledge/config.yaml`. For a confirmed empty Flutter starter, it also adds the selected packages to `pubspec.yaml` with compatible versions, puts test packages in `dev_dependencies`, and resolves the dependencies. An existing app keeps its current pubspec; initialization only updates configuration there. Review the choices and resolve any ambiguity it reports. Initialization does not build core or screens, run app builds or add code generators. If package setup cannot run, the agent reports the incomplete step.
 
 ### 2. Prepare the shared core when needed
 
@@ -206,9 +210,57 @@ and verify the affected screens.
 
 The agent selects the theme workflow for that request. A local screen update does not require repeating core setup or reapplying the whole theme. At handoff, check the source/Flutter/diff images, measured differences, behavior and golden results, and any remaining gaps. Missing source files or unavailable capture tooling are reported as blockers rather than successful verification.
 
+## The plugin's folder in your project
+
+What belongs to the plugin is in one folder beside `pubspec.yaml`:
+
+| Place | What it holds | In git |
+| --- | --- | --- |
+| `.flutter-knowledge/config.yaml` | The packages and contracts of the project, and how much feedback agents write | Yes |
+| `.flutter-knowledge/design/` | Reports of the design comparisons and the theme mapping | Yes |
+| `.flutter-knowledge/logs/` | Feedback on the plugin | No, its own `.gitignore` keeps it out |
+
+Your designs, briefs and tests stay where your project has them.
+
+### Feedback that improves the plugin
+
+While an agent works, it writes a ticket whenever it notices something about the plugin
+itself, with the `plugin_feedback` tool or, in a harness without the tools, with a script.
+Each ticket has a kind: a `bug`, an `improvement` for what works but could be better, an
+`idea` for what is missing, or a `correction` when you wanted it another way than a skill
+said. `feedback` in `config.yaml` sets how much is worth one:
+
+| Value | What gets a ticket |
+| --- | --- |
+| `all` | Everything the agent notices, small things too |
+| `balanced`, the default | Whatever broke, misled it or cost it a detour, and what would have made the task clearly shorter or surer |
+| `important` | Only what stopped it, led to a wrong result or cost minutes |
+| `off` | Nothing |
+
+The tools add what they notice themselves: a tool or a script that crashed, the calls they
+turned down, the conventions new code broke and how often each tool was used. Read all of it
+in `.flutter-knowledge/logs/feedback.md`. One page over several projects, here of what was
+seen since a version:
+
+```bash
+node plugins/flutter-knowledge/skills/flutter-knowledge/scripts/plugin_feedback.mjs report ../shop ../courier --from 2.14.0
+```
+
+Nothing is sent anywhere, and no later session reads it. Passwords, tokens, e-mail
+addresses, long numbers and what was typed into the app are left out, but read the page
+before you give it to somebody else. `FLUTTER_KNOWLEDGE_FEEDBACK=0` turns it off everywhere.
+
+### A project from an older version
+
+Up to 2.13 the configuration was `flutter-knowledge.yaml` and the reports were in
+`docs/design/`. Both are still read. The next time you ask for a change to the app, the agent
+first moves them with a script that also corrects the links to them, and tells you. Older
+versions of the plugin don't look in the new folder, so update it on every machine of a team
+before one of them commits the move.
+
 ## Project package configuration
 
-Run `/flutter-init` in a Flutter project to create `flutter-knowledge.yaml`
+Run `/flutter-init` in a Flutter project to create `.flutter-knowledge/config.yaml`
 from its `pubspec.yaml` and authored `lib/` source. It detects the existing stack and fills missing
 categories using the skill package catalog. Existing selections are preserved;
 ambiguous alternatives are reported with unresolved choices. The helper requires
@@ -257,7 +309,7 @@ to select affected suites and compare skill discovery on identical requests.
 
 | Skill | Purpose | Loads |
 | --- | --- | --- |
-| **flutter-init** | Detect packages and create or refresh flutter-knowledge.yaml; explicit empty-starter initialization also adds/resolves selected dependencies. | On request or config-only discovery before package-dependent work when config is absent |
+| **flutter-init** | Detect packages and create or refresh `.flutter-knowledge/config.yaml`; explicit empty-starter initialization also adds/resolves selected dependencies. | On request or config-only discovery before package-dependent work when config is absent |
 | **flutter-core** | Create/complete the full foundation explicitly or in a fresh app; fill only task-required core gaps in existing apps, preserving working equivalents. | Explicit setup or automatic readiness during implementation; never read-only planning/review |
 | **flutter-knowledge** | The map: always-on hard rules plus which skill to invoke before writing each kind of code. | Host hook/context loading or task-based discovery as described above |
 | **flutter-feature-structure** | Feature folder tree, `_screen` suffix, the `lib/core/` folders, mirroring an existing equivalent file. | On demand, via `flutter-knowledge` or `/flutter-feature-structure` |

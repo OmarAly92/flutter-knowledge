@@ -61,11 +61,13 @@ function secondHalf(half) {
   return `Second half of the \`flutter-knowledge\` map for this Flutter project:\n\n${half}`;
 }
 
-async function layout(root) {
+async function layout(root, first) {
   try {
-    const { projectSnapshot } = await import('../mcp/snapshot.mjs');
-    return projectSnapshot(root, resolve(cwd));
-  } catch {
+    const { olderLayout, projectSnapshot } = await import('../mcp/snapshot.mjs');
+    return [projectSnapshot(root, resolve(cwd)), first && olderLayout(root)].filter(Boolean).join('\n\n');
+  } catch (error) {
+    const { logBug } = await import('../mcp/feedback.mjs');
+    logBug(root, 'project-layout', error);
     return '';
   }
 }
@@ -84,7 +86,7 @@ function forSubagent(body, project, root) {
 }
 
 async function textFor(part, root) {
-  if (part === 'project') return layout(root);
+  if (part === 'project') return layout(root, true);
   const body = loadSkillBody();
   if (part === 'subagent') return forSubagent(body, await layout(root), root);
   const [first, second] = halves(body);

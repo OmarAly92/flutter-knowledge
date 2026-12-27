@@ -5,7 +5,7 @@ description: Use after design-driven Flutter implementation/updates, or for matc
 
 # Visual Verification
 
-The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
+The package mechanics in the examples follow the project's `.flutter-knowledge/config.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 An agent with no feedback loop declares a screen finished the moment it compiles — the largest source of "looks roughly right but is wrong" UI. This skill is the loop. It runs in the app itself, with `match`, or headless with `flutter test` where no app can run.
 
@@ -21,7 +21,7 @@ Compare the original HTML/Figma reference against the Flutter capture. A passing
 
 `match` in the running app prints both percentages of each screen. Give them in your answer, one line per screen with its status, and that is the record. A report file would only repeat it in the user's project, so write one when the golden harness was the camera, the project already keeps one or the user asks.
 
-The report is `docs/design/verification.md` (or the project's existing equivalent), with one row per screen/state/reference variant:
+The report is `.flutter-knowledge/design/verification.md` (or the project's existing equivalent), with one row per screen/state/reference variant:
 
 | Screen / state | Source and reference PNG | Capture profile | Flutter PNG / diff PNG | Overall difference | Worst region | Status / remaining differences |
 | --- | --- | --- | --- | --- | --- | --- |

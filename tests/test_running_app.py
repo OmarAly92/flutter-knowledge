@@ -496,17 +496,17 @@ class ServerTests(RunningAppCase):
                                           {'method': 'server/discover'}, {'method': 'tools/list'})
         self.assertEqual((start['protocolVersion'], start['capabilities']), ('2025-06-18', {'tools': {}}))
         self.assertEqual(unknown['code'], -32601)
-        names = ['hot_reload', 'hot_restart', 'drive_app', 'get_runtime_errors', 'http_requests', 'widget_inspector', 'package_source', 'pub_dev_search']
+        names = ['hot_reload', 'hot_restart', 'drive_app', 'get_runtime_errors', 'http_requests', 'widget_inspector', 'package_source', 'pub_dev_search', 'plugin_feedback']
         self.assertEqual([tool['name'] for tool in tools['tools']], names)
         self.assertTrue(all(tool['_meta'] == {'anthropic/alwaysLoad': True} for tool in tools['tools']))
-        self.assertEqual([tool['name'] for tool in tools['tools'] if tool['annotations']['readOnlyHint']], names[3:])
+        self.assertEqual([tool['name'] for tool in tools['tools'] if tool['annotations']['readOnlyHint']], names[3:-1])
         self.assertEqual([tool['name'] for tool in tools['tools'] if tool['annotations'].get('destructiveHint')], ['drive_app'])
-        self.assertLess(len(json.dumps(tools)), 5800)
+        self.assertLess(len(json.dumps(tools)), 7400)
         plain = self.base / 'plain'
         plain.mkdir()
         self.assertEqual(self.talk({'method': 'tools/list'}, cwd=plain), [{'tools': []}])
         listed, = self.talk({'method': 'tools/list'}, cwd=plain, env={'CLAUDE_PROJECT_DIR': str(self.project / 'lib')})
-        self.assertEqual(len(listed['tools']), 8)
+        self.assertEqual(len(listed['tools']), 9)
 
     def test_says_when_no_app_runs_or_the_sdk_is_too_old(self):
         self.state['daemons'] = []
@@ -521,7 +521,7 @@ class ServerTests(RunningAppCase):
     def test_codex_names_the_project_in_each_call(self):
         meta = {'x-codex-turn-metadata': {'workspaces': {str(self.project): {}}}}
         listed, = self.talk({'method': 'tools/list'}, cwd=PLUGIN)
-        self.assertEqual(len(listed['tools']), 8)
+        self.assertEqual(len(listed['tools']), 9)
         self.assertIn('No runtime errors', self.ask('get_runtime_errors', cwd=PLUGIN, meta=meta))
         self.assertIn('No pubspec.yaml was found', self.ask('get_runtime_errors', cwd=PLUGIN))
 
@@ -1788,10 +1788,90 @@ class LaunchTests(RunningAppCase):
         self.assertIn('another session runs its app on iPhone Two', self.drive(['run -d iPhone Two'])[0])
 
 
+class FeedbackTests(RunningAppCase):
+    def setUp(self):
+        super().setUp()
+        self.write('.flutter-knowledge/config.yaml', 'packages: {}\n')
+        self.update(screens=[screen(('text', 'Trips'))])
+
+    def entries(self):
+        file = self.project / '.flutter-knowledge/logs/feedback.jsonl'
+        return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
+
+    def use(self, *calls, **options):
+        start = {'method': 'initialize', 'params': {'protocolVersion': '2025-06-18', 'clientInfo': {'name': 'claude-code', 'version': '2.1.9'}}}
+        _, *answers = self.talk(start, *({'method': 'tools/call', 'params': {'name': name, 'arguments': args}} for name, args in calls), **options)
+        return [(answer['content'][0]['text'], answer.get('isError', False)) for answer in answers]
+
+    def test_what_breaks_in_a_tool_is_written_down_by_itself(self):
+        self.update(tree={'children': 7})
+        broken, again, fine = self.use(('widget_inspector', {'find': 'Trips'}), ('widget_inspector', {}), ('drive_app', {}))
+        for text, failed in (broken, again):
+            self.assertTrue(failed)
+            self.assertRegex(text, r'^widget_inspector failed: .+ The plugin has written this down for its authors, so just go on another way\.$')
+        self.assertIn('"Trips"', fine[0])
+        first, second, used = self.entries()
+        self.assertEqual((first['kind'], first['part'], first['weight'], first['itself'], first['on']['harness']), ('bug', 'widget_inspector', 'high', True, 'claude-code 2.1.9'))
+        self.assertRegex(first['stack'][0], r'mcp/[\w-]+\.mjs:\d+:\d+')
+        self.assertEqual([(call['tool'], call['input']) for call in first['calls']], [('widget_inspector', '{"find":"Trips"}')])
+        self.assertEqual(second['id'], first['id'])
+        self.assertEqual({name: (use['calls'], use.get('failed', 0)) for name, use in used['use'].items()}, {'widget_inspector': (2, 2), 'drive_app': (1, 0)})
+
+    def test_a_ticket_brings_the_calls_it_is_about(self):
+        ticket = {'kind': 'bug', 'part': 'mcp__plugin_flutter-knowledge_flutter__drive_app', 'weight': 'medium', 'title': 'A field is found by its label only', 'happened': '`enter Name: Sara` said that no field on the screen has that name.', 'better': 'Its hint counts too.'}
+        *_, (said, failed) = self.use(('drive_app', {'steps': ['tap Trips']}), ('drive_app', {'steps': ['enter Name: Sara', 'look']}), ('get_runtime_errors', {}), ('drive_app', {'steps': ['enter Name: Omar']}), ('drive_app', {'steps': ['tap Trips', 'look']}), ('plugin_feedback', ticket))
+        self.assertEqual((said, failed), ('Written to .flutter-knowledge/logs/feedback.md. Go on with the task.', False))
+        entry = next(entry for entry in self.entries() if entry.get('kind') == 'bug')
+        self.assertEqual([json.loads(call['input'])['steps'] for call in entry['calls']], [['enter Name: (4 characters)', 'look'], ['enter Name: (4 characters)']])
+        self.assertIn('no field on the screen has that name', entry['calls'][0]['answer'])
+        used = self.entries()[-1]['use']
+        self.assertEqual({name: use['calls'] for name, use in used.items()}, {'drive_app': 4, 'get_runtime_errors': 1})
+
+    def test_what_a_tool_turns_down_is_only_counted_and_never_said(self):
+        calls = [('drive_app', {'steps': ['tap Save', 'look']}), ('drive_app', {'steps': ['tap Delete 14']}), ('drive_app', {'steps': ['fake /trips']}), ('http_requests', {'send': 'trips'}), ('nothing', {})]
+        self.update(answers={'performAction': 'none'})
+        for text, _ in self.use(*calls):
+            self.assertNotIn('written this down', text)
+        counted = [(entry['part'], entry.get('title')) for entry in self.entries() if entry.get('kind') == 'refused']
+        self.assertEqual([part for part, _ in counted], ['drive_app', 'drive_app', 'http_requests', 'nothing'])
+        self.assertIn('nothing on the screen has that text', counted[0][1])
+        page = (self.project / '.flutter-knowledge/logs/feedback.md').read_text()
+        self.assertIn('No tickets so far.', page)
+        self.assertRegex(page, r'\| drive_app \| Step 1, `tap Save`: nothing on the screen has that text[^|]+ \| 2 \|')
+        self.assertIn('| drive_app | 3 | 0 | 3 |', page)
+
+    def test_a_project_that_never_chose_the_plugin_gets_no_folder_from_ordinary_use(self):
+        (self.project / '.flutter-knowledge/config.yaml').unlink()
+        (self.project / '.flutter-knowledge').rmdir()
+        self.update(answers={'performAction': 'none'})
+        self.use(('drive_app', {'steps': ['tap Save']}), ('hot_reload', {}))
+        self.assertFalse((self.project / '.flutter-knowledge').exists())
+
+    def test_the_level_of_the_project_shapes_the_tool(self):
+        for level, words in (('all', 'small things too'), ('important', 'only what stopped you'), ('balanced', 'cost you a detour'), ('off', None)):
+            with self.subTest(level):
+                self.write('.flutter-knowledge/config.yaml', f'feedback: {level}\n')
+                listed, = self.talk({'method': 'tools/list'})
+                tool = next((tool for tool in listed['tools'] if tool['name'] == 'plugin_feedback'), None)
+                self.assertEqual(tool is None, words is None)
+                self.assertIn(words or '', tool['description'] if tool else '')
+        self.update(tree={'children': 7})
+        (text, _), = self.use(('widget_inspector', {}))
+        self.assertNotIn('written this down', text)
+        self.assertEqual(self.entries(), [])
+
+    def test_codex_writes_into_the_project_it_names(self):
+        ticket = {'kind': 'bug', 'part': 'flutter-testing', 'weight': 'high', 'title': 'Two rules', 'happened': 'x', 'better': 'y'}
+        meta = {'x-codex-turn-metadata': {'workspaces': {str(self.project): {}}}}
+        self.assertIn('Written to', self.ask('plugin_feedback', ticket, cwd=PLUGIN, meta=meta))
+        self.assertEqual([entry['title'] for entry in self.entries() if entry['kind'] == 'bug'], ['Two rules'])
+        self.assertFalse((PLUGIN / '.flutter-knowledge').exists())
+
+
 class SourceCheckTests(RunningAppCase):
     def setUp(self):
         super().setUp()
-        self.write('flutter-knowledge.yaml', 'state_management: flutter_bloc\n')
+        self.write('.flutter-knowledge/config.yaml', 'state_management: flutter_bloc\n')
         self.write(CARD, "import 'dart:io';\n\nclass TripItem {\n  final int trip = 1;\n}\n")
         for command in (['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'base']):
             subprocess.run([GIT, '-C', str(self.project), *command], check=True, capture_output=True)
@@ -1823,6 +1903,8 @@ class SourceCheckTests(RunningAppCase):
         self.assertEqual(again[1:], [])
         self.assertEqual(len(quiet), 1)
         self.assertEqual(sorted(self.logged('analyze')[0][:-1]), sorted(['--format=machine', CARD, SCREEN]))
+        broken = [json.loads(line) for line in (self.project / '.flutter-knowledge/logs/feedback.jsonl').read_text().splitlines()]
+        self.assertEqual([(entry['part'], entry['times'], entry.get('late'), entry['title']) for entry in broken if entry['kind'] == 'rule'], [('widget_method', 1, None, f'{CARD}:5 {self.message(CARD)}')])
 
     def checked(self, script, *arguments):
         module = (PLUGIN / 'mcp/source-check.mjs').as_uri()
@@ -1874,6 +1956,8 @@ check.close();
         found, = self.checked(script, CARD)
         self.assertTrue(found.startswith('Conventions of the changed Dart file. Fix'), found)
         self.assertIn(f'- {CARD}:2 widget_method:', found)
+        (self.project / '.flutter-knowledge/config.yaml').rename(self.project / 'flutter-knowledge.yaml')
+        self.assertEqual(self.checked(script, CARD), [found])
         (self.project / 'flutter-knowledge.yaml').unlink()
         self.assertEqual(self.checked(script, CARD), [''])
         self.assertFalse((self.fake / 'calls.log').exists())

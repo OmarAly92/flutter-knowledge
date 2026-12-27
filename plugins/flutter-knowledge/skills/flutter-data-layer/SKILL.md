@@ -5,7 +5,7 @@ description: Use before writing Flutter models, request params, data sources, re
 
 # Flutter data layer
 
-The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
+The package mechanics in the examples follow the project's `.flutter-knowledge/config.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 Related skills: `flutter-feature-structure` for where these files live, `flutter-routing-di` for registering the data source and repository, and `drift-local-database` / `hive-local-database` for any local persistence (do not build that from these rules).
 

@@ -7,7 +7,7 @@ description: Use before building or changing a flow of two or more screens, to f
 
 A test earns its place when it fails for something a person using the app would notice, and stays green through every change they would not. So the app is tested the way it is used: a whole flow, through the real app. A test per source file with mocks around it does the opposite. It repeats the code it tests, breaks with every refactoring, and cannot see where most faults are: between one screen and the next, and between what the screen says and what is sent.
 
-The package mechanics follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)). **A tests-only task leaves `lib/` unchanged**: test the code as it is and report what is wrong in it, unless the user asked for the fix too. Production code never gains a test-only branch, and `lib/main.dart` never enables the Flutter Driver extension.
+The package mechanics follow the project's `.flutter-knowledge/config.yaml` ([contract](../flutter-init/references/configuration.md)). **A tests-only task leaves `lib/` unchanged**: test the code as it is and report what is wrong in it, unless the user asked for the fix too. Production code never gains a test-only branch, and `lib/main.dart` never enables the Flutter Driver extension.
 
 ## Before the code: the whole picture
 
@@ -138,10 +138,10 @@ A failing story says in words what changed for the person. If the request asked 
 
 ### The support they share
 
-`test/support/` belongs to the project and is written once. When it has none, copy [the folder](references/support/) with `cp`:
+`test/support/` belongs to the project and is written once. When it has none, copy [the folder](references/support/) with `cp` and run `dart format` on it, because the style depends on the Dart version and line width of the project:
 
 - [app.dart](references/support/app.dart), the only one to adapt, says how this app starts: its name in the imports, the steps of `main()`, how a person is signed in, the reply envelope, what the app asks whether there is a connection, the texts for a lost one and for trying again, and the other language, or `null` when the app has one. All days run in one process, so it also puts back what the app keeps in static fields, such as the place of a `GoRouter`. A local database opens in memory (`NativeDatabase.memory()`, `Hive.openBox(name, bytes: Uint8List(0))`), because a test does not wait for real files.
-- `server.dart` imitates the server at the HTTP client of `dio`, and `story.dart` with its three parts lives the story and writes it down. There is no need to read them. For another HTTP client, put the same replies and days behind its own test client.
+- `server.dart` imitates the server at the HTTP client of `dio`, and `story.dart` with its three parts lives the story and writes it down. There is no need to read or change them, so when a story seems to judge wrongly, copy these five anew before you look further: a newer version of the plugin may have the fix. For another HTTP client, put the same replies and days behind its own test client.
 
 What the app copies, and the links and numbers it opens with `url_launcher`, are written down with the step. What reaches out of it in another way, such as push messages, a map, a socket or the location, gets a stand-in at its outermost class, registered over the real one in the container. Everything above that class stays real.
 

@@ -1,7 +1,7 @@
 import { gunzipSync } from 'node:zlib';
 import { sendGet } from './app-dio.mjs';
+import { isSecret } from './secrets.mjs';
 
-const SECRET = /pass(?:word|code|phrase|wd)|token|secret|api_?key|authorization|session|cookie|card_?number|iban|(?:^|_)(?:otp|pin|cvv|cvc)(?:_|$)/;
 const NOT_RECORDED = 'The requests of this app cannot be recorded. That works for apps with dart:io, so not on the web.';
 const MAX_KEPT = 200;
 const MAX_LISTED = 30;
@@ -9,10 +9,6 @@ const MAX_BODIES = 3;
 const MAX_BODY = 6000;
 const MAX_TEXT = 200;
 const MAX_FAILURE = 300;
-
-function isSecret(key) {
-  return SECRET.test(key.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase());
-}
 
 function hidden(value) {
   return `(hidden, ${`${value}`.length} characters)`;

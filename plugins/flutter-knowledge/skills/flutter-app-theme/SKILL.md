@@ -5,11 +5,11 @@ description: Use for Flutter theme files, tokens, skins, ThemeData, typography, 
 
 # App theme (`lib/core/theme`)
 
-The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
+The package mechanics in the examples follow the project's `.flutter-knowledge/config.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 The theme layer holds every visual value the app shares — colors, spacing, radii, text styles, shadows, motion, shapes — and the `ThemeData` that hands them to Material. **Feature and core-widget code never invents a visual value — it picks a token. When none fits, "When a value becomes a token" decides between the nearest step and a new token; a new one is added to the theme layer with a `///` doc comment saying what it is for and `Example:` naming a real place in the UI, and then picked.**
 
-**Follow the project first.** Before adding anything, read the theme files for the part you are touching and mirror them (names, which tokens exist, which helpers exist). If the project documents its theme (`lib/core/theme/README.md`, `lib/core/theme/skin/README.md`, `assets/skins/README.md`, `docs/design/*.md`), read the relevant doc first — it is that project's own reference. The shapes below are the default when you build a part from scratch, and the yardstick when the project's version is incomplete.
+**Follow the project first.** Before adding anything, read the theme files for the part you are touching and mirror them (names, which tokens exist, which helpers exist). If the project documents its theme (`lib/core/theme/README.md`, `lib/core/theme/skin/README.md`, `assets/skins/README.md`, `docs/design/*.md`, `.flutter-knowledge/design/theme-mapping.md`), read the relevant doc first — it is that project's own reference. The shapes below are the default when you build a part from scratch, and the yardstick when the project's version is incomplete.
 
 **Older project.** The project uses this layer if `lib/core/theme/app_tokens.dart` exists or `grep -rn "class AppTokens" lib` finds one. If not, it predates `context.tokens`: keep its own theme classes and mirror them — colors from `context.skin` (an `AppSkin` with `SkinScope`) or a flat `AppColors`, text from `AppTextStyle`, motion from a static `AppMotion`, radii as raw numbers — and apply the rules below with those names. Do not migrate it, or half-migrate a few widgets, unless the user asks; when they do, build the layer described here.
 

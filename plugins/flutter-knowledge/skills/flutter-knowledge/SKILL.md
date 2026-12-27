@@ -11,13 +11,13 @@ Map of the Flutter conventions: the rules that always apply, the tools, and the 
 
 **The way to it is yours.** The tools, the order of steps and the routes here are the shortest way found so far, not a procedure. Leave out what a task doesn't need, and go another way when you see one that reaches [the same end](#before-you-say-it-is-done) sooner or more surely.
 
-Package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same. When the file is missing next to `pubspec.yaml`, creating it is part of the task, however small, because the review and every later session read it: `python3 ../flutter-init/scripts/init_config.py --project <project>` (a path from this skill's folder) writes it and nothing else. When you cannot run commands, write it by hand from the contract.
+Package mechanics in the examples follow the project's `.flutter-knowledge/config.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same. When it is missing, creating it is part of the task, however small, because the review and every later session read it: `python3 ../flutter-init/scripts/init_config.py --project <project>` (a path from this skill's folder) writes it and nothing else.
 
 ## Where to start
 
 For a small change, the rules here and the skill of the code it touches are enough. For a design, a whole feature, a plan, an initialization or a review, [task workflows](references/workflows.md) has what has to be true at the end and the usual way there.
 
-Users describe outcomes; they do not need to know skill names or slash commands. For "the login UI changed; update it", [natural-language design updates](references/design-work.md#natural-language-design-updates) says how to find the source and the screen and keep its behavior. Ask only for what cannot be resolved reliably from the request and project.
+For "the login UI changed; update it", [natural-language design updates](references/design-work.md#natural-language-design-updates) says how to find the source and the screen and keep its behavior. Ask only for what cannot be resolved reliably from the request and project.
 
 ## Tools first
 
@@ -34,11 +34,12 @@ The `flutter` MCP tools see what no file shows: the running app, its requests, t
 | A screen on a small phone, with large text, in the other languages | `drive_app` | `fit` |
 | A screen against its design | `drive_app` | `match design/reference/trips.png` |
 | The project's own code | grep | |
+| To say what this plugin itself got wrong, lacks or could do better | `plugin_feedback` | A ticket the moment you notice it, then go on |
 
 What has saved the most so far:
 
 - Each call is a round trip: finish the code of the whole flow, then [walk all of it in one call](references/dart-mcp.md#walk-a-finished-flow-in-one-call). After a fix, go back only to the screens it changed.
-- `drive_app` has already loaded and analyzed your changes: a reload, restart or analysis of your own adds nothing. `package_source` replaces opening package files by hand.
+- `drive_app` has already loaded and analyzed your changes: a reload, restart or analysis of your own adds nothing.
 - Repeat a reported bug before you fix it, and take the same steps after.
 - You run the app yourself, without waiting for the user. With none open, send `drive_app` the single step `run` beside your first reads: it opens while you work.
 
@@ -77,7 +78,8 @@ This is what counts, whichever way you went:
 
 - **You saw it work**: a reported bug is gone when you repeat its steps, and what you built or changed reads right wherever the change can show: the states its requests bring, a small phone with large text, the other languages. The [stories](../flutter-testing/SKILL.md) of a flow live most of this through the real app in seconds; the running app shows the rest: the looks, gestures, the real server. Name what you could not see.
 - **It matches its design** when it has one: each screen in scope compared with its source (`visual-verification`), the difference in your answer.
-- **The project holds**: after your last edit, format, analysis, these conventions and every test the change can reach pass. One command checks them and lists what only you can judge: `python3 ../flutter-review/scripts/review.py --project <project>` (a path from this skill's folder). It is the slowest step, so give it the longest time limit your shell tool has, send it with the walk you expect to be the last, and leave `flutter analyze` and the tests to it. Invoke the `flutter-review` skill for a review that ends with its findings, or when the helper cannot finish.
+- **The project holds**: after your last edit, format, analysis, these conventions and every test the change can reach pass. One command checks them and lists what only you can judge: `python3 ../flutter-review/scripts/review.py --project <project>` (a path from this skill's folder). It is the slowest step, so give it the longest time limit your shell tool has, send it with the walk you expect to be the last, and leave `flutter analyze` and the tests to it. When the helper cannot finish, `flutter-review` says how to go on.
+- **The plugin learns from it**: what its skills, tools or checks got wrong or lacked is in [a ticket](references/project-folder.md#feedback-on-the-plugin), one command without the tool, not only in your answer.
 
 While you work, `dart format <file> …` leaves the files you didn't touch alone, and `flutter test --reporter failures-only <file> …` prints only what failed. Project requirements that ask for more come first. A release build, an install on the user's own phone and anything that leaves this computer need the user's word.
 
@@ -87,7 +89,7 @@ Invoke the skill on the right (via the Skill tool, or `/<skill-name>`) before yo
 
 | Before you write… | Invoke |
 | --- | --- |
-| Initialize package selections from `pubspec.yaml`, or create/refresh `flutter-knowledge.yaml` | `flutter-init` |
+| Initialize package selections from `pubspec.yaml`, create/refresh the config, or move an older `flutter-knowledge.yaml` | `flutter-init` |
 | Create/complete core explicitly, bootstrap a confirmed fresh app before implementation, or complete a task-required shared-core dependency | `flutter-core` under the [core readiness gate](references/core-readiness.md) |
 | A new feature, a new screen, or any new file (folder tree, `_screen` suffix, where files go, mirroring an existing file) | `flutter-feature-structure` |
 | A model, params class, remote data source, repository, `EndPoints` entry, or `Failure` handling | `flutter-data-layer` |
@@ -96,17 +98,14 @@ Invoke the skill on the right (via the Skill tool, or `/<skill-name>`) before yo
 | A route, `BlocProvider`, `MultiBlocProvider`, or `get_it` registration (`<feature>_injection.dart`, `lib/core/di/`) | `flutter-routing-di` |
 | A bottom nav bar, tab shell or main screen with tabs | `flutter-routing-di`, then build exactly its [app nav bar recipe](../flutter-routing-di/references/app-nav-bar.md) |
 | A missing translation key | `add-translation` |
-| Local persistence with configured drift | `drift-local-database` |
-| Local persistence with configured hive / hive_ce | `hive-local-database` |
+| Local persistence | `drift-local-database` or `hive-local-database`, the one configured |
 | User-facing controls, semantics, RTL/directional behavior or text scaling | `flutter-accessibility-rtl` |
-| Constraints, breakpoints, overflow, keyboard insets or multiple layout targets | `flutter-responsive-layout` |
+| Constraints, breakpoints, keyboard insets, several layout targets, or a layout exception (overflow, unbounded height/width, misplaced `Expanded`) | `flutter-responsive-layout` |
 | Large lists/grids, image decoding, animation cost, build work or measured jank | `flutter-performance` |
 | A findings-only review, readiness check or substantial work before handoff/commit/PR | `flutter-review` |
 | Design-driven screen capture, source comparison and completion evidence | `visual-verification` + `golden-tests` |
 | A flow of two or more screens: before the code, to write down the cases its design leaves out, and when it is built or changed, to tell its stories | `flutter-testing` |
-| Any other test — only when the user explicitly asks for tests | `flutter-testing` |
 | Widget previews (`@Preview`, the Flutter Widget Previewer) — only when the user asks | `flutter-screen-ui`, then its [widget previews](../flutter-screen-ui/references/widget-previews.md) |
-| A layout exception (overflow, unbounded height/width, misplaced `Expanded`) | `flutter-responsive-layout` → Fix a layout error |
 | An animation (duration, curve, spring, stagger, page transition); a design's values matched to tokens, and whether one becomes a new one; a skin, the skin picker, or `ThemeData`; an audit for hardcoded values; or any file under `lib/core/theme/` | `flutter-app-theme` |
 | A new or existing screen/component built or updated to match an HTML prototype or Figma frame, including casual UI-update requests | `html-to-widget` / `figma-to-widget` for the resolved source |
 | Apply the whole HTML design to the app theme and import original assets/fonts, with core readiness handled when needed | `set-theme-from-html` + `flutter-app-theme`; later screen work uses `html-to-widget` |
@@ -118,7 +117,7 @@ Storage follows the engine in the project config, and only as far as the feature
 
 ## Tests
 
-A flow you build, or whose way you change, gets its stories without being asked: three or four, which are its test and your look at it through the person's eyes. Write other test files only when the user asks for tests. Three checks need no separate request:
+A flow you build, or whose way you change, gets its stories without being asked: three or four, which are its test and your look at it through the person's eyes. Write other tests only when the user asks for them (`flutter-testing`). Three checks need no separate request:
 
 - wiring dependencies updates the existing DI registration test;
 - design-driven work compares each screen with its source: with `match` in the running app, or with a golden capture harness where none can run;

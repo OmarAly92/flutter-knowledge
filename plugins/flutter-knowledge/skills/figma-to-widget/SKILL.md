@@ -5,7 +5,7 @@ description: Use to build, plan or update Flutter screens/components from Figma 
 
 # Figma to Widget
 
-The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
+The package mechanics in the examples follow the project's `.flutter-knowledge/config.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 The failure mode this prevents: reading pixel positions off the frame and rebuilding them with `Stack` and `Positioned`. That output matches the artboard exactly and breaks on every other screen size. Figma's Auto Layout maps cleanly onto Flutter's layout — use the mapping, not the coordinates.
 

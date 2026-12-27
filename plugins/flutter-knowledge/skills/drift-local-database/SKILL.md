@@ -5,7 +5,7 @@ description: Use for Flutter local persistence, SQLite tables, DAOs, migrations,
 
 # Local database (drift)
 
-The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
+The package mechanics in the examples follow the project's `.flutter-knowledge/config.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 These are the validated conventions for local persistence; follow them rather than inventing this layer from memory.
 

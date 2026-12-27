@@ -3,7 +3,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { WINDOWS, dartCommand, packageConfig, pathInside } from './project.mjs';
+import { logRules } from './feedback.mjs';
+import { WINDOWS, configFile, dartCommand, packageConfig, pathInside } from './project.mjs';
 
 const CONVENTIONS = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'flutter-review', 'scripts', 'new_findings.py');
 const GENERATED = ['.g.dart', '.freezed.dart', '.mocks.dart', '.gr.dart', '.gen.dart'];
@@ -41,7 +42,7 @@ export async function analysisFindings(root, files, options) {
 
 export async function conventionFindings(root, files, options) {
   if (process.env.FLUTTER_KNOWLEDGE_CONVENTION_SCAN === '0') return null;
-  if (!existsSync(join(root, 'flutter-knowledge.yaml'))) return null;
+  if (!configFile(root).exists) return null;
   const { failed, status, stdout } = await run('python3', ['-B', CONVENTIONS, '--project', root, ...files], root, options);
   if (failed || status !== 0) return null;
   try {
@@ -116,6 +117,7 @@ export class SourceCheck {
     const { counts, fresh } = notToldYet(found, this.#told);
     const others = Object.entries(this.#told).filter(([kind]) => !files.includes(kind.split('\n')[0]));
     this.#told = { ...Object.fromEntries(others), ...counts };
+    logRules(this.#root, fresh.filter((finding) => conventions?.includes(finding)));
     const isOlder = (finding) => finding.severity === 'info' && untouched(finding);
     const older = fresh.filter(isOlder);
     const lines = fresh

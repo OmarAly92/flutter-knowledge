@@ -1,7 +1,7 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { packageConfig, pathInside } from './project.mjs';
+import { configFile, pathInside, sdkVersions } from './project.mjs';
 
 const BUDGETS = { 'core/widgets': 1000, core: 1200, feature: 1500 };
 const OTHER_BUDGET = 500;
@@ -11,6 +11,8 @@ const SKIPPED = new Set(['build', 'node_modules', 'Pods', 'goldens', 'failures']
 const EXTRAS = ['test', 'integration_test', 'assets', 'docs', 'design'];
 const BUILT_IN = new Set(['navigator', 'manual', 'none', 'null', 'flutter_test']);
 const GENERATED = /\.\w+\.dart$/;
+const MOVE = fileURLToPath(new URL('../skills/flutter-init/scripts/project_folder.py', import.meta.url));
+const OLDER = ['flutter-knowledge.yaml', ...['verification.md', 'verification', 'theme-mapping.md', 'evidence', 'source-cache'].map((name) => `docs/design/${name}`)];
 const HTML = 'One command of `html-to-widget` reads the HTML in design/ and prints its layout, so run it before you open a page.';
 
 function read(...path) {
@@ -27,9 +29,8 @@ function block(yaml, name) {
 }
 
 function versions(root) {
-  const sdk = packageConfig(root)?.flutterRoot;
-  const { frameworkVersion, dartSdkVersion } = sdk ? JSON.parse(read(fileURLToPath(sdk), 'bin/cache/flutter.version.json') || '{}') : {};
-  return frameworkVersion ? `Flutter ${frameworkVersion}, Dart ${dartSdkVersion.split(' ')[0]}` : '';
+  const { flutter, dart } = sdkVersions(root);
+  return flutter ? `Flutter ${flutter}, Dart ${dart}` : '';
 }
 
 function entries(...folder) {
@@ -91,11 +92,12 @@ function packageLines(root, pubspec) {
   const known = new Map([...locked.matchAll(/^ {2}([\w.-]+):\r?\n(?: {4}.*\r?\n)*? {4}version: "([^"]+)"/gm)].map(([, name, version]) => [name, version]));
   const declared = ['dependencies', 'dev_dependencies'].flatMap((name) => block(pubspec, name).map(([item]) => item)).filter((name) => name !== 'flutter' && name !== 'flutter_test');
   const named = (name) => (known.has(name) ? `${name} ${known.get(name)}` : name);
-  const chosen = block(read(root, 'flutter-knowledge.yaml'), 'packages');
+  const config = configFile(root);
+  const chosen = block(read(root, config.name), 'packages');
   const stack = chosen.map(([kind, name]) => `${kind}: ${declared.includes(name) ? named(name) : BUILT_IN.has(name) ? name : `${name} (not in pubspec.yaml)`}`);
   const others = declared.filter((name) => !chosen.some(([, item]) => item === name)).map(named);
   return [
-    stack.length > 0 ? `flutter-knowledge.yaml: ${stack.join(', ')}` : 'flutter-knowledge.yaml does not exist yet.',
+    stack.length > 0 ? `${config.name}: ${stack.join(', ')}` : `${config.name} ${config.exists ? 'names no packages' : 'does not exist'} yet.`,
     ...(others.length > 0 ? [cut(`${stack.length > 0 ? 'Other packages' : 'Packages'}: ${others.join(', ')}`, MAX_PACKAGES)] : []),
   ];
 }
@@ -112,7 +114,17 @@ export function projectSnapshot(root, from = root) {
     ...(entries(root, 'design').some(({ name }) => /\.html?$/i.test(name)) ? [HTML] : []),
   ];
   return [
-    `The project${place ? ` in \`${place}/\`` : ''} when this session started, so there is no need to list its files or to read \`pubspec.yaml\` and \`flutter-knowledge.yaml\`. ${place ? 'Its paths, also those the tools give, start in that folder. ' : ''}\`{a,b}\` are Dart files side by side:`,
+    `The project${place ? ` in \`${place}/\`` : ''} when this session started, so there is no need to list its files or to read \`pubspec.yaml\` and \`${configFile(root).name}\`. ${place ? 'Its paths, also those the tools give, start in that folder. ' : ''}\`{a,b}\` are Dart files side by side:`,
     ...lines.map((line) => `- ${line}`),
   ].join('\n');
+}
+
+export function olderLayout(root) {
+  const found = OLDER.filter((name) => existsSync(join(root, name))).map((name) => `\`${name}\``);
+  if (found.length === 0) return '';
+  const one = found.length === 1;
+  return (
+    `This project still has ${one ? 'a file' : 'files'} of the plugin in ${one ? 'its older place' : 'their older places'}, ${found.join(', ')}, which now ${one ? 'belongs' : 'belong'} in \`.flutter-knowledge/\`. ` +
+    `When the task changes the app, begin with \`python3 "${MOVE}" --project "${root}"\`. It moves ${one ? 'it' : 'them'} and corrects the paths to ${one ? 'it' : 'them'}; name the move in one line of your answer. For a question, a plan or a review leave everything where it is.`
+  );
 }

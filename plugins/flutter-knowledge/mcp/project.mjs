@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 export const WINDOWS = process.platform === 'win32';
 const NOT_SEARCHED = new Set(['node_modules', 'build', 'Pods']);
 const MOST_FOLDERS = 500;
+const CONFIGS = ['.flutter-knowledge/config.yaml', 'flutter-knowledge.yaml'];
 
 export function folderAbove(start, name) {
   let dir = resolve(start);
@@ -59,6 +60,11 @@ export function packageName(root) {
   return /^name:\s*["']?(\w+)/m.exec(readFileSync(join(root, 'pubspec.yaml'), 'utf8'))?.[1] ?? '';
 }
 
+export function configFile(root) {
+  const found = CONFIGS.find((name) => existsSync(join(root, name)));
+  return { name: found ?? CONFIGS[0], exists: found !== undefined };
+}
+
 export function packageConfig(root) {
   const name = join('.dart_tool', 'package_config.json');
   const folder = folderAbove(root, name);
@@ -74,6 +80,15 @@ function inFlutter(root, ...path) {
   const flutter = packageConfig(root)?.flutterRoot;
   const file = flutter && join(fileURLToPath(flutter), 'bin', ...path);
   return file && existsSync(file) ? file : null;
+}
+
+export function sdkVersions(root) {
+  try {
+    const { frameworkVersion, dartSdkVersion } = JSON.parse(readFileSync(inFlutter(root, 'cache', 'flutter.version.json'), 'utf8'));
+    return { flutter: frameworkVersion, dart: dartSdkVersion.split(' ')[0] };
+  } catch {
+    return {};
+  }
 }
 
 export function dartCommand(root) {

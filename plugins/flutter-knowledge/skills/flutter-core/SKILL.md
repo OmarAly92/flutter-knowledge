@@ -13,7 +13,7 @@ Keep the caller's origin, selected responsibilities and return task in working c
 
 ## Initialize first
 
-Read [the configuration contract](../flutter-init/references/configuration.md). If `flutter-knowledge.yaml` is absent, invoke `flutter-init` and run its initializer before package-dependent core work. Calling this skill before `/flutter-init` is supported. Check an existing config; when catalog categories are missing, rerun the initializer to fill them while preserving explicit choices. Unresolved choices block only their dependent components. Defaults live exclusively in the initializer's catalog.
+Read [the configuration contract](../flutter-init/references/configuration.md). If `.flutter-knowledge/config.yaml` is absent, invoke `flutter-init` and run its initializer before package-dependent core work. Calling this skill before `/flutter-init` is supported. Check an existing config; when catalog categories are missing, rerun the initializer to fill them while preserving explicit choices. Unresolved choices block only their dependent components. Defaults live exclusively in the initializer's catalog.
 
 ## Inspect and plan the completion
 

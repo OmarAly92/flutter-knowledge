@@ -74,7 +74,7 @@ class EmptyProjectBootstrapTests(unittest.TestCase):
         self.assertNotIn('build_runner', pubspec['dev_dependencies'])
         self.assertEqual(pubspec['dependencies']['cupertino_icons'], '^1.0.8')
         self.assertEqual(pubspec['dev_dependencies']['flutter_test'], {'sdk': 'flutter'})
-        config_path = self.project / 'flutter-knowledge.yaml'
+        config_path = self.project / '.flutter-knowledge/config.yaml'
         config = yaml.safe_load(config_path.read_text())
         self.assertEqual(config['resolution']['secure_storage']['source'], 'pubspec')
         self.assertEqual(config['resolution']['mocking']['section'], 'dev_dependencies')
@@ -126,7 +126,9 @@ class EmptyProjectBootstrapTests(unittest.TestCase):
                 self.assertFalse(self.commands)
 
     def test_explicit_alternative_and_none_selections_are_honored(self):
-        (self.project / 'flutter-knowledge.yaml').write_text(
+        config = self.project / '.flutter-knowledge/config.yaml'
+        config.parent.mkdir()
+        config.write_text(
             'schema_version: 1\npackages:\n  state_management: flutter_riverpod\n'
             '  local_database: none\n  secure_storage: none\n')
         self.assertEqual(self.initialize(), 0)
@@ -159,7 +161,7 @@ class EmptyProjectBootstrapTests(unittest.TestCase):
                     self.initialize(process=fail)
                 self.assertEqual(self.pubspec.read_bytes(), original)
                 self.assertEqual(lock.read_text(), 'original lock\n')
-                self.assertTrue((self.project / 'flutter-knowledge.yaml').is_file())
+                self.assertTrue((self.project / '.flutter-knowledge/config.yaml').is_file())
 
     def test_unavailable_flutter_reports_incomplete_setup_but_retains_config(self):
         original = self.pubspec.read_bytes()
@@ -173,7 +175,7 @@ class EmptyProjectBootstrapTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'Flutter is required'):
                         init_config.run(self.project, False, bootstrap_empty=True)
                 self.assertEqual(self.pubspec.read_bytes(), original)
-                self.assertTrue((self.project / 'flutter-knowledge.yaml').is_file())
+                self.assertTrue((self.project / '.flutter-knowledge/config.yaml').is_file())
 
     def test_linked_pubspec_is_not_modified_outside_project(self):
         external = self.project.parent / 'external-pubspec.yaml'
@@ -186,7 +188,8 @@ class EmptyProjectBootstrapTests(unittest.TestCase):
         self.assertFalse(self.commands)
 
     def test_check_combination_never_writes_or_runs_package_commands(self):
-        config = self.project / 'flutter-knowledge.yaml'
+        config = self.project / '.flutter-knowledge/config.yaml'
+        config.parent.mkdir()
         config.write_text('schema_version: 1\npackages: {}\n')
         before = (self.pubspec.read_bytes(), config.read_bytes())
         with self.assertRaisesRegex(ValueError, 'check'):

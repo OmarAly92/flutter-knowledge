@@ -4,6 +4,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -124,7 +125,7 @@ class HarnessDiscoveryTests(unittest.TestCase):
 
         claude = declared(read_json(PLUGIN / 'hooks/hooks.json')['hooks'])
         codex = declared(read_json(PLUGIN / '.codex-plugin/plugin.json')['hooks'])
-        self.assertEqual(claude - codex, {('PostToolUse', 'guard-generated-dart.mjs'), ('PreToolUse', 'guard-waiting-cat.mjs')})
+        self.assertEqual(claude - codex, {('PostToolUse', 'guard-generated-dart.mjs'), ('PreToolUse', 'guard-waiting-cat.mjs'), ('PostToolUse', 'log-script-failure.mjs'), ('PostToolUseFailure', 'log-script-failure.mjs')})
         self.assertEqual(codex - claude, set())
         self.assertEqual({name for _, name, *_ in claude}, {path.name for path in (PLUGIN / 'hooks').glob('*.mjs')})
 
@@ -293,16 +294,31 @@ class HarnessRuntimeTests(unittest.TestCase):
             '.dart_tool/package_config.json': json.dumps({'flutterRoot': sdk.as_uri(), 'packages': []}),
             'pubspec.yaml': 'name: trips\nversion: 1.2.0+3\n\ndependencies:\n  flutter:\n    sdk: flutter\n  dio: ^5.0.0\n  get_it: any # locator\n\ndev_dependencies:\n  mocktail: ^1.0.0\n\nflutter:\n  assets:\n    - assets/\n',
             'pubspec.lock': 'packages:\n  dio:\n    dependency: "direct main"\n    description:\n      name: dio\n    version: "5.11.1"\n  get_it:\n    version: "9.3.0"\n',
-            'flutter-knowledge.yaml': 'version: 1\npackages:\n  http_client: dio\n  local_database: drift\n  serialization: manual # by hand\n',
+            '.flutter-knowledge/config.yaml': 'version: 1\npackages:\n  http_client: dio\n  local_database: drift\n  serialization: manual # by hand\n',
             **dict.fromkeys(['lib/main.dart', 'lib/core/router/app_router.dart', 'lib/core/router/app_router.g.dart', 'lib/core/widgets/buttons/primary_button.dart', 'lib/feature/login/login_injection.dart',
                              'lib/feature/login/data/login_repository.dart', 'assets/translations/en.json', 'assets/translations/ar.json', 'assets/icons/back.svg', 'test/login_test.dart', 'design/login.html'], '')})
         self.assertEqual(self.layout().split('\n')[1:], [
             '- trips 1.2.0+3, Flutter 3.50.0, Dart 3.14.0',
-            '- flutter-knowledge.yaml: http_client: dio 5.11.1, local_database: drift (not in pubspec.yaml), serialization: manual',
+            '- .flutter-knowledge/config.yaml: http_client: dio 5.11.1, local_database: drift (not in pubspec.yaml), serialization: manual',
             '- Other packages: get_it 9.3.0, mocktail',
             '- lib/main', '- lib/core/router/app_router', '- lib/core/widgets/buttons/primary_button', '- lib/feature/login/{data/login_repository,login_injection}',
             '- test/: login_test.dart', '- assets/: icons/ (1), translations/{ar.json,en.json}', '- design/: login.html',
             '- One command of `html-to-widget` reads the HTML in design/ and prints its layout, so run it before you open a page.'])
+
+    def test_an_older_project_is_told_once_how_to_move_its_files(self):
+        self.write({'flutter-knowledge.yaml': 'packages:\n  http_client: http\n', 'docs/design/verification.md': '# Report\n', 'docs/design/README.md': 'the project\'s own\n'})
+        text = self.layout()
+        self.assertIn('- flutter-knowledge.yaml: http_client: http (not in pubspec.yaml)', text)
+        self.assertIn('files of the plugin in their older places, `flutter-knowledge.yaml`, `docs/design/verification.md`, which', text)
+        command, = re.findall(r'`(python3 [^`]+project_folder\.py[^`]*)`', text)
+        subagent, = [hook['command'] for group in read_json(PLUGIN / 'hooks/hooks.json')['hooks']['SubagentStart'] for hook in group['hooks']]
+        self.assertNotIn('project_folder.py', self.run_session_hook(subagent, json.dumps({'cwd': str(self.nested)}), self.plain, event='SubagentStart'))
+        moved = subprocess.run([sys.executable, *shlex.split(command)[1:]], cwd=self.plain, capture_output=True, text=True, timeout=20)
+        self.assertEqual((moved.returncode, moved.stderr), (0, ''))
+        text = self.layout()
+        self.assertIn('- .flutter-knowledge/config.yaml: http_client: http (not in pubspec.yaml)', text)
+        self.assertNotIn('older place', text)
+        self.assertTrue((self.flutter / 'docs/design/README.md').is_file())
 
     def test_the_layout_of_a_large_project_stays_short(self):
         for number in range(150):

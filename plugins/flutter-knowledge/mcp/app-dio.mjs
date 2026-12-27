@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { dart } from './live-app.mjs';
+import { Refusal } from './refusal.mjs';
 
 const LIBRARIES = 'package:dio/src/';
 const LOCATOR = 'package:get_it/get_it.dart';
@@ -52,11 +53,11 @@ async function sent(live, app, clients, library, path) {
 }
 
 export async function sendGet(live, app, path) {
-  if (!/^\/(?!\/)\S*$/.test(path)) throw new Error('`send` takes a path of the app\'s own server, such as `/trips/7`. It is always a GET.');
+  if (!/^\/(?!\/)\S*$/.test(path)) throw new Refusal('`send` takes a path of the app\'s own server, such as `/trips/7`. It is always a GET.');
   const found = await dioClients(live, app);
-  if (!found) throw new Error('only an app that uses `dio` can send a request this way.');
+  if (!found) throw new Refusal('only an app that uses `dio` can send a request this way.');
   const library = found.library('dio_mixin.dart');
   if (await sent(live, app, found.clients, library, path)) return '';
   if (await sent(live, app, await registered(live, app, found), library, path)) return EARLY;
-  throw new Error('the app has no `dio` client with a base URL yet. Open a screen that sends a request first.');
+  throw new Refusal('the app has no `dio` client with a base URL yet. Open a screen that sends a request first.');
 }

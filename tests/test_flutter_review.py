@@ -108,11 +108,45 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
         self.assertEqual([hit['severity'] for hit in hits], ['review'])
         self.assertFalse(any(hit['severity'] == 'blocking' for hit in report['findings']))
 
+    def analysis_of(self, *issues, args=(), said=None):
+        output = '\n'.join([*issues, f'{len(issues) if said is None else said} issues found. (ran in 1.0s)'])
+        run, report = self.run_review(*args, env={**self.env, 'FK_ANALYZE_OUTPUT': output})
+        check = next(check for check in report['checks'] if check['name'] == 'analysis')
+        said = {hit['rule']: hit['message'] for hit in report['findings'] if hit['rule'] in ('analysis', 'analysis_elsewhere', 'design_widget_migration')}
+        blocking = [hit['rule'] for hit in report['findings'] if hit['severity'] == 'blocking']
+        self.assertEqual((run.returncode, check['status']), (1, 'failed') if blocking else (0, 'passed'))
+        self.assertEqual(blocking, ['analysis'] if 'analysis' in said else [])
+        return said, check
+
+    def test_an_older_issue_in_another_file_does_not_hold_up_a_change(self):
+        issue = '{} \u2022 {} \u2022 {}:2:8 \u2022 {}'.format
+        design = self.DESIGN_INFO.split('\n')[:2]
+        older = issue('warning', 'Unused import: a', 'lib/main.dart', 'unused_import')
+        odd = issue('   info', 'Older note', 'lib/my old/part one.dart', 'prefer_const')
+        own = issue('   info', 'Own note', 'lib/new.dart', 'prefer_const')
+        broken = issue('  error', 'No getter title', 'lib/main.dart', 'undefined_getter')
+        self.write('lib/new.dart', 'final one = 1;')
+        said, check = self.analysis_of(older, odd, *design)
+        self.assertEqual((set(said), check['issues_elsewhere'], check['excused_design_deprecations']), ({'analysis_elsewhere', 'design_widget_migration'}, 2, 2))
+        self.assertIn(f'2 file(s): lib/main.dart, lib/my old/part one.dart', said['analysis_elsewhere'])
+        self.assertIn(older, said['analysis_elsewhere'])
+        said, _ = self.analysis_of(older, own, *design)
+        self.assertEqual(said['analysis'], own.strip())
+        self.assertNotIn('Own note', said['analysis_elsewhere'])
+        self.assertEqual(self.analysis_of(broken, older)[0]['analysis'], broken.strip())
+        self.assertEqual(self.analysis_of(older, own, args=('--all',))[0], {'analysis': f'{older}\n{own.strip()}'})
+        self.assertIn(older, self.analysis_of(older, said=2)[0]['analysis'])
+        self.write('analysis_options.yaml', 'linter: {}\n')
+        self.assertEqual(self.analysis_of(older)[0], {'analysis': older})
+        self.git('add', '.')
+        self.git('commit', '-qm', 'done')
+        self.assertEqual(self.analysis_of(older)[0], {'analysis': older})
+
     def test_design_deprecations_still_block_with_other_issues_or_declared_material_ui(self):
         other = self.DESIGN_INFO.replace('2 issues found', self.OTHER_INFO + '\n3 issues found')
         run, report = self.run_review(env={**self.env, 'FK_ANALYZE_OUTPUT': other})
         self.assertEqual(run.returncode, 1)
-        self.assertTrue(any(hit['rule'] == 'analysis' and hit['severity'] == 'blocking' for hit in report['findings']))
+        self.assertEqual([hit['message'] for hit in report['findings'] if hit['rule'] == 'analysis' and hit['severity'] == 'blocking'], [self.OTHER_INFO.strip()])
         self.write('pubspec.yaml', yaml.safe_dump({'name': 'sample', 'dependencies': {'flutter': {'sdk': 'flutter'}, 'material_ui': '^1.11.0'},
                                                  'dev_dependencies': {'flutter_test': {'sdk': 'flutter'}}}))
         run, report = self.run_review(env={**self.env, 'FK_ANALYZE_OUTPUT': self.DESIGN_INFO})
@@ -309,10 +343,10 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
                 self.assertTrue(any(f['severity']=='error' for f in report['findings']))
 
     def test_missing_config_is_reported_without_initializing_it(self):
-        (self.project/'flutter-knowledge.yaml').unlink()
+        (self.project/'.flutter-knowledge/config.yaml').unlink()
         run, report = self.run_review()
         self.assertEqual(run.returncode, 2)
-        self.assertFalse((self.project/'flutter-knowledge.yaml').exists())
+        self.assertFalse((self.project/'.flutter-knowledge/config.yaml').exists())
         self.assertTrue(any(f['rule']=='configuration' for f in report['findings']))
 
     def test_local_logs_preserve_full_failures_with_a_concise_report(self):
@@ -854,7 +888,7 @@ sys.exit(1)''')
         self.assertEqual(before, self.snapshot())
 
     def test_design_rows_require_artifacts_percentages_and_manual_inspection(self):
-        self.write('docs/design/verification.md',
+        self.write('.flutter-knowledge/design/verification.md',
                    '| Screen / state | Source and reference PNG | Capture profile | Flutter PNG / diff PNG | Overall difference | Worst region | Status / remaining differences |\n'
                    '| --- | --- | --- | --- | --- | --- | --- |\n'
                    '| Login / loaded | [source](screen.html) [ref](ref.png) | 375x812 DPR2 | [actual](actual.png) [diff](diff.png) | 1.24% | 8.10% | VERIFIED |\n')
@@ -863,7 +897,7 @@ sys.exit(1)''')
         import base64
         png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=')
         for name in ('ref.png', 'actual.png', 'diff.png'):
-            path = self.project / 'docs/design' / name
+            path = self.project / '.flutter-knowledge/design' / name
             path.write_bytes(png)
         before = self.snapshot()
         run, report = self.run_review('--design-screen', 'Login / loaded')
@@ -875,9 +909,18 @@ sys.exit(1)''')
         self.assertEqual(run.returncode, 1, run.stderr)
         self.assertEqual(report['completion'], 'blocked')
 
-    def test_design_evidence_rejects_claims_without_valid_distinct_artifacts(self):
+    def test_an_older_project_is_reviewed_from_its_older_places(self):
+        (self.project / '.flutter-knowledge/config.yaml').rename(self.project / 'flutter-knowledge.yaml')
         for name in ('ref.png', 'actual.png', 'diff.png'):
             self.write('docs/design/' + name, 'presence fixture; image inspection is manual')
+        self.write('docs/design/verification.md', '| Login / loaded | [ref](ref.png) | DPR2 | [actual](actual.png) [diff](diff.png) | 1.24% | 8.10% | VERIFIED |')
+        run, report = self.run_review('--design-screen', 'Login / loaded')
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(report['design_results'][0]['overall_percent'], 1.24)
+
+    def test_design_evidence_rejects_claims_without_valid_distinct_artifacts(self):
+        for name in ('ref.png', 'actual.png', 'diff.png'):
+            self.write('.flutter-knowledge/design/' + name, 'presence fixture; image inspection is manual')
         base = '| Login / loaded | [ref](ref.png) | DPR2 | [actual](actual.png) [diff](diff.png) | 1.24% | 8.10% | VERIFIED |'
         cases = [
             base.replace('VERIFIED', 'DIFF'),
@@ -889,7 +932,7 @@ sys.exit(1)''')
         ]
         for row in cases:
             with self.subTest(row=row):
-                self.write('docs/design/verification.md', row)
+                self.write('.flutter-knowledge/design/verification.md', row)
                 run, report = self.run_review('--design-screen', 'Login / loaded')
                 self.assertEqual(run.returncode, 1, run.stderr)
                 self.assertEqual(report['design_results'], [])

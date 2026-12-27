@@ -5,7 +5,7 @@ description: Use before changing Flutter routes, navigation extensions, dependen
 
 # Flutter routing & DI
 
-The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
+The package mechanics in the examples follow the project's `.flutter-knowledge/config.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 Related skills: `flutter-state-management` for the cubit being provided, `flutter-data-layer` for the repository and data source being registered, and `flutter-screen-ui` for the screen being routed to.
 

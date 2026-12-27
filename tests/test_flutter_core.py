@@ -42,7 +42,7 @@ class CoreInspectionTests(unittest.TestCase):
         code, report = self.run_inspector()
         self.assertEqual(code, 1)
         self.assertEqual(report['configuration']['status'], 'init_required')
-        self.assertFalse((self.project / 'flutter-knowledge.yaml').exists())
+        self.assertFalse((self.project / '.flutter-knowledge/config.yaml').exists())
         self.assertFalse((self.project / 'lib').exists())
 
     def test_initialized_empty_project_produces_missing_contract_plan_without_writes(self):
@@ -81,9 +81,9 @@ class CoreInspectionTests(unittest.TestCase):
 
     def test_custom_contract_is_preserved_as_manual_mapping(self):
         self.initialize()
-        config = yaml.safe_load((self.project / 'flutter-knowledge.yaml').read_text())
+        config = yaml.safe_load((self.project / '.flutter-knowledge/config.yaml').read_text())
         config['project_contracts'] = {'api': 'lib/platform/gateway.dart'}
-        self.write('flutter-knowledge.yaml', yaml.safe_dump(config))
+        self.write('.flutter-knowledge/config.yaml', yaml.safe_dump(config))
         self.write('lib/platform/gateway.dart', 'abstract class CustomGateway {}')
         code, report = self.run_inspector()
         self.assertEqual(code, 0)
@@ -112,9 +112,9 @@ class CoreInspectionTests(unittest.TestCase):
         _, report = self.run_inspector()
         row = next(row for row in report['contracts'] if row['id'] == 'secure_preferences')
         self.assertEqual(row['status'], 'evidence_present_requires_review')
-        config = yaml.safe_load((self.project / 'flutter-knowledge.yaml').read_text())
+        config = yaml.safe_load((self.project / '.flutter-knowledge/config.yaml').read_text())
         config['packages']['secure_storage'] = 'none'
-        self.write('flutter-knowledge.yaml', yaml.safe_dump(config))
+        self.write('.flutter-knowledge/config.yaml', yaml.safe_dump(config))
         before = {str(path): path.read_bytes() for path in self.project.rglob('*') if path.is_file()}
         _, report = self.run_inspector()
         row = next(row for row in report['contracts'] if row['id'] == 'secure_preferences')
@@ -229,7 +229,7 @@ class CoreInspectionTests(unittest.TestCase):
         rows = {row['id']: row for row in report['contracts']}
         for role in ('core_injection', 'app_injection', 'app_root'):
             self.assertEqual(rows[role]['status'], 'evidence_present_requires_review')
-        config_path = self.project / 'flutter-knowledge.yaml'
+        config_path = self.project / '.flutter-knowledge/config.yaml'
         config = yaml.safe_load(config_path.read_text())
         config['packages']['dependency_injection'] = 'provider'
         config['packages']['state_management'] = 'provider'
@@ -270,7 +270,7 @@ class CoreInspectionTests(unittest.TestCase):
         rows = {row['id']: row for row in report['contracts']}
         for role in ('app_root', 'core_injection', 'router'):
             self.assertEqual(rows[role]['status'], 'evidence_present_requires_review')
-        config_path = self.project / 'flutter-knowledge.yaml'
+        config_path = self.project / '.flutter-knowledge/config.yaml'
         config = yaml.safe_load(config_path.read_text())
         config['packages']['state_management'] = 'provider'
         config_path.write_text(yaml.safe_dump(config))
@@ -309,9 +309,9 @@ class CoreInspectionTests(unittest.TestCase):
         self.assertEqual(navigation['status'], 'incomplete_evidence')
         self.assertFalse(navigation['contract_checks']['pushNamedAndRemoveUntil'])
         self.assertTrue(any(row['id'] == 'bloc_observer' for row in report['contracts']))
-        config = yaml.safe_load((self.project / 'flutter-knowledge.yaml').read_text())
+        config = yaml.safe_load((self.project / '.flutter-knowledge/config.yaml').read_text())
         config['packages']['state_management'] = 'provider'
-        self.write('flutter-knowledge.yaml', yaml.safe_dump(config))
+        self.write('.flutter-knowledge/config.yaml', yaml.safe_dump(config))
         _, report = self.run_inspector()
         self.assertFalse(any(row['id'] == 'bloc_observer' for row in report['contracts']))
 
@@ -342,40 +342,40 @@ class CoreInspectionTests(unittest.TestCase):
 
     def test_alternative_mechanisms_require_adaptation_instead_of_default_generation(self):
         self.initialize()
-        config = yaml.safe_load((self.project / 'flutter-knowledge.yaml').read_text())
+        config = yaml.safe_load((self.project / '.flutter-knowledge/config.yaml').read_text())
         config['packages']['dependency_injection'] = 'provider'
-        self.write('flutter-knowledge.yaml', yaml.safe_dump(config))
+        self.write('.flutter-knowledge/config.yaml', yaml.safe_dump(config))
         _, report = self.run_inspector()
         di = next(row for row in report['contracts'] if row['id'] == 'core_injection')
         self.assertEqual(di['status'], 'adaptation_requires_review')
         self.assertEqual(di['selection'], 'provider')
 
     def test_invalid_config_does_not_fall_back_to_defaults(self):
-        self.write('flutter-knowledge.yaml', 'schema_version: 1\npackages: [dio]\n')
+        self.write('.flutter-knowledge/config.yaml', 'schema_version: 1\npackages: [dio]\n')
         code, report = self.run_inspector()
         self.assertEqual(code, 2)
         self.assertEqual(report['completion'], 'could_not_inspect')
 
     def test_empty_existing_config_is_invalid_instead_of_absent(self):
-        self.write('flutter-knowledge.yaml', '{}\n')
+        self.write('.flutter-knowledge/config.yaml', '{}\n')
         code, report = self.run_inspector()
         self.assertEqual(code, 2)
         self.assertEqual(report['completion'], 'could_not_inspect')
-        self.assertEqual((self.project / 'flutter-knowledge.yaml').read_text(), '{}\n')
+        self.assertEqual((self.project / '.flutter-knowledge/config.yaml').read_text(), '{}\n')
 
     def test_unknown_package_keeps_selection_and_requires_adaptation_review(self):
         self.initialize()
-        config = yaml.safe_load((self.project / 'flutter-knowledge.yaml').read_text())
+        config = yaml.safe_load((self.project / '.flutter-knowledge/config.yaml').read_text())
         config['packages']['http_client'] = 'private_transport'
-        self.write('flutter-knowledge.yaml', yaml.safe_dump(config))
-        before = (self.project / 'flutter-knowledge.yaml').read_bytes()
+        self.write('.flutter-knowledge/config.yaml', yaml.safe_dump(config))
+        before = (self.project / '.flutter-knowledge/config.yaml').read_bytes()
         code, report = self.run_inspector()
         self.assertEqual(code, 0)
         self.assertEqual(report['configuration']['unknown_selected_packages'], ['http_client'])
         api = next(row for row in report['contracts'] if row['id'] == 'api')
         self.assertEqual(api['status'], 'adaptation_requires_review')
         self.assertEqual(api['selection'], 'private_transport')
-        self.assertEqual((self.project / 'flutter-knowledge.yaml').read_bytes(), before)
+        self.assertEqual((self.project / '.flutter-knowledge/config.yaml').read_bytes(), before)
 
     def test_rerun_retains_stable_startup_and_registration_evidence_without_writes(self):
         self.initialize()

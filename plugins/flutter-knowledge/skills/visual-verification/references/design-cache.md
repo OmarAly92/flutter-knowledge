@@ -4,7 +4,7 @@ Reuse immutable source facts and reference captures through `scripts/design_cach
 
 ## Identity and invalidation
 
-Use one cache per screen/state/profile, for example `docs/design/source-cache/login-dark/`. Record:
+Use one cache per screen/state/profile, for example `.flutter-knowledge/design/source-cache/login-dark/`. Record:
 
 - The exact local HTML source, or a current materialized Figma/versioned-source snapshot. A URL alone cannot prove unchanged content; check the current remote revision/assets before reusing a snapshot.
 - A complete source dependency manifest. Hash every external CSS/script/font/image and runtime-data snapshot affecting this state, either as local files or current materialized remote responses. Self-contained bundles can use an empty file list when their embedded resources are covered by the source hash. Unknown dependencies or unmaterialized remote resources disable reuse. Do not list application component inventories.

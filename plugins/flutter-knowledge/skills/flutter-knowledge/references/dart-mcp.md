@@ -10,6 +10,7 @@ In Claude Code, Codex and OpenCode this plugin connects a small MCP server, `flu
 - **`http_requests`** records from the first call of it or of `drive_app` on, and only clients built on `dart:io`, such as `dio` and `http` with their usual adapters, not on the web. `send: "/trips/7"` sends that GET with the app's own `dio` client, so with its address, sign-in and interceptors, and returns the real reply before any screen asks for it: no guessed response shape, no `curl` with a copied token. It never changes anything on the server: for the reply to a change, make it in the app or read the API's documentation.
 - **`widget_inspector`** also finds a text that lives in a translation file, where a search in `lib/` needs its key first.
 - **`package_source`** also reads a package the project does not have, so you can compare the best results of `pub_dev_search` before you choose. Finding a package never authorizes adding it: dependencies follow `flutter-init` and the task scope.
+- **`plugin_feedback`** is for [what the tools and skills themselves should do better](project-folder.md#feedback-on-the-plugin).
 - For the project's own code, grep is quicker than a symbol search through the language server.
 
 ## Starting the app

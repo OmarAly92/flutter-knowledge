@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { quoted } from './app-screen.mjs';
 import { dart } from './live-app.mjs';
 import { WINDOWS } from './project.mjs';
+import { Refusal } from './refusal.mjs';
 
 const COMPARE = resolve(dirname(fileURLToPath(import.meta.url)), '../skills/visual-verification/scripts/compare.py');
 const OUT = 'build/visual_diff';
@@ -249,9 +250,9 @@ export class AppMatch {
 
   phone(step) {
     const [, path, top, bottom] = MATCH.exec(step) ?? [];
-    if (!path) throw new Error('write it as `match design/reference/trips.png`, with the picture of the design, and `47/34` after it when its top and bottom insets differ from the phone it was drawn for.');
+    if (!path) throw new Refusal('write it as `match design/reference/trips.png`, with the picture of the design, and `47/34` after it when its top and bottom insets differ from the phone it was drawn for.');
     const file = resolve(this.#root, path);
-    if (!existsSync(file)) throw new Error(`there is no picture at ${path}.`);
+    if (!existsSync(file)) throw new Refusal(`there is no picture at ${path}.`);
     const design = designOf(file);
     const insets = top ? [Number(top), Number(bottom)] : (INSETS[design.width] ?? [44, 34]);
     return { ...design, path, file, name: basename(path, '.png'), text: 1, top: insets[0], bottom: insets[1], keyboard: 0 };

@@ -79,7 +79,7 @@ sheets/dialogs exactly:
    docs, and the actual repo files (skin, motion, core widgets, validators).
 3. **Target feature — exact path (non-negotiable).** Name the owning feature and the full screen
    dir this UI belongs in (e.g. `lib/feature/<feature>/presentation/<screen>_screen/`), copied
-   from the README screen→feature map. Presentation widgets and logic for this screen and its sheets/dialogs belong under this path. List integration files separately at their convention-owned locations: feature DI, core router, mirrored golden tests under `test/`, and evidence under `docs/design/`. A screen may
+   from the README screen→feature map. Presentation widgets and logic for this screen and its sheets/dialogs belong under this path. List integration files separately at their convention-owned locations: feature DI, core router, mirrored golden tests under `test/`, and evidence under `.flutter-knowledge/design/`. A screen may
    be launched from a screen that lives in a different feature (e.g. opened from `home` but owned
    by its own feature); build it in ITS owning feature, never fold it into the launcher's feature.
 4. **Already exists — do not recreate** — with traps ("X exists but this design doesn't use it").

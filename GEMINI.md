@@ -56,6 +56,7 @@ them as the source of truth over legacy patterns in the codebase.
 @./plugins/flutter-knowledge/skills/flutter-knowledge/references/core-readiness.md
 @./plugins/flutter-knowledge/skills/flutter-knowledge/references/design-briefs.md
 @./plugins/flutter-knowledge/skills/flutter-knowledge/references/dart-mcp.md
+@./plugins/flutter-knowledge/skills/flutter-knowledge/references/project-folder.md
 @./plugins/flutter-knowledge/skills/html-to-widget/references/source-extraction.md
 
 @./plugins/flutter-knowledge/skills/visual-verification/references/design-cache.md

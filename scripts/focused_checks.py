@@ -22,10 +22,12 @@ SUITES = {
         'compare', 'design_cache', 'verification_runner', 'stage_usage',
         'golden_handoff', 'html_to_theme', 'layout_tree', 'benchmark_grade', 'core_references',
         'stop_hook', 'generated_guard', 'package_guard', 'running_app', 'weak_tests',
+        'plugin_feedback', 'project_folder',
     )
 }
 SUITES['calibration'] = SKILLS + 'visual-verification/tests/test_calibration.py'
 INIT = {'flutter_init', 'flutter_init_bootstrap', 'flutter_core', 'flutter_review'}
+HOOKS_AND_SERVER = {'stop_hook', 'generated_guard', 'package_guard', 'running_app', 'plugin_feedback', 'project_folder'}
 VISUAL = {'compare', 'design_cache', 'verification_runner', 'calibration', 'golden_handoff'}
 GROUPS = {
     'flutter-init': INIT,
@@ -34,16 +36,18 @@ GROUPS = {
     'flutter-app-theme': {'token_audit', 'flutter_review', 'stop_hook'},
     'golden-tests': {'golden_handoff'},
     'flutter-testing': {'weak_tests'},
+    'flutter-knowledge': {'plugin_feedback'},
     'html-to-widget': {'layout_tree', 'html_to_theme', 'calibration'},
     'set-theme-from-html': {'html_to_theme', 'calibration'},
 }
 KNOWN_HELPERS = {
-    'flutter-init': {'dart_source.py', 'empty_project.py', 'init_config.py', 'project_discovery.py'},
+    'flutter-init': {'dart_source.py', 'empty_project.py', 'init_config.py', 'project_discovery.py', 'project_folder.py'},
     'flutter-core': {'inspect_core.py'},
     'flutter-review': {'affected_tests.py', 'checks.py', 'conventions.py', 'design_evidence.py', 'new_findings.py', 'review.py'},
     'flutter-app-theme': {'token_audit.py'},
     'golden-tests': {'golden_handoff.py', 'state_coverage.py'},
     'flutter-testing': {'weak_tests.py'},
+    'flutter-knowledge': {'plugin_feedback.mjs'},
     'html-to-widget': {'capture_html.py', 'layout-tree.js', 'page_outline.py', 'read-page.js', 'symbol_font.py'},
     'set-theme-from-html': {'audit_fonts.py', 'audit_handoff.py', 'foundation-snapshot.js', 'import_assets.py'},
 }
@@ -116,7 +120,7 @@ def select(paths):
             selected.add('harness_compatibility')
             if path.startswith(('plugins/flutter-knowledge/hooks/', 'plugins/flutter-knowledge/mcp/',
                                 'plugins/flutter-knowledge/.claude-plugin/', 'plugins/flutter-knowledge/.codex-plugin/')):
-                selected.update({'stop_hook', 'generated_guard', 'package_guard', 'running_app'})
+                selected.update(HOOKS_AND_SERVER)
         elif path in {'benchmark/skill_selection.py', 'benchmark/selection_cases.json'}:
             selected.add('skill_selection')
         elif path.startswith('tests/fixtures/layout-tree/'):
@@ -128,6 +132,8 @@ def select(paths):
             skill = relative.split('/')[0]
             if name == 'SKILL.md':
                 selected.add('skill_selection')
+            if relative == 'flutter-knowledge/references/project-folder.md':
+                selected.add('plugin_feedback')
             if relative == 'visual-verification/SKILL.md':
                 selected.add('layout_tree')
             if name.endswith('.md') or '/references/' in relative:
@@ -148,6 +154,8 @@ def select(paths):
                     selected.update(GROUPS[skill])
                     if name == 'dart_source.py':
                         selected.add('stop_hook')
+                    if name == 'project_folder.py':
+                        selected.add('project_folder')
                 else:
                     selected.update(SUITES)
                     fallback.append(path)
@@ -213,7 +221,7 @@ def event_files():
 
 
 def require_runtimes(plan):
-    for suite, tools in {'stop_hook': ('node', 'git'), 'running_app': ('node', 'git'), 'generated_guard': ('node',), 'package_guard': ('node',)}.items():
+    for suite, tools in {**dict.fromkeys(('stop_hook', 'running_app', 'plugin_feedback', 'project_folder'), ('node', 'git')), 'generated_guard': ('node',), 'package_guard': ('node',)}.items():
         for tool in tools:
             if suite in plan['suites'] and not shutil.which(tool):
                 raise RuntimeError(f'Required {tool} runtime is unavailable')

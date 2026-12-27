@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { builtNow, filesOfBuild, lastBuild, lockedAt, nativeChange, plugins } from './app-build.mjs';
 import { isCalled, isOpenedHere, leaveDevice, openDevice, pickDevice } from './devices.mjs';
 import { changedAfter, eachLine, flutterCall, readRecord, release, writeRecord } from './project.mjs';
+import { Refusal } from './refusal.mjs';
 import { parseRun, runArgs } from './run-config.mjs';
 
 const WAIT = 200000;
@@ -184,7 +185,7 @@ export class AppLaunch {
     const device = await pickDevice(this.#root, wanted, [...this.#devices].at(-1));
     if (this.#closed) {
       release(device.id, 'device');
-      throw new Error('this session has moved on to another project.');
+      throw new Refusal('this session has moved on to another project.');
     }
     await this.#stop();
     for (const id of this.#devices) if (id !== device.id) this.#leave(id);

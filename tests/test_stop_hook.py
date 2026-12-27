@@ -119,7 +119,7 @@ class StopHookTests(unittest.TestCase):
     CARD = 'lib/feature/home/presentation/home_screen/ui/widgets/home_card.dart'
 
     def adopt_conventions(self):
-        self.write('flutter-knowledge.yaml', 'version: 1\n')
+        self.write('.flutter-knowledge/config.yaml', 'version: 1\n')
         self.write('lib/core/theme/app_tokens.dart', 'class AppTokens {}\n')
         self.write(self.CARD, 'class HomeCard {\n  Widget _buildOld() => const AppText();\n\n  int count = 0;\n}\n')
         self.commit('adopt')
@@ -207,6 +207,37 @@ class StopHookTests(unittest.TestCase):
         self.assertIn(f'{self.CARD}:3 widget_method', reason)
         self.assertNotIn(self.FORM, reason)
 
+    def test_what_only_the_end_of_a_turn_finds_is_counted_for_the_authors_of_the_plugin(self):
+        self.adopt_conventions()
+        self.write(self.CARD, 'class HomeCard {\n  Widget _buildOld() => const AppText();\n  Widget _buildNew() => const AppText();\n  Widget _buildMore() => const AppText();\n}\n')
+        self.assertIn('widget_method', self.run_hook()[0]['reason'])
+        log = self.project / '.flutter-knowledge/logs/feedback.jsonl'
+        entry, = map(json.loads, log.read_text().splitlines())
+        self.assertEqual({name: entry[name] for name in ('kind', 'part', 'times', 'late')}, {'kind': 'rule', 'part': 'widget_method', 'times': 2, 'late': 2})
+        self.assertRegex(entry['title'], rf'^{re.escape(self.CARD)}:3 ')
+        self.assertIn('| widget_method | 2 | 2 |', (log.parent / 'feedback.md').read_text())
+        self.assertEqual(self.git('status', '--porcelain', '--', '.flutter-knowledge'), '')
+
+    def test_an_older_project_is_scanned_just_as_much(self):
+        self.adopt_conventions()
+        (self.project / '.flutter-knowledge/config.yaml').rename(self.project / 'flutter-knowledge.yaml')
+        self.write(self.FORM, 'class HomeForm {\n  Widget _buildNew() => const AppText();\n}\n')
+        self.assertIn(f'{self.FORM}:2 widget_method', self.run_hook()[0]['reason'])
+
+    def test_a_fault_of_a_hook_itself_is_written_down_and_stays_silent(self):
+        plugin = Path(self.temp.name) / 'flutter-knowledge'
+        shutil.copytree(PLUGIN, plugin, ignore=shutil.ignore_patterns('__pycache__'))
+        for name in ('dart-stop-check.mjs', 'app-state.mjs'):
+            path = plugin / 'hooks' / name
+            source = path.read_text()
+            self.assertEqual(source.count("  if (!root) return"), 1, name)
+            path.write_text(source.replace("  if (!root) return", "  if (root) null.crash;\n  if (!root) return"))
+            done = subprocess.run([NODE, str(path)], input=json.dumps({'cwd': str(self.project)}), cwd=self.project, env=self.env, capture_output=True, text=True, timeout=30)
+            self.assertEqual((done.returncode, done.stdout, done.stderr), (0, '', ''), name)
+        entries = [json.loads(line) for line in (self.project / '.flutter-knowledge/logs/feedback.jsonl').read_text().splitlines()]
+        self.assertEqual([(entry['part'], entry['title']) for entry in entries], [(name, "TypeError: Cannot read properties of null (reading 'crash')") for name in ('dart-stop-check', 'app-state')])
+        self.assertRegex(entries[0]['stack'][0], r'hooks/dart-stop-check\.mjs:\d+')
+
     def test_moving_a_file_under_stricter_rules_keeps_its_older_lines_old(self):
         self.adopt_conventions()
         self.write('lib/widgets/home_form.dart', 'class HomeForm {\n  final color = Color(0xFF112233);\n}\n')
@@ -217,7 +248,7 @@ class StopHookTests(unittest.TestCase):
     def test_a_project_without_commits_is_checked_whole(self):
         shutil.rmtree(self.project / '.git')
         self.git('init', '-q')
-        self.write('flutter-knowledge.yaml', 'version: 1\n')
+        self.write('.flutter-knowledge/config.yaml', 'version: 1\n')
         self.write(self.CARD, 'class HomeCard {\n  Widget _buildNew() => const AppText();\n}\n')
         self.assertIn(f'{self.CARD}:2 widget_method', self.run_hook()[0]['reason'])
 
@@ -232,7 +263,7 @@ class StopHookTests(unittest.TestCase):
     def test_conventions_need_the_project_config_and_ignore_clean_or_test_code(self):
         self.write(self.CARD, 'class HomeCard {\n  Widget _buildNew() => const AppText();\n}\n')
         self.assertIsNone(self.run_hook()[0])
-        self.write('flutter-knowledge.yaml', 'version: 1\n')
+        self.write('.flutter-knowledge/config.yaml', 'version: 1\n')
         self.assertIn('widget_method', self.run_hook()[0]['reason'])
         self.write(self.CARD, 'class HomeCard {\n  int count = 0;\n  void trace() => debugPrint(count);\n}\n')
         self.write('test/home_test.dart', 'Widget _buildApp() => const App();\nvoid main() => print(1);\n')
@@ -306,7 +337,7 @@ class StopHookTests(unittest.TestCase):
         names = ['home_form.dart', 'home form.dart', 'نموذج.dart']
         older = 'class HomeForm {\n  final one = AppTextField(controller: one);\n\n  int count = 0;\n}\n'
         self.write('apps/my app/pubspec.yaml', 'name: app\n')
-        self.write('apps/my app/flutter-knowledge.yaml', 'version: 1\n')
+        self.write('apps/my app/.flutter-knowledge/config.yaml', 'version: 1\n')
         for name in names:
             self.write(f'apps/my app/{folder}{name}', older)
         self.write('apps/my app/lib/widgets/older_card.dart', 'class OlderCard {\n  Widget _buildOld() => const AppText();\n}\n')

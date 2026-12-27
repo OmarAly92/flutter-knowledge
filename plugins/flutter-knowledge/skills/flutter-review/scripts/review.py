@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 SKILLS = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SKILLS / 'flutter-init/scripts'))
 from init_config import ConfigError, declared_packages, read_mapping, yaml
+from project_folder import config_path, report_path
 from dart_source import GENERATED_SUFFIXES, authored_dart
 from affected_tests import affected_tests
 from checks import finding, inspect_scope
@@ -74,14 +75,17 @@ def git_changes(project):
     return sorted(set(selected))
 
 
+CHANGED_FILES, ALL_FILES = 'changed and untracked files', 'all authored Dart files'
+
+
 def source_scope(project, all_files):
     changes = git_changes(project)
     if not all_files and changes is not None:
         scoped = [name for name in changes if PurePosixPath(name).parts[0] in ('lib', 'test') and (project / name).is_file() and authored_dart(project / name)]
-        return scoped, 'changed and untracked files', changes
+        return scoped, CHANGED_FILES, changes
     paths = [path.relative_to(project).as_posix() for directory in ('lib', 'test')
              for path in (project / directory).rglob('*.dart') if authored_dart(path)]
-    return sorted(paths), 'all authored Dart files', changes or []
+    return sorted(paths), ALL_FILES, changes or []
 
 
 def artifact_findings(changes):
@@ -173,39 +177,64 @@ def output_lines(output):
     return [line.rstrip() for line in clean.splitlines() if line.strip() and not PACKAGE_LOG.match(line)]
 
 
-ANALYZER_ISSUE = re.compile(r'^\s*(?:error|warning|info) \u2022 (.+) \u2022 (\S+):\d+:\d+ \u2022 ([a-z0-9_]+)\s*$')
+ANALYZER_ISSUE = re.compile(r'^\s*(error|warning|info) \u2022 (.+) \u2022 ([^\u2022]+):\d+:\d+ \u2022 ([a-z0-9_]+)\s*$')
+ISSUE_COUNT = re.compile(r'\b(\d+) issues? found')
 DESIGN_REPLACEMENT = re.compile(r'package:(?:material_ui/material_ui|cupertino_ui/cupertino_ui)\.dart instead')
 DESIGN_PACKAGES = {'material_ui', 'cupertino_ui'}
+REACHES_EVERY_FILE = {'analysis_options.yaml', 'pubspec.lock'}
+KEEPS_THE_REST = 12000, '--log-dir <path> keeps the rest.'
 
 
-def design_deprecations(output):
-    issues = [ANALYZER_ISSUE.match(line) for line in output_lines(output)]
-    issues = [issue for issue in issues if issue]
-    if issues and all(issue.group(3) == 'deprecated_member_use' and DESIGN_REPLACEMENT.search(issue.group(1))
-                      for issue in issues):
-        return issues
-    return []
+def is_design_deprecation(issue):
+    return issue.group(4) == 'deprecated_member_use' and bool(DESIGN_REPLACEMENT.search(issue.group(2)))
 
 
-def excuse_design_deprecations(output, pubspec, report):
+def files_of(issues, most=5):
+    paths = sorted({issue.group(3) for issue in issues})
+    return f'{len(paths)} file(s): ' + ', '.join(paths[:most]) + (f' and {len(paths) - most} more' if len(paths) > most else '')
+
+
+def listed(issues, *limit):
+    return concise_output('\n'.join(issue.group(0).strip() for issue in issues), *limit)
+
+
+def weigh_analysis(output, pubspec, report):
     check = report['checks'][-1]
-    if output is None or check['name'] != 'analysis' or check['status'] != 'failed' or check['exit_code'] != 1:
+    if output is None or check['status'] != 'failed' or check['exit_code'] != 1:
         return
-    if DESIGN_PACKAGES & set(pubspec.get('dependencies') or {}):
+    issues = [issue for issue in map(ANALYZER_ISSUE.match, output_lines(output)) if issue]
+    said = ISSUE_COUNT.search(output)
+    if not issues or said and int(said.group(1)) != len(issues):
         return
-    issues = design_deprecations(output)
-    if not issues:
-        return
-    report['findings'] = [hit for hit in report['findings'] if not (hit['rule'] == 'analysis' and hit['severity'] == 'blocking')]
-    check['status'] = 'passed'
-    check['excused_design_deprecations'] = len(issues)
-    paths = sorted({issue.group(2) for issue in issues})
-    report['findings'].append(finding(
-        'design_widget_migration', 'review',
-        f'Analysis reported only {len(issues)} Flutter 3.50 design-library deprecation(s) in {len(paths)} file(s) '
-        '(package:flutter/material.dart, cupertino.dart or flutter_localizations delegates). The project does not declare '
-        'material_ui, so this is a migration recommendation, not a blocking finding; migrate only as a separate task '
-        '(flutter-screen-ui: Design-widget imports). Files: ' + ', '.join(paths)))
+    declared = DESIGN_PACKAGES & set(pubspec.get('dependencies') or {})
+    excused = [] if declared else [issue for issue in issues if is_design_deprecation(issue)]
+    counted = [issue for issue in issues if issue not in excused]
+    touched = set(report['changed_files'])
+    reaches_every_file = bool(touched & REACHES_EVERY_FILE) or any(hit['rule'].startswith('dependency_') for hit in report['findings'])
+    everything = report['scope_kind'] == ALL_FILES or not touched or reaches_every_file
+    own = [issue for issue in counted if everything or issue.group(1) == 'error' or issue.group(3) in touched]
+    elsewhere = [issue for issue in counted if issue not in own]
+    blocking = next(hit for hit in report['findings'] if hit['rule'] == 'analysis' and hit['severity'] == 'blocking')
+    if own:
+        log = check.get('log_path')
+        blocking['message'] = f'{listed(own)}\nFull log: {log}' if log else listed(own, *KEEPS_THE_REST)
+    else:
+        report['findings'].remove(blocking)
+        check['status'] = 'passed'
+    if elsewhere:
+        check['issues_elsewhere'] = len(elsewhere)
+        check['reason'] = f'{len(elsewhere)} older issue(s) in files this change does not touch'
+        report['findings'].append(finding(
+            'analysis_elsewhere', 'review',
+            f'{len(elsewhere)} analyzer issue(s) in files this change does not touch, {files_of(elsewhere)}. They are older than the change '
+            'and none of its business, unless it altered what those files use:\n' + listed(elsewhere, 1000, 'The rest: flutter analyze --no-pub')))
+    if excused:
+        check['excused_design_deprecations'] = len(excused)
+        report['findings'].append(finding(
+            'design_widget_migration', 'review',
+            f'{len(excused)} Flutter 3.50 design-library deprecation(s) (package:flutter/material.dart, cupertino.dart or '
+            'flutter_localizations delegates) are left out of the analysis: the project does not declare material_ui, so moving to it is a '
+            f'separate task (flutter-screen-ui: Design-widget imports). In {files_of(excused)}'))
 
 
 def concise_output(output, limit=2000, rest='More details retained in the full log.'):
@@ -232,7 +261,7 @@ def concise_output(output, limit=2000, rest='More details retained in the full l
 
 def retain_output(name, output, report, check, complete=True):
     check['log_complete'] = complete
-    summary = concise_output(output, 12000, '--log-dir <path> keeps the rest.')
+    summary = concise_output(output, *KEEPS_THE_REST)
     if not complete:
         summary = '\n'.join(dict.fromkeys([*summary.splitlines(), *output_lines(output)[-8:]]))
     if report.get('log_directory'):
@@ -300,7 +329,7 @@ def check_configuration(project, report):
     completed = capture([sys.executable, str(init), '--project', str(project), '--check'], project)
     if completed.returncode:
         raise ConfigError('Configuration requires attention: ' + (completed.stderr or completed.stdout).strip())
-    return read_mapping(project / 'flutter-knowledge.yaml')
+    return read_mapping(config_path(project))
 
 
 def test_command(project, pubspec, changes):
@@ -348,12 +377,13 @@ def run_tools(project, scope, config, skip_tests, keep_going, report, pubspec, a
             output = record_check(name, *running[name].result(), report)
             if name == 'tests' and covered:
                 report['checks'][-1]['reason'] = covered
-            excuse_design_deprecations(output, pubspec, report)
+            if name == 'analysis':
+                weigh_analysis(output, pubspec, report)
         else:
             raise ConfigError(f'No verified review command for test_runner: {runner}')
 
 
-def review(project, all_files, skip_tests, design_screens=None, design_report=Path('docs/design/verification.md'), log_dir=None, keep_going=False, all_tests=False):
+def review(project, all_files, skip_tests, design_screens=None, design_report=None, log_dir=None, keep_going=False, all_tests=False):
     report = {'project': str(project), 'scope': [], 'scope_kind': '', 'checks': [], 'findings': [], 'manual_checks': MANUAL_CHECKS, 'design_results': [], 'completion': 'manual_review_required'}
     try:
         if log_dir is not None:
@@ -374,7 +404,7 @@ def review(project, all_files, skip_tests, design_screens=None, design_report=Pa
         translation_hits, translation_status = translation_findings(project, config, changes, all_files)
         report['findings'].extend(translation_hits)
         report['checks'].append({'name': 'translation_keys', 'status': translation_status.split(':')[0], 'reason': translation_status})
-        design_hits, results, design_check = inspect_design(project, design_screens or [], design_report)
+        design_hits, results, design_check = inspect_design(project, design_screens or [], design_report or report_path(project))
         report['findings'].extend(design_hits)
         report['design_results'] = results
         report['checks'].append(design_check)
@@ -413,7 +443,7 @@ def main():
     parser.add_argument('--keep-going', action='store_true', help='Run the analysis and the tests although a blocking finding is already known')
     parser.add_argument('--json', action='store_true')
     parser.add_argument('--design-screen', action='append', default=[], help='Exact screen/state label from the evidence table; repeat for every design-backed variant in scope')
-    parser.add_argument('--design-report', type=Path, default=Path('docs/design/verification.md'), help='Evidence Markdown file, relative to the project unless absolute')
+    parser.add_argument('--design-report', type=Path, help='Evidence Markdown file, relative to the project unless absolute; .flutter-knowledge/design/verification.md by default')
     parser.add_argument('--log-dir', type=Path, help='Retain full check output in a new report directory and emit concise findings')
     args = parser.parse_args()
     report, exit_code = review(args.project.resolve(), args.all_files, args.skip_tests, args.design_screen, args.design_report, args.log_dir, args.keep_going, args.all_tests)

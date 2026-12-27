@@ -134,8 +134,8 @@ class GeneratedGuardTests(unittest.TestCase):
             group, = [group for group in groups if group['matcher'] == matcher]
             self.assertEqual([hook['command'] for hook in group['hooks']], [f'node "{root}/hooks/guard-generated-dart.mjs"'])
         after = json.loads((PLUGIN / 'hooks/hooks.json').read_text())['hooks']['PostToolUse']
-        self.assertEqual([(group['matcher'], [hook['command'] for hook in group['hooks']]) for group in after],
-                         [('Bash', ['node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-generated-dart.mjs"'])])
+        self.assertEqual([(group['matcher'], hook['command']) for group in after for hook in group['hooks'] if 'guard-generated-dart' in hook['command']],
+                         [('Bash', 'node "${CLAUDE_PLUGIN_ROOT}/hooks/guard-generated-dart.mjs"')])
 
 
 if __name__ == '__main__':

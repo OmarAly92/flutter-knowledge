@@ -5,7 +5,7 @@ description: Use for Flutter golden/snapshot tests, failed baselines, design-wor
 
 # Golden Tests
 
-The package mechanics in the examples follow the project's `flutter-knowledge.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
+The package mechanics in the examples follow the project's `.flutter-knowledge/config.yaml` ([contract](../flutter-init/references/configuration.md)); the conventions and names stay the same.
 
 `visual-verification` proves a screen matches its design today; a golden is what stops it drifting tomorrow. Goldens here are plain `flutter_test` (`matchesGoldenFile`) — no golden package.
 

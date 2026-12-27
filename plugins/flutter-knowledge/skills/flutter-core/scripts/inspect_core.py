@@ -9,6 +9,7 @@ import yaml
 SKILLS = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SKILLS / 'flutter-init/scripts'))
 from dart_source import project_sources
+from project_folder import config_path as place_of_config
 
 
 REQUIRED_SELECTIONS = ('state_management', 'dependency_injection', 'routing', 'http_client',
@@ -58,7 +59,7 @@ def local_ui_packages(project, pubspec, responsibilities):
 
 def inspect(project):
     pubspec = read_mapping(project / 'pubspec.yaml')
-    config_path = project / 'flutter-knowledge.yaml'
+    config_path = place_of_config(project)
     config = read_mapping(config_path) if config_path.is_file() else {}
     packages = config.get('packages', {})
     if not isinstance(packages, dict):
