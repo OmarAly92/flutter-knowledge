@@ -1,0 +1,13 @@
+pulls down after opens the app with no connection
+  + You seem to be offline.
+
+taps "Add an address", and then a refresh brings other numbers
+  - For your basket of EGP 120
+  + For your basket of EGP 127
+
+taps "Add an address" again, after all they did there
+  as the first time: nothing is left of what they did there
+
+goes back before "Save it", and taps "Add an address" again
+  as the first time, and this is forgotten
+  - [Its name | <My work>]

@@ -13,9 +13,9 @@ that routes the agent to five core mini skills (`flutter-feature-structure`,
 helpers: `add-translation`
 for keeping `en.json` / `ar.json` in sync, `drift-local-database` and
 `hive-local-database` for local persistence (drift/SQLite or Hive),
-`flutter-testing` for mocktail/bloc_test unit tests, `flutter-app-theme` for
-the theme layer (skin colors with light/dark switching, text styles, motion,
-shapes and `ThemeData`). HTML/Figma source readers handle both immediate screen
+`flutter-testing` for the stories that live a whole flow through the real app,
+`flutter-app-theme` for the theme layer (skin colors with light/dark switching,
+text styles, motion, shapes and `ThemeData`). HTML/Figma source readers handle both immediate screen
 implementation and whole-app planning through the shared workflow.
 
 Each skill has a scoped `description` for task-based discovery. Outside Gemini,
@@ -267,7 +267,7 @@ to select affected suites and compare skill discovery on identical requests.
 | **flutter-routing-di** | Routes in `lib/core/router/`, `BlocProvider` wiring, per-feature `get_it` injection files. | On demand, via `flutter-knowledge` or `/flutter-routing-di` |
 | **drift-local-database** | Drift/SQLite local persistence: tables, DAOs, entities, migrations, local-only and hybrid repositories. | On demand, via `flutter-knowledge` or `/drift-local-database` |
 | **hive-local-database** | Hive (hive_ce) local persistence: boxes, storage↔model mapping, local-only and hybrid repositories. | On demand, via `flutter-knowledge` or `/hive-local-database` |
-| **flutter-testing** | Unit test conventions: mocktail mocks, bloc_test cubit tests, data source/repository/cubit coverage. | On demand, via `flutter-knowledge` or `/flutter-testing` |
+| **flutter-testing** | A list of everything that can happen in a flow, written before its code, and the flow's stories: a few tests that use the real app like a person, against an imitated server, and write down what is seen, tapped and sent. Each story is lived on good, failing and slow days, with answers that come out of order or get lost, with no connection at all, after somebody was faster, on a small phone, leaving halfway, with the other choices and in the other language, and a run fails while a case of the list is lived nowhere. Also tables for code that decides, unit tests of one layer when you name it, and a script that says which tests notice nothing. | On demand, via `flutter-knowledge` or `/flutter-testing` |
 | **add-translation** | Add localization key(s) to `en.json` and `ar.json` in sync, then regenerate `locale_keys.g.dart`. | On demand, via `flutter-knowledge` or `/add-translation` |
 | **flutter-app-theme** | The `lib/core/theme` layer: `AppTokens` read as `context.tokens` (skin colors, spacing, radii, text, elevation, motion, shapes), skins as a list (built-in + JSON, `SkinRegistry`, `SkinCubit.select`), `AppTheme.of(skin)` with the `ColorScheme` mapping, when a design's value becomes a token, and `scripts/token_audit.py`, an audit that finds hardcoded values. | On demand, via `flutter-knowledge` or `/flutter-app-theme` |
 | **flutter-accessibility-rtl** | Semantics, logical direction, large text, focus, targets and Arabic/RTL behavior. | Before affected user-facing UI work |

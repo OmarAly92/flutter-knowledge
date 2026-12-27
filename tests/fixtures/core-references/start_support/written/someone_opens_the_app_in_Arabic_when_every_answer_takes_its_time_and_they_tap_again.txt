@@ -1,0 +1,3 @@
+opens the app, and waits
+  أهلا Mona
+  (it is working)

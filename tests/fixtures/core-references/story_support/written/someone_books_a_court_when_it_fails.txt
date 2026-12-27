@@ -1,0 +1,24 @@
+opens the app
+  GET /news loses its connection, GET /tips loses its connection: You seem to be offline.  [Try again]  You seem to be offline.  [Try again]
+  GET /news is refused, GET /tips is refused: The server says no to GET /news.  [Try again]  The server says no to GET /tips.  [Try again]
+  GET /news breaks down, GET /tips breaks down: You seem to be offline.  [Try again]  You seem to be offline.  [Try again]
+
+taps "Courts"
+  GET /courts loses its connection: You seem to be offline.  [Try again]
+  GET /courts is refused: The server says no to GET /courts.  [Try again]
+  GET /courts breaks down: You seem to be offline.  [Try again]
+
+taps "Book"
+  POST /courts/3/book loses its connection: You seem to be offline.
+  POST /courts/3/book is refused: The server says no to POST /courts/*/book.
+  POST /courts/3/book breaks down: You seem to be offline.
+
+taps "Bookings"
+  GET /bookings loses its connection: You seem to be offline.  [Try again]
+  GET /bookings is refused: The server says no to GET /bookings.  [Try again]
+  GET /bookings breaks down: You seem to be offline.  [Try again]
+
+taps the heart
+  POST /courts/3/like loses its connection: You seem to be offline.
+  POST /courts/3/like is refused: The server says no to POST /courts/*/like.
+  POST /courts/3/like breaks down: You seem to be offline.

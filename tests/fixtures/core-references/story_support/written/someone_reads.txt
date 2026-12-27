@@ -1,0 +1,11 @@
+opens the app
+  @mona_adel
+  mona.adel@mail.example
+  invoice_march.pdf
+  Report.xlsx
+  Booking.com
+  https://club.example/some_page
+  My iPhone and LinkedIn
+  Order AB_12
+  … to Cairo
+  Nullable? Annulled.

@@ -1,0 +1,4 @@
+opens the app
+  -> GET /notice
+  أهلا Mona
+  Open until 10 pm

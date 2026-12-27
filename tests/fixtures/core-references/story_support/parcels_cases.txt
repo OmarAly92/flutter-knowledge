@@ -1,0 +1,27 @@
+Somebody who sends their second parcel: Send another, By van, the phone, Send it, and the new one is there
+
+How it travels: by bike, by van or by mail
+  each way: its name, what it costs and how heavy it may be -> undecided
+  mail goes to a street or a phone, the others to a phone: each has its own field and keyboard -> undecided
+  another way after half a number: the number stays, a street begins empty -> undecided
+
+Who gets it
+  typed, left and opened again: begins empty -> restless
+  a phone number in Arabic: its parts keep their order -> abroad
+  typed on a small phone: the field and Send it stay in reach -> small, someone types a phone and then changes the way
+  refused, then typed again: the refusal goes -> undecided
+  typed with the digits of an Arabic keyboard: the same number -> abroad
+  a phone where a street fits too: the same digits are sent -> someone sends a parcel by mail
+
+The parcel they send
+  the connection is lost, or the server says no: it says why, and a second try works -> bad
+  tapped twice: sent once -> slow
+  they leave before the answer: one parcel, and they hear how it ended -> restless, bad
+  accepted: it takes the place of the last one -> someone sends a parcel
+  accepted, and the news after it are lost: they see it, with a word that the rest may be old -> bad
+  it never arrives: whom do they ask? -> open: a number to call, or a button on the parcel?
+
+The parcels before it
+  more than the screen holds: Send another stays in reach -> small
+  one opened after another: nothing of the last one is left -> undecided
+  its number copied: the number alone, and a word that it worked -> someone looks up an earlier parcel

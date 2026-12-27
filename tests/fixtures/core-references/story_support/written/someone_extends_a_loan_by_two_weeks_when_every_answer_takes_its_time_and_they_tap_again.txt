@@ -1,0 +1,3 @@
+opens the app, and waits
+  My loans
+  (it is working)

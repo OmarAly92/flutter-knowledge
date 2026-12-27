@@ -1,0 +1,38 @@
+"By bike" instead of "By mail"
+  - [Their address or phone | <>]
+  + [Their phone | <# >]
+  and then the keyboard has no letters to type "3 Palm Street"
+
+"By van" instead of "By mail"
+  - [Their address or phone | <>]
+  + [Their phone | <# >]
+  and then the keyboard has no letters to type "3 Palm Street"
+
+types "3 Palm " and chooses "By bike"
+  - [Their address or phone | <3 Palm>]
+  - [Send it]
+  + [Their phone | <# >]
+  + Send it
+
+types "3 Palm ", chooses "By bike" and "By mail" again
+  - [Their address or phone | <3 Palm>]
+  - [Send it]
+  + [Their address or phone | <>]
+  + Send it
+
+types "3 Palm " and chooses "By van"
+  - [Their address or phone | <3 Palm>]
+  - [Send it]
+  + [Their phone | <# >]
+  + Send it
+
+types "3 Palm ", chooses "By van" and "By mail" again
+  - [Their address or phone | <3 Palm>]
+  - [Send it]
+  + [Their address or phone | <>]
+  + Send it
+
+types "0100 123 4567" instead of "3 Palm Street"
+  - [Their address or phone | <3 Palm Street>]
+  + [Their address or phone | <0100 123 4567>]
+  + -> POST /parcels {way: mail, to: 0100 123 4567}

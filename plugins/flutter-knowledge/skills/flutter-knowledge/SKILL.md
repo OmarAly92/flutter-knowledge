@@ -75,7 +75,7 @@ What was in the app before you is the user's: to try a button that deletes or ch
 
 This is what counts, whichever way you went:
 
-- **You saw it work** in the running app: a reported bug is gone when you repeat its steps, and each screen you built or changed reads right wherever the change can show: the states its requests bring, a small phone with large text, the other languages. Name what you could not see.
+- **You saw it work**: a reported bug is gone when you repeat its steps, and what you built or changed reads right wherever the change can show: the states its requests bring, a small phone with large text, the other languages. The [stories](../flutter-testing/SKILL.md) of a flow live most of this through the real app in seconds; the running app shows the rest: the looks, gestures, the real server. Name what you could not see.
 - **It matches its design** when it has one: each screen in scope compared with its source (`visual-verification`), the difference in your answer.
 - **The project holds**: after your last edit, format, analysis, these conventions and every test the change can reach pass. One command checks them and lists what only you can judge: `python3 ../flutter-review/scripts/review.py --project <project>` (a path from this skill's folder). It is the slowest step, so give it the longest time limit your shell tool has, send it with the walk you expect to be the last, and leave `flutter analyze` and the tests to it. Invoke the `flutter-review` skill for a review that ends with its findings, or when the helper cannot finish.
 
@@ -88,7 +88,7 @@ Invoke the skill on the right (via the Skill tool, or `/<skill-name>`) before yo
 | Before you write… | Invoke |
 | --- | --- |
 | Initialize package selections from `pubspec.yaml`, or create/refresh `flutter-knowledge.yaml` | `flutter-init` |
-| Create/complete core explicitly, bootstrap a confirmed fresh app before implementation, or complete a task-required shared-core dependency | `flutter-core` under the [core readiness gate](references/core-readiness.md); preserve its full/scoped handoff and initialize missing config first |
+| Create/complete core explicitly, bootstrap a confirmed fresh app before implementation, or complete a task-required shared-core dependency | `flutter-core` under the [core readiness gate](references/core-readiness.md) |
 | A new feature, a new screen, or any new file (folder tree, `_screen` suffix, where files go, mirroring an existing file) | `flutter-feature-structure` |
 | A model, params class, remote data source, repository, `EndPoints` entry, or `Failure` handling | `flutter-data-layer` |
 | A state owner, cubit, controller or state class | `flutter-state-management` |
@@ -103,21 +103,22 @@ Invoke the skill on the right (via the Skill tool, or `/<skill-name>`) before yo
 | Large lists/grids, image decoding, animation cost, build work or measured jank | `flutter-performance` |
 | A findings-only review, readiness check or substantial work before handoff/commit/PR | `flutter-review` |
 | Design-driven screen capture, source comparison and completion evidence | `visual-verification` + `golden-tests` |
-| Unit, widget or integration tests — only when the user explicitly asks for tests | `flutter-testing` |
+| A flow of two or more screens: before the code, to write down the cases its design leaves out, and when it is built or changed, to tell its stories | `flutter-testing` |
+| Any other test — only when the user explicitly asks for tests | `flutter-testing` |
 | Widget previews (`@Preview`, the Flutter Widget Previewer) — only when the user asks | `flutter-screen-ui`, then its [widget previews](../flutter-screen-ui/references/widget-previews.md) |
 | A layout exception (overflow, unbounded height/width, misplaced `Expanded`) | `flutter-responsive-layout` → Fix a layout error |
-| An animation (duration, curve, spring, stagger, page transition); a design's values matched to tokens, and whether one becomes a token; a new color, spacing, radius, text style, shadow, motion or shape token; a skin, the skin picker, or `ThemeData`; an audit for hardcoded values; or any file under `lib/core/theme/` | `flutter-app-theme` |
+| An animation (duration, curve, spring, stagger, page transition); a design's values matched to tokens, and whether one becomes a new one; a skin, the skin picker, or `ThemeData`; an audit for hardcoded values; or any file under `lib/core/theme/` | `flutter-app-theme` |
 | A new or existing screen/component built or updated to match an HTML prototype or Figma frame, including casual UI-update requests | `html-to-widget` / `figma-to-widget` for the resolved source |
 | Apply the whole HTML design to the app theme and import original assets/fonts, with core readiness handled when needed | `set-theme-from-html` + `flutter-app-theme`; later screen work uses `html-to-widget` |
 | Whole-app design planning or source extraction for foundations | `html-to-widget` / `figma-to-widget`; follow the planning/foundations route in task workflows |
 
 Older project: if it has no `lib/core/theme/app_tokens.dart` (and `grep -rn "class AppTokens" lib` finds nothing), it predates `context.tokens`. Keep using its own theme classes (`context.skin` or `AppColors`, `AppTextStyle`, static `AppMotion`) and invoke `flutter-app-theme`, which says how; do not migrate it unless the user asks.
 
-Resolve storage through `flutter-init` and the project config. Recommendations do not install storage; use only what the feature needs. Ambiguous engines require a choice. Keep the two database skills separate; for another selected engine, apply the configuration contract's persistence guidance without importing either engine's types.
+Storage follows the engine in the project config, and only as far as the feature needs it. Several engines need the user's choice; for one without a skill see [package mechanics](../flutter-init/references/package-adaptation.md#persistence).
 
 ## Tests
 
-Write test files only when the user asks for tests; `flutter-testing` owns their layout, coverage and configured tooling. Scaffolding a feature creates none: the walk through the running app checks how it behaves, and a widget test of the same path does that work twice. Three checks need no separate request:
+A flow you build, or whose way you change, gets its stories without being asked: three or four, which are its test and your look at it through the person's eyes. Write other test files only when the user asks for tests. Three checks need no separate request:
 
 - wiring dependencies updates the existing DI registration test;
 - design-driven work compares each screen with its source: with `match` in the running app, or with a golden capture harness where none can run;

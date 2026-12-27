@@ -1,0 +1,9 @@
+opens the app
+  GET /news loses its connection, GET /tips loses its connection: You seem to be offline.  [Try again]  You seem to be offline.  [Try again]
+  GET /news is refused, GET /tips is refused: The server says no to GET /news.  [Try again]  The server says no to GET /tips.  [Try again]
+  GET /news breaks down, GET /tips breaks down: You seem to be offline.  [Try again]  You seem to be offline.  [Try again]
+
+taps "Join the club"
+  POST /join loses its connection: You seem to be offline.
+  POST /join is refused: The server says no to POST /join.
+  POST /join breaks down: You seem to be offline.

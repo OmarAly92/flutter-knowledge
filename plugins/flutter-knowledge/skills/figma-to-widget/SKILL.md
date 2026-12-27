@@ -70,7 +70,8 @@ Apply the [early design decision](../flutter-app-theme/SKILL.md#early-design-dec
 1. Pull the frame and read its layer tree against the full exported capture boundary. Include visible ancestor/sibling app-shell layers and overlays; a selected component subtree alone may omit pixels present in the reference.
 2. List every distinct value in it. Match each against the tokens; report anything unmatched before writing code.
 3. Mark which layers are component instances and find the core widget for each.
-4. Return the frame identities, source measurements and component mappings to the selected workflow. Planning records briefs; implementation invokes the mapped convention skills, then visual verification with the matching frame export/profile. Do not write Dart during planning.
+4. For a flow of several screens with an API, write down [the way through it and its cases](../flutter-testing/SKILL.md#before-the-code-the-whole-picture) now, while no code has decided them yet.
+5. Return the frame identities, source measurements and component mappings to the selected workflow. Planning records briefs; implementation invokes the mapped convention skills, then visual verification with the matching frame export/profile. Do not write Dart during planning.
 
 ## Common mistakes
 

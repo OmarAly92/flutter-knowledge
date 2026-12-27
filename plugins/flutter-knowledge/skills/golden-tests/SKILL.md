@@ -17,7 +17,7 @@ For direct regression-test requests, follow the [golden workflow](../flutter-kno
 
 ```
 test/helpers/golden_harness.dart                                                  shared, once per project
-test/feature/<feature>/presentation/<screen>_screen/ui/<screen>_golden_test.dart  mirrors lib/, as in flutter-testing
+test/feature/<feature>/presentation/<screen>_screen/ui/<screen>_golden_test.dart  mirrors lib/
 test/feature/<feature>/presentation/<screen>_screen/ui/goldens/*.png              committed
 ```
 
@@ -35,7 +35,7 @@ After opening the actual PNGs, use the existing runner inspection and the handof
 
 ## Writing one
 
-The data comes the way the app gets it: the real cubit, fed by a mocked repository (mocktail, as in `flutter-testing`), not a mocked cubit with stubbed getters. The cubit's constructor fetch runs against the mock. A design-only screen has no repository: pump it as built, with its static sample content and its UI-only cubit if it has one, and never add a fake data source for the capture. Every test pumps through the harness; a `MaterialApp` with an ad-hoc theme tests the wrapper, not the app's theme. When `pubspec.yaml` declares `material_ui`, the test imports `package:material_ui/material_ui.dart` instead of `package:flutter/material.dart`.
+The data comes the way the app gets it: the real cubit, fed by a mocked repository ([mocktail](../flutter-testing/references/unit-tests.md)), not a mocked cubit with stubbed getters. The cubit's constructor fetch runs against the mock. A design-only screen has no repository: pump it as built, with its static sample content and its UI-only cubit if it has one, and never add a fake data source for the capture. Every test pumps through the harness; a `MaterialApp` with an ad-hoc theme tests the wrapper, not the app's theme. When `pubspec.yaml` declares `material_ui`, the test imports `package:material_ui/material_ui.dart` instead of `package:flutter/material.dart`.
 
 ```dart
 @Tags(['golden'])

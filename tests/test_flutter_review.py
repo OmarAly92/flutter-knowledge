@@ -552,6 +552,27 @@ sys.exit(1)''')
                 self.assertIn('None of the 3 test files', check['reason'])
                 (self.project / path).unlink()
 
+    def test_a_story_runs_when_its_flow_or_its_written_words_change_and_not_for_other_tests(self):
+        self.commit_tests_of_two_features()
+        self.write('test/support/story.dart', "import 'dart:io';\n\nimport 'package:sample/feature/trips/trips.dart';")
+        self.write('test/stories/trips_test.dart', "import '../support/story.dart';\n\nvoid main() {}")
+        self.write('test/stories/written/someone_books_a_trip.txt', 'opens the app')
+        self.write('test/stories/trips_cases.txt', 'The day they choose')
+        self.write('test/stories/other_test.dart', "import '../support/story.dart';\n\nvoid main() {}")
+        self.git('add', '.')
+        self.git('commit', '-qm', 'stories')
+        story, other = 'test/stories/trips_test.dart', 'test/stories/other_test.dart'
+        for path, expected in (
+            ('test/stories/written/someone_books_a_trip.txt', [other, story]),
+            ('test/stories/trips_cases.txt', [story]),
+            ('lib/feature/trips/trip.dart', ['test/feature/trips_test.dart', other, story]),
+            ('lib/feature/profile/profile.dart', ['test/feature/profile_test.dart']),
+        ):
+            with self.subTest(path):
+                self.write(path, '\n')
+                self.assertEqual(self.tests_run()[0], expected)
+                self.git('checkout', '-q', '.')
+
     def test_a_changed_package_beside_the_app_runs_every_test(self):
         self.commit_tests_of_two_features()
         shared = self.repo / 'packages/shared/lib/shared.dart'
@@ -607,6 +628,30 @@ sys.exit(1)''')
         run, report = self.run_review()
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertFalse(any(hit['rule'] == 'success_payload' for hit in report['findings']))
+
+    def test_a_back_button_in_a_builder_is_not_a_render_effect(self):
+        screen = ('class XScreen extends StatelessWidget {{ Widget build(BuildContext context) => BlocBuilder<XCubit, XState>('
+                  'builder: (context, state) => PopScope(canPop: state is! AddXLoadingState, child: AppHeader(onBack: () => {}))); }}')
+        for call, flagged in (('Navigator.maybePop(context)', False), ('Navigator.pop(context)', True)):
+            self.write('lib/feature/x/presentation/x_screen/ui/x_screen.dart', screen.format(call))
+            run, report = self.run_review()
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(any(hit['rule'] == 'builder_effect' for hit in report['findings']), flagged, call)
+
+    def test_digits_only_comes_after_the_formatter_for_an_arabic_keyboard(self):
+        path = 'lib/feature/x/presentation/x_screen/ui/widgets/x_field.dart'
+        field = 'class XField extends StatelessWidget {{ Widget build(BuildContext context) => AppTextField(textInputAction: TextInputAction.done, inputFormatters: [{}]); }}'
+        for formatters, has_arabic, flagged in (
+                ('FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(11)', False, False),
+                ('FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(11)', True, True),
+                ('const WesternDigitsFormatter(), FilteringTextInputFormatter.digitsOnly', True, False)):
+            self.write(path, field.format(formatters))
+            if has_arabic:
+                self.write('assets/translations/ar.json', '{}')
+                self.write('assets/translations/en.json', '{}')
+            run, report = self.run_review()
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(any(hit['rule'] == 'typed_digits' for hit in report['findings']), flagged, formatters)
 
     def test_file_placement_flags_misplaced_presentation_files(self):
         cases = {

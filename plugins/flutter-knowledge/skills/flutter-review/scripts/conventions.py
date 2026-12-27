@@ -62,7 +62,7 @@ def feature_placement(parts, relative, code):
 
 NEW_CODE_RULES = frozenset({
     'widget_method', 'builder_filter', 'text_input_action', 'screenutil_import', 'static_constructor', 'untyped_locator',
-    'fetch_failure_snackbar', 'joined_text', 'stale_const',
+    'fetch_failure_snackbar', 'joined_text', 'stale_const', 'typed_digits',
 })
 STATE_BUILDER = re.compile(r'\bBloc(?:Builder|Consumer|Selector)\s*<[^;{}]*?>\s*\(')
 CONSTANT = re.compile(r'\bconst\s+(?:<\w+>\s*)?(?:[A-Z][\w.]*\s*\(|\[)')
@@ -218,9 +218,14 @@ def source_findings(project, scope):
 
 def linked_findings(project, relative, text):
     code, _ = scan_dart(text)
-    return [finding('stale_const', 'review', f'{name} shows {data}, and Flutter does not rebuild a child that is the same const widget as before, so the old data stays. '
+    hits = [finding('stale_const', 'review', f'{name} shows {data}, and Flutter does not rebuild a child that is the same const widget as before, so the old data stays. '
                     'Write it without const here, or give it its own BlocBuilder.', relative, code.count('\n', 0, start) + 1)
             for start, name, data in stale_constants(project, relative, text, code)]
+    if (project / 'assets/translations/ar.json').is_file():
+        hits.extend(finding('typed_digits', 'review', 'digitsOnly drops the ٠١٢ of an Arabic keyboard: put the formatter that turns them into 0-9 before it.',
+                            relative, code.count('\n', 0, match.start()) + 1)
+                    for match in re.finditer(r'\[\s*FilteringTextInputFormatter\s*\.\s*digitsOnly\b', code))
+    return hits
 
 
 def text_findings(relative, text, role_layout=False):
@@ -241,7 +246,7 @@ def text_findings(relative, text, role_layout=False):
     if '/presentation/' in relative:
         patterns.extend([
             ('screen_provider', r'\b(?:BlocProvider|ChangeNotifierProvider|ProviderScope)(?:\s*<[^;{}]+?>)?\s*\(', 'Check provisioning ownership; screens consume route-owned state. Sharing an existing owner with .value is distinct.'),
-            ('builder_effect', r'\bbuilder\s*:[^;]*\b(?:Navigator\s*\.|showDialog\s*\(|showModalBottomSheet\s*\(|showSnackBar\s*\()', 'Possible effect inside a render builder; verify callback nesting and move render-triggered effects to the Screen listener.'),
+            ('builder_effect', r'\bbuilder\s*:[^;]*\b(?:Navigator\s*\.(?!\s*maybePop\b)|showDialog\s*\(|showModalBottomSheet\s*\(|showSnackBar\s*\()', 'Possible effect inside a render builder; verify callback nesting and move render-triggered effects to the Screen listener.'),
         ])
     for rule, pattern, message in patterns:
         for match in re.finditer(pattern, code):

@@ -1,0 +1,38 @@
+opens the app
+  -> GET /parcel
+  Parcels
+  By bike
+  010 5556 6677
+  It costs EGP 45
+  At most 20 kg
+  [Send another]
+  [12 Nile Street | Arrived]
+  [7 Garden Road | Sent back]
+
+taps "12 Nile Street"
+  -> GET /parcels/3
+  -> GET /parcels/3/cost
+  [Back]
+  Earlier
+  Arrived
+  Its number
+  KX-3041
+  It cost EGP 45
+  [Copy it]
+  [Call them]
+  (x) [At the door]
+  ( ) [With a neighbour]
+
+taps "Copy it"
+  copies "KX-3041"
+  + Copied
+
+taps "Call them"
+  opens "tel:+201233344455"
+  - Copied
+
+taps "With a neighbour"
+  - (x) [At the door]
+  - ( ) [With a neighbour]
+  + ( ) [At the door]
+  + (x) [With a neighbour]

@@ -1,0 +1,5 @@
+taps "Book", and the server does it, but its answer is lost
+  + You seem to be offline.
+
+taps the heart, and the server does it, but its answer is lost
+  + You seem to be offline.

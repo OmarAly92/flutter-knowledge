@@ -19,6 +19,8 @@ HERE = Path(__file__).resolve().parent
 CHROMES = ('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome')
 ROUNDED = 'Flutter rounds the height of a line of text to whole pixels, and that adds up.'
 REMEDIES = {'lower': 'Lines that get lower, so give their row this minHeight', 'taller': 'Lines that get taller, so take the difference off a space beside them'}
+FLOW = ('Is this a flow with an API? Then its first file is the list of its cases, before any code: '
+        'flutter-testing, "Before the code: the whole picture".')
 MOST_PRINTED = 28000
 READ = '''
 const frame = document.querySelector('iframe');
@@ -150,7 +152,8 @@ def main():
     if sum(map(len, pages)) > MOST_PRINTED:
         pages = [text.split('\n', 1)[0] for text in pages]
     if done:
-        print('\n\n'.join([LEGEND, *pages, '\n'.join(notes + [f"The layout of each page is also in {args.out}/<name>.txt."])]))
+        notes += [f"The layout of each page is also in {args.out}/<name>.txt.", *([FLOW] if len(done) > 1 else [])]
+        print('\n\n'.join([LEGEND, *pages, '\n'.join(notes)]))
     for shown in failed:
         print(f"{shown['page']}: Chrome could not open it")
     return bool(failed)

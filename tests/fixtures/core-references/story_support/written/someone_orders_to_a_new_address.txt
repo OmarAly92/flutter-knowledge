@@ -1,0 +1,46 @@
+opens the app
+  -> GET /basket
+  Your basket
+  Two loaves of bread
+  Olive oil
+  Six eggs
+  Honey
+  It costs EGP 120
+  [Add an address]
+  Order it
+
+taps "Add an address"
+  For your basket of EGP 120
+  [Its name | <>]
+  [Save it]
+
+types "Home"
+  - [Its name | <>]
+  + [Its name | <Home>]
+
+taps "Save it"
+  -> POST /addresses {name: Home}
+  + You have one with this name.
+
+types "My work"
+  - [Its name | <Home>]
+  - You have one with this name.
+  + [Its name | <My work>]
+
+taps "Save it"
+  -> POST /addresses {name: My work}
+  Your basket
+  Two loaves of bread
+  Olive oil
+  Six eggs
+  Honey
+  It costs EGP 120
+  (x) [My work]
+  [Add an address]
+  [Order it]
+
+taps "Order it"
+  -> POST /orders {address: 8, total: 120}
+  - [Add an address]
+  - [Order it]
+  + It is on its way

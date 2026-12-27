@@ -1,0 +1,12 @@
+opens the app
+  GET /parcel loses its connection: You seem to be offline.  [Try again]
+  GET /parcel is refused: The server says no to GET /parcel.  [Try again]
+  GET /parcel breaks down: Something went wrong.  [Try again]
+
+taps "12 Nile Street"
+  GET /parcels/3 loses its connection: You seem to be offline.  [Try again]
+  GET /parcels/3 is refused: The server says no to GET /parcels/*.  [Try again]
+  GET /parcels/3 breaks down: Something went wrong.  [Try again]
+  GET /parcels/3/cost loses its connection: You seem to be offline.  [Try again]
+  GET /parcels/3/cost is refused: The server says no to GET /parcels/*/cost.  [Try again]
+  GET /parcels/3/cost breaks down: Something went wrong.  [Try again]

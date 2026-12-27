@@ -1,0 +1,4 @@
+taps "Yes, cancel", and waits
+  - [Yes, cancel]
+  + Yes, cancel
+  + (it is working)

@@ -1,0 +1,12 @@
+Known, and still so
+  they go back while POST /loans/7/extend is on its way, come again, and it is sent twice
+
+taps "Emma" again, after all they did there
+  as the first time: nothing is left of what they did there
+
+goes back before "Extend", and taps "Emma" again
+  as the first time, and this is forgotten
+  - (x) [2 wk]
+
+taps "Extend", goes back, and only then POST /loans/7/extend is refused
+  + The server says no to POST /loans/7/extend.

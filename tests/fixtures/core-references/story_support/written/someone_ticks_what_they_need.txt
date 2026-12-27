@@ -1,0 +1,36 @@
+opens the app
+  ( ) [Milk]
+  ( ) [Wifi]
+  ( ) [Red]
+  (x) [Blue]
+  [Plain | 0]
+  [Code]
+  ( ) [Lone]
+
+taps "Milk"
+  - ( ) [Milk]
+  + (x) [Milk]
+
+taps "Wifi"
+  - ( ) [Wifi]
+  + (x) [Wifi]
+
+taps "Red"
+  - ( ) [Red]
+  - (x) [Blue]
+  + (x) [Red]
+  + ( ) [Blue]
+
+taps "Plain"
+  - [Plain | 0]
+  + [Plain | 1]
+
+taps the lone tick
+  - ( ) [Lone]
+  + (x) [Lone]
+
+taps "Code"
+  only an icon changes
+
+types "And bread"
+  [Note | <And bread>]

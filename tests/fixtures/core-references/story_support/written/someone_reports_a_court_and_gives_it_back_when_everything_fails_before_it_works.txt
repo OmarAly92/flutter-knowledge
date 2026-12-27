@@ -1,0 +1,7 @@
+taps "Report", and the server does it, but its answer is lost
+  as after taps "Court 3", but
+  + You seem to be offline.
+
+taps "Yes, give it back", and the server does it, but its answer is lost
+  as after taps "Court 3", but
+  + You seem to be offline.

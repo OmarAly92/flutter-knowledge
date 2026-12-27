@@ -1,0 +1,3 @@
+Known, and still so
+  they go back while POST /plan/cancel is on its way, come again, and it is sent twice
+  they go back before POST /plan/cancel is refused, and nobody tells them

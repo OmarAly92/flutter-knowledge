@@ -1,0 +1,4 @@
+taps "Send"
+  POST /notes loses its connection: You seem to be offline.
+  POST /notes is refused: The server says no to POST /notes.
+  POST /notes breaks down: You seem to be offline.

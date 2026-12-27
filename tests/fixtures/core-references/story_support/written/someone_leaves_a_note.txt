@@ -1,0 +1,14 @@
+opens the app
+  Tell us
+  What do you think?
+  [Note | <>]
+  [Send]
+  The club
+
+types "It is great"
+  - [Note | <>]
+  + [Note | <It is great>]
+
+taps "Send"
+  -> POST /notes {note: It is great}
+  + Thank you

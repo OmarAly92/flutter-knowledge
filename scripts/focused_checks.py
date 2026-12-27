@@ -21,7 +21,7 @@ SUITES = {
         'flutter_init_bootstrap', 'flutter_core', 'flutter_review', 'token_audit',
         'compare', 'design_cache', 'verification_runner', 'stage_usage',
         'golden_handoff', 'html_to_theme', 'layout_tree', 'benchmark_grade', 'core_references',
-        'stop_hook', 'generated_guard', 'package_guard', 'running_app',
+        'stop_hook', 'generated_guard', 'package_guard', 'running_app', 'weak_tests',
     )
 }
 SUITES['calibration'] = SKILLS + 'visual-verification/tests/test_calibration.py'
@@ -33,15 +33,17 @@ GROUPS = {
     'flutter-review': {'flutter_review', 'stop_hook'},
     'flutter-app-theme': {'token_audit', 'flutter_review', 'stop_hook'},
     'golden-tests': {'golden_handoff'},
+    'flutter-testing': {'weak_tests'},
     'html-to-widget': {'layout_tree', 'html_to_theme', 'calibration'},
     'set-theme-from-html': {'html_to_theme', 'calibration'},
 }
 KNOWN_HELPERS = {
     'flutter-init': {'dart_source.py', 'empty_project.py', 'init_config.py', 'project_discovery.py'},
     'flutter-core': {'inspect_core.py'},
-    'flutter-review': {'checks.py', 'conventions.py', 'design_evidence.py', 'new_findings.py', 'review.py'},
+    'flutter-review': {'affected_tests.py', 'checks.py', 'conventions.py', 'design_evidence.py', 'new_findings.py', 'review.py'},
     'flutter-app-theme': {'token_audit.py'},
     'golden-tests': {'golden_handoff.py', 'state_coverage.py'},
+    'flutter-testing': {'weak_tests.py'},
     'html-to-widget': {'capture_html.py', 'layout-tree.js', 'page_outline.py', 'read-page.js', 'symbol_font.py'},
     'set-theme-from-html': {'audit_fonts.py', 'audit_handoff.py', 'foundation-snapshot.js', 'import_assets.py'},
 }
@@ -74,11 +76,13 @@ def select(paths):
             path.startswith((
                 SKILLS + 'flutter-core/assets/reference-implementations/',
                 SKILLS + 'flutter-app-theme/assets/reference-implementations/',
+                SKILLS + 'flutter-testing/references/support/',
                 'tests/fixtures/core-references/',
-            )) and name.endswith(('.dart', '.dart.inc', '.dart.in', '.json'))
+            )) and name.endswith(('.dart', '.dart.inc', '.dart.in', '.json', '.txt'))
         )
         if core_reference:
             selected.add('core_references')
+        if core_reference or path == SKILLS + 'flutter-testing/scripts/weak_tests.py':
             manual.add('Run python3 tests/check_core_references.py with Flutter/Dart and cached fixture packages; '
                        'reference implementations are not compiled or exercised by this Python/Node CI.')
         if path in GEMINI_REFERENCES:

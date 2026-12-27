@@ -21,6 +21,8 @@
   {"id":"hive-companion","request":"The Flutter app uses hive_ce_flutter. Add a local data source and map stored values to feature models.","expected":"hive-local-database"},
   {"id":"testing","request":"Write unit tests for the existing Flutter repository and Cubit using the configured mocking package.","expected":"flutter-testing"},
   {"id":"testing-only","request":"Update only the existing Flutter data-source tests for a new failure response. Do not change implementation.","expected":"flutter-testing"},
+  {"id":"testing-way","request":"Before we write any code for this Flutter booking flow of four screens, find out what it is missing for the person who uses it: going back, empty lists, slow and failed requests.","expected":"flutter-testing"},
+  {"id":"testing-clean","request":"Our Flutter app has hundreds of tests that break with every refactoring and never catch a bug. Find the useless ones and say what should replace them.","expected":"flutter-testing"},
   {"id":"theme","request":"Add a semantic color token to both Flutter skins and expose it through context.tokens.","expected":"flutter-app-theme"},
   {"id":"motion","request":"Add a spring and stagger timing to the Flutter animation tokens and remove hardcoded durations.","expected":"flutter-app-theme"},
   {"id":"token-audit","request":"Audit hardcoded Flutter colors, text styles and corner radii against our design tokens.","expected":"flutter-app-theme"},

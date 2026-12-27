@@ -1,0 +1,14 @@
+opens the app
+  GET /news loses its connection, GET /tips loses its connection: You seem to be offline.  [Try again]  You seem to be offline.  [Try again]
+  GET /news is refused, GET /tips is refused: The server says no to GET /news.  [Try again]  The server says no to GET /tips.  [Try again]
+  GET /news breaks down, GET /tips breaks down: You seem to be offline.  [Try again]  You seem to be offline.  [Try again]
+
+taps "People"
+  GET /people loses its connection: You seem to be offline.  [Try again]
+  GET /people is refused: The server says no to GET /people.  [Try again]
+  GET /people breaks down: You seem to be offline.  [Try again]
+
+taps "Invite"
+  POST /people/2/invite loses its connection: You seem to be offline.
+  POST /people/2/invite is refused: The server says no to POST /people/*/invite.
+  POST /people/2/invite breaks down: You seem to be offline.

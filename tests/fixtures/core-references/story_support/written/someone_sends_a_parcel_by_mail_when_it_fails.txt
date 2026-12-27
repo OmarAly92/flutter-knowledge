@@ -1,0 +1,9 @@
+opens the app
+  GET /parcel loses its connection: You seem to be offline.  [Try again]
+  GET /parcel is refused: The server says no to GET /parcel.  [Try again]
+  GET /parcel breaks down: Something went wrong.  [Try again]
+
+taps "Send it"
+  POST /parcels loses its connection: You seem to be offline.
+  POST /parcels is refused: The server says no to POST /parcels.
+  POST /parcels breaks down: Something went wrong.

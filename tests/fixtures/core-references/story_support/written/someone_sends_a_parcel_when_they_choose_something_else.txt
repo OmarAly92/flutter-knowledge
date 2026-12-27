@@ -1,0 +1,23 @@
+"By bike" instead of "By van"
+  + -> POST /parcels {way: bike, to: 01001234567}
+
+"By mail" instead of "By van"
+  - [Their phone | <# >]
+  + [Their address or phone | <>]
+  - [Their phone | <# 01001234567>]
+  + [Their address or phone | <01001234567>]
+  + -> POST /parcels {way: mail, to: 01001234567}
+  - 010 0123 4567
+  + 01001234567
+
+types "010012" and chooses "By mail"
+  - [Their phone | <# 010012>]
+  - [Send it]
+  + [Their address or phone | <>]
+  + Send it
+
+types "010012", chooses "By mail" and "By van" again
+  - [Their phone | <# 010012>]
+  - [Send it]
+  + [Their phone | <# >]
+  + Send it

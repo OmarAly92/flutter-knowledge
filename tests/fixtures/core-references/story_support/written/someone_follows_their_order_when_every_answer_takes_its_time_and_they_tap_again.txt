@@ -1,0 +1,9 @@
+opens the app, and waits
+  Your order
+  [My profile]
+  (it is working)
+
+taps "My profile", and waits
+  [Back]
+  Profile
+  (it is working)

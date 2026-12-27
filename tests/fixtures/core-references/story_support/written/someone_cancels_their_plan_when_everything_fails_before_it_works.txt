@@ -1,0 +1,2 @@
+taps "Yes, cancel", and the server does it, but its answer is lost
+  + You seem to be offline.

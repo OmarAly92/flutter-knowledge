@@ -1,0 +1,4 @@
+taps "Send", and waits
+  - [Send]
+  + Send
+  + (it is working)

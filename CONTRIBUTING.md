@@ -23,9 +23,10 @@ CI has no Flutter, so it can't compile Dart. When it prints
 `Required manual checks`, run the one it names with Flutter on `PATH`:
 
 - `python3 tests/check_core_references.py` for the shipped core files, theme
-  fragments and golden capture helper. `--only cache|logger|theme|capture`
-  narrows it, `--fetch` allows dependency downloads (offline by default), and
-  `--out <new-or-empty-directory>` keeps the fixture and its log.
+  fragments, golden capture helper and the support files of the stories.
+  `--only cache|logger|theme|capture|start|stories` narrows it, `--fetch` allows
+  dependency downloads (offline by default), and `--out <new-or-empty-directory>`
+  keeps the fixture and its log.
 - `python3 tests/check_state_references.py` for the state recipes (Dart 3.9+).
   `--riverpod-version 2.6.1` covers the older API, and `--fetch` works the same way.
 - `python3 tests/check_running_app.py` for the MCP server. It runs a small app on
@@ -66,6 +67,14 @@ CI has no Flutter, so it can't compile Dart. When it prints
 - `flutter-review` only reports. Its helper never formats, creates a config,
   fetches packages or updates a baseline. It includes untracked files and lists
   what it skipped. `--log-dir` writes evidence logs and nothing else.
+- The stories of `flutter-testing` print what changed for the person themselves, so
+  they need no hook and work in every harness. Their files, `test/**/written/*.txt` and
+  `<flow>_cases.txt`, are read by the tests beside them: `affected_tests.py` runs only
+  those when one changes.
+- Each day that `story` lives has its planted faults in `story_support/*_faults.dart` of
+  the fixtures, and most of them may show on that day alone. A new check needs one too,
+  and a run over finished apps before it ships: one false alarm in a real project teaches
+  an agent to read over all of them.
 - A design-cache hit means the source has not changed. It never means the
   Flutter output was verified. `visual-verification/scripts/compare.py --json`
   changes only the report: scores, settings and exit codes stay the same as the

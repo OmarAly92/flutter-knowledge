@@ -1,0 +1,10 @@
+opens the app, and waits
+  as after it, but
+  - The hall is open again
+  - Bring water
+  + (it is working)
+
+taps "Join the club", and waits
+  - [Join the club]
+  + [a button without a name]
+  + (it is working)

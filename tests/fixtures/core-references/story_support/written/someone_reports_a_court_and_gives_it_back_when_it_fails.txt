@@ -1,0 +1,19 @@
+opens the app
+  GET /news loses its connection, GET /tips loses its connection: You seem to be offline.  [Try again]  You seem to be offline.  [Try again]
+  GET /news is refused, GET /tips is refused: The server says no to GET /news.  [Try again]  The server says no to GET /tips.  [Try again]
+  GET /news breaks down, GET /tips breaks down: You seem to be offline.  [Try again]  You seem to be offline.  [Try again]
+
+taps "Courts"
+  GET /courts loses its connection: You seem to be offline.  [Try again]
+  GET /courts is refused: The server says no to GET /courts.  [Try again]
+  GET /courts breaks down: You seem to be offline.  [Try again]
+
+taps "Report"
+  POST /courts/3/report loses its connection: You seem to be offline.
+  POST /courts/3/report is refused: The server says no to POST /courts/*/report.
+  POST /courts/3/report breaks down: You seem to be offline.
+
+taps "Yes, give it back"
+  POST /courts/3/leave loses its connection: You seem to be offline.
+  POST /courts/3/leave is refused: The server says no to POST /courts/*/leave.
+  POST /courts/3/leave breaks down: You seem to be offline.

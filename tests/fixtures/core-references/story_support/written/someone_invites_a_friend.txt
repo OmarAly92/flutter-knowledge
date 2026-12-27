@@ -1,0 +1,30 @@
+opens the app
+  -> GET /courts {ground: all, day: 1, 2}
+  -> GET /people
+  -> GET /news
+  -> GET /tips
+  Poster 1
+  The hall is open again
+  Bring water
+  No account? [Sign up]
+  (x) [Today]
+  ( ) [Courts]
+  ( ) [People]
+  ( ) [Map]
+
+taps "People"
+  Mona
+  [Invite]
+  Adam
+  [Invite]
+  ( ) [Today]
+  ( ) [Courts]
+  (x) [People]
+  ( ) [Map]
+
+taps "Invite"
+  -> POST /people/2/invite
+  - [Invite]
+  + [Invited]
+  + They will hear from us.
+  + [Take it back]

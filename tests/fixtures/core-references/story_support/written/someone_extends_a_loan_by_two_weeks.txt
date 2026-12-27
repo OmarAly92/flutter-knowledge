@@ -1,0 +1,30 @@
+opens the app
+  -> GET /loans
+  My loans
+  [Dune | Shelf 12]
+  [Emma | Ask at the desk]
+
+taps "Emma"
+  [Back]
+  Emma
+  Back by Fri 6 Mar
+  (x) [1 wk]
+  ( ) [2 wk]
+  [Extend]
+
+taps "2 wk"
+  - (x) [1 wk]
+  - ( ) [2 wk]
+  + ( ) [1 wk]
+  + (x) [2 wk]
+
+taps "Extend"
+  -> POST /loans/7/extend {weeks: 2}
+  - Back by Fri 6 Mar
+  + Back by Fri 20 Mar
+  + 2 people wait for it
+
+goes back
+  My loans
+  [Dune | Shelf 12]
+  [Emma | Ask at the desk]

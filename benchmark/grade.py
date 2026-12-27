@@ -35,6 +35,8 @@ TRIP_SCREEN_TASKS = {'f1', 'f2', 'o1', 'e1'}    # a new screen inside the existi
 DETAILS_TASKS = {'f1', 'o1'}                    # o1 is f1 on the older-project fixture
 TASK_SKILL = {'t1': 'flutter-testing', 'w1': 'flutter-testing', 'g1': 'html-to-widget'}
 TEST_TASKS = {'t1', 'w1'}
+FLOW_TASKS = {'e1', 'f1', 'f2', 'n1', 'o1', 'p1', 'r1'}
+STORY_FOLDERS = ('test/stories/', 'test/support/')
 R1_ROLES = ('traveler', 'agency')
 U1_SAMPLES = ['Trip confirmed', 'Your trip to Cairo is confirmed', '2h ago', 'Price drop', 'Dubai trip is now', '5h ago',
               'Reminder', 'Pack for your Rome trip tomorrow', 'Yesterday', 'Trip completed', 'Rate your trip to Paris', '3 days ago']
@@ -210,7 +212,8 @@ def grade(run_dir, fixture_dir, task):
     for r, t in new.items():
         if r.endswith('.dart') and role(r) == 'core':
             v['private_ctor_static_class'] += count(r'\b[A-Z]\w*\._\(\)\s*;', t)
-    if task not in TEST_TASKS and any(r.startswith('test/') for r in new):
+    told = STORY_FOLDERS if task in FLOW_TASKS else ()
+    if task not in TEST_TASKS and any(r.startswith('test/') and not r.startswith(told) for r in new):
         v['tests_unprompted'] += 1
     # raw widget where the project has a wrapper (only wrappers present in the fixture count)
     # SizedBox counts only as a bare gap (no child); SizedBox(width: double.infinity, child: ...) is sizing

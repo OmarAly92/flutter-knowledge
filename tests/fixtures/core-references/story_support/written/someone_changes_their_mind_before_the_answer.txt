@@ -1,0 +1,98 @@
+opens the app
+  -> GET /courts {ground: all, day: 1, 2}
+  -> GET /people
+  -> GET /news
+  -> GET /tips
+  Poster 1
+  The hall is open again
+  Bring water
+  No account? [Sign up]
+  (x) [Today]
+  ( ) [Courts]
+  ( ) [People]
+  ( ) [Map]
+
+taps "Courts"
+  (x) [all]
+  ( ) [clay]
+  ( ) [grass]
+  [Court 1]
+  [Call]
+  [Court 2]
+  [Call]
+  [Court 3]
+  [Call]
+  [Court 4]
+  [Call]
+  [Court 5]
+  [Call]
+  [Court 6]
+  [Call]
+  [Court 7]
+  [Call]
+  [Court 8]
+  [Call]
+  [Court 9]
+  [Call]
+  [Court 10]
+  [Call]
+  [Court 11]
+  [Call]
+  [Court 12]
+  [Call]
+  [Court 13]
+  [Call]
+  ( ) [Today]
+  (x) [Courts]
+  ( ) [People]
+  ( ) [Map]
+
+taps "clay"
+  -> GET /courts {ground: clay, day: 1, 2}
+  - (x) [all]
+  - ( ) [clay]
+  - [Court 1]
+  - [Call]
+  - [Court 2]
+  - [Call]
+  - [Court 3]
+  - [Call]
+  - [Court 4]
+  - [Call]
+  - [Court 5]
+  - [Call]
+  - [Court 6]
+  - [Call]
+  - [Court 7]
+  - [Call]
+  - [Court 8]
+  - [Call]
+  - [Court 9]
+  - [Call]
+  - [Court 10]
+  - [Call]
+  - [Court 11]
+  - [Call]
+  - [Court 12]
+  - [Call]
+  - [Court 13]
+  - [Call]
+  + ( ) [all]
+  + (x) [clay]
+  + (it is working)
+
+taps "grass"
+  -> GET /courts {ground: grass, day: 1, 2}
+  - (x) [clay]
+  - ( ) [grass]
+  + ( ) [clay]
+  + (x) [grass]
+
+waits
+  nothing changes
+
+waits
+  - (it is working)
+  + [The grass court]
+  + [Call]
+  + [Suggest a court]

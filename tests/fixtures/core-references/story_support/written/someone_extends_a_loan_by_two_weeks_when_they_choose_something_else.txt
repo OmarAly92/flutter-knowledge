@@ -1,0 +1,4 @@
+"1 wk" instead of "2 wk"
+  + -> POST /loans/7/extend {weeks: 1}
+  - Back by Fri 20 Mar
+  + Back by some other day

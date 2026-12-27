@@ -1,0 +1,27 @@
+opens the app
+  -> GET /courts {ground: all, day: 1, 2}
+  -> GET /people
+  -> GET /news
+  -> GET /tips
+  Poster 1
+  The hall is open again
+  Bring water
+  No account? [Sign up]
+  (x) [Today]
+  ( ) [Courts]
+  ( ) [People]
+  ( ) [Map]
+
+taps "Sign up"
+  [Back]
+  Sign up
+  [Your name | <>]
+  [Join the club]
+
+types "Mona Adel"
+  - [Your name | <>]
+  + [Your name | <Mona Adel>]
+
+taps "Join the club"
+  -> POST /join {name: Mona Adel, photo: me.png}
+  + Welcome, Mona Adel

@@ -1,0 +1,4 @@
+opens the app
+  GET /loans loses its connection: You seem to be offline.  [Try again]
+  GET /loans is refused: The server says no to GET /loans.  [Try again]
+  GET /loans breaks down: You seem to be offline.  [Try again]

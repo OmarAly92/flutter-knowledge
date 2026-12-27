@@ -30,7 +30,7 @@ In Claude Code, Codex and OpenCode this plugin connects a small MCP server, `flu
 
 ## Walk a finished flow in one call
 
-Every call is a round trip, so one call with the whole way costs a fraction of one per screen. Write the code of all the screens first, then take the way a user takes, with your checks in between:
+Every call is a round trip, so one call with the whole way costs a fraction of one per screen. Write the code of all the screens first, then take the way a user takes, with your checks in between. A request that the [stories](../../flutter-testing/SKILL.md#stories) of the flow have already shown slow and failing needs no `states`:
 
 ```json
 ["reopen", "states /trips: tap Trips", "fit", "tap Cairo", "look", "fit", "states POST /bookings: tap Book", "tap Book", "look", "fit", "back"]

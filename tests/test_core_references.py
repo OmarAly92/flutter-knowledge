@@ -28,6 +28,9 @@ class CoreReferenceFixtureTests(unittest.TestCase):
                            if path.is_file() and path.name.endswith(('.dart', '.dart.inc')))
         self.assertTrue(shipped)
         self.assertEqual({source for source in sources if '/assets/reference-implementations/' in source}, shipped)
+        support = ROOT / 'plugins/flutter-knowledge/skills/flutter-testing/references/support'
+        self.assertLessEqual({str(path.relative_to(ROOT)) for path in support.glob('*.dart')},
+                             set(manifest['components']['start']['copies']))
 
     def test_component_selection_keeps_unrelated_packages_and_sources_out(self):
         theme = REFERENCES.fixture_plan(['theme'])
@@ -88,7 +91,8 @@ class CoreReferenceFixtureTests(unittest.TestCase):
             for group in manifest['components'].values():
                 for source, target in group.get('copies', {}).items():
                     with self.subTest(target=target):
-                        self.assertEqual((project / target).read_bytes(), (ROOT / source).read_bytes())
+                        shipped = (ROOT / source).read_text().replace('<app>', group.get('app', '<app>'))
+                        self.assertEqual((project / target).read_text(), shipped)
                         self.assertIn(source, inputs)
                 for template in group.get('templates', []):
                     text = (project / template['target']).read_text()

@@ -1,0 +1,4 @@
+taps "Yes, cancel"
+  POST /plan/cancel loses its connection: You seem to be offline.
+  POST /plan/cancel is refused: The server says no to POST /plan/cancel.
+  POST /plan/cancel breaks down: You seem to be offline.

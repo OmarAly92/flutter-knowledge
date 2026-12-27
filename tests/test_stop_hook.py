@@ -270,6 +270,7 @@ class StopHookTests(unittest.TestCase):
         logic = 'lib/feature/home/presentation/home_screen/logic/'
         self.write(self.FORM.replace('home_form', 'home_count'), 'class HomeCubit {\n  int count = 0;\n}\n\nclass HomeCount extends StatelessWidget {\n'
                    '  Widget build(BuildContext context) => AppText(context.read<HomeCubit>().count);\n}\n')
+        self.write('assets/translations/ar.json', '{}')
         samples = {
             'widget_method': (self.FORM, 'class HomeForm {\n  Widget _buildNew() => const AppText();\n}\n'),
             'builder_filter': (self.FORM, 'final view = BlocBuilder<XCubit, XState>(builder: (context, state) => const XRow());\n'),
@@ -279,6 +280,7 @@ class StopHookTests(unittest.TestCase):
             'fetch_failure_snackbar': (self.FORM, 'void listen() {\n  if (state is GetHomeFailureState) context.showErrorSnackBar(state.failure.message);\n}\n'),
             'joined_text': (self.FORM, "final line = AppText('$name · $minutes');\n"),
             'stale_const': (self.FORM, "import 'home_count.dart';\n\nfinal view = BlocBuilder<HomeCubit, HomeState>(buildWhen: wanted, builder: (context, state) => const HomeCount());\n"),
+            'typed_digits': (self.FORM, 'final field = AppTextField(textInputAction: next, inputFormatters: [FilteringTextInputFormatter.digitsOnly]);\n'),
             'untyped_locator': ('lib/feature/home/home_injection.dart', 'void registerHome() => sl.registerFactory<XCubit>(() => XCubit(sl()));\n'),
             'token': (self.FORM, 'final padding = EdgeInsets.all(16);\n'),
             'print': (self.FORM, 'void show() => print(name);\n'),

@@ -1,0 +1,5 @@
+{
+  "hello": "Hello {name}",
+  "noNetwork": "You seem to be offline.",
+  "retry": "Try again"
+}

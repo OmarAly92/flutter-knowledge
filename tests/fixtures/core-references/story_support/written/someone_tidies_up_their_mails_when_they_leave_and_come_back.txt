@@ -1,0 +1,12 @@
+pulls down after opens the app with no connection
+  + You seem to be offline.
+
+taps "Party" again, after all they did there
+  it is not there any more
+
+taps "Delete", and goes back while DELETE /mails/Party is on its way
+  as after taps "Delete"
+
+taps "Delete", goes back, and only then DELETE /mails/Party is refused
+  as after swipes "Invoice" away, but
+  + The server says no to DELETE /mails/Party.

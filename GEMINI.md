@@ -31,6 +31,7 @@ them as the source of truth over legacy patterns in the codebase.
 @./plugins/flutter-knowledge/skills/flutter-state-management/references/cubit.md
 @./plugins/flutter-knowledge/skills/flutter-routing-di/references/app-nav-bar.md
 @./plugins/flutter-knowledge/skills/flutter-feature-structure/references/account-role-layout.md
+@./plugins/flutter-knowledge/skills/flutter-testing/references/unit-tests.md
 @./plugins/flutter-knowledge/skills/flutter-testing/references/widget-tests.md
 @./plugins/flutter-knowledge/skills/flutter-testing/references/integration-tests.md
 @./plugins/flutter-knowledge/skills/flutter-screen-ui/references/widget-previews.md

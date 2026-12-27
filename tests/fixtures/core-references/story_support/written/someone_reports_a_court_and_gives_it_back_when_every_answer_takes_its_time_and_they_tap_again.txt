@@ -1,0 +1,16 @@
+opens the app, and waits
+  as after it, but
+  - The hall is open again
+  - Bring water
+  + (it is working)
+
+taps "Report", and waits
+  as after it, but
+  - Thank you.
+  + (it is working)
+
+taps "Yes, give it back", and waits
+  as after it, but
+  - [Book]
+  - It is free again.
+  + One moment…

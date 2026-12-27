@@ -1,0 +1,14 @@
+taps "Like"
+  POST /post/like loses its connection: You seem to be offline.
+  POST /post/like is refused: The server says no to POST /post/like.
+  POST /post/like breaks down: You seem to be offline.
+
+taps "Follow"
+  POST /author/follow loses its connection: You seem to be offline.
+  POST /author/follow is refused: The server says no to POST /author/follow.
+  POST /author/follow breaks down: You seem to be offline.
+
+taps the plus
+  PUT /basket loses its connection: You seem to be offline.
+  PUT /basket is refused: The server says no to PUT /basket.
+  PUT /basket breaks down: You seem to be offline.

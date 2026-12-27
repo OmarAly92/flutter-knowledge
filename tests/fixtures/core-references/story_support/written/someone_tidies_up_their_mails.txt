@@ -1,0 +1,121 @@
+opens the app
+  -> GET /mails {page: 1}
+  Mails
+  [Rent]
+  [Delete Rent]
+  [Invoice]
+  [Delete Invoice]
+  [Party]
+  [Delete Party]
+  [Mail 1-1]
+  [Delete Mail 1-1]
+  [Mail 1-2]
+  [Delete Mail 1-2]
+  [Mail 1-3]
+  [Delete Mail 1-3]
+  [Mail 1-4]
+  [Delete Mail 1-4]
+  [Mail 1-5]
+  [Delete Mail 1-5]
+  [Mail 1-6]
+  [Delete Mail 1-6]
+  [Mail 1-7]
+  [Delete Mail 1-7]
+  [Mail 1-8]
+  [Delete Mail 1-8]
+  [Mail 1-9]
+  [Delete Mail 1-9]
+  [Mail 1-10]
+  [Delete Mail 1-10]
+  [Mail 1-11]
+  [Delete Mail 1-11]
+
+taps "Delete Rent"
+  -> DELETE /mails/Rent
+  - [Rent]
+  - [Delete Rent]
+  + [Mail 1-12]
+  + [Delete Mail 1-12]
+
+swipes "Invoice" away
+  -> DELETE /mails/Invoice
+  - [Invoice]
+  - [Delete Invoice]
+  + [Mail 1-13]
+  + [Delete Mail 1-13]
+
+taps "Party"
+  Delete Party?
+  [Delete]
+
+taps "Delete"
+  -> DELETE /mails/Party
+  Mails
+  [Mail 1-1]
+  [Delete Mail 1-1]
+  [Mail 1-2]
+  [Delete Mail 1-2]
+  [Mail 1-3]
+  [Delete Mail 1-3]
+  [Mail 1-4]
+  [Delete Mail 1-4]
+  [Mail 1-5]
+  [Delete Mail 1-5]
+  [Mail 1-6]
+  [Delete Mail 1-6]
+  [Mail 1-7]
+  [Delete Mail 1-7]
+  [Mail 1-8]
+  [Delete Mail 1-8]
+  [Mail 1-9]
+  [Delete Mail 1-9]
+  [Mail 1-10]
+  [Delete Mail 1-10]
+  [Mail 1-11]
+  [Delete Mail 1-11]
+  [Mail 1-12]
+  [Delete Mail 1-12]
+  [Mail 1-13]
+  [Delete Mail 1-13]
+  [Mail 1-14]
+  [Delete Mail 1-14]
+
+looks for "Mail 2-9"
+  -> GET /mails {page: 2}
+  Mails
+  [Mail 2-2]
+  [Delete Mail 2-2]
+  [Mail 2-3]
+  [Delete Mail 2-3]
+  [Mail 2-4]
+  [Delete Mail 2-4]
+  [Mail 2-5]
+  [Delete Mail 2-5]
+  [Mail 2-6]
+  [Delete Mail 2-6]
+  [Mail 2-7]
+  [Delete Mail 2-7]
+  [Mail 2-8]
+  [Delete Mail 2-8]
+  [Mail 2-9]
+  [Delete Mail 2-9]
+  [Mail 2-10]
+  [Delete Mail 2-10]
+  [Mail 2-11]
+  [Delete Mail 2-11]
+  [Mail 2-12]
+  [Delete Mail 2-12]
+  [Mail 2-13]
+  [Delete Mail 2-13]
+  [Mail 2-14]
+  [Delete Mail 2-14]
+  [Mail 2-15]
+  [Delete Mail 2-15]
+  [Mail 2-16]
+  [Delete Mail 2-16]
+
+pulls down
+  -> GET /mails {page: 1}
+  Mails
+  [A new one]
+  [Delete A new one]

@@ -1,0 +1,31 @@
+opens the app
+  -> GET /order
+  Your order
+  It is on its way
+  [My profile]
+
+taps "My profile"
+  -> GET /profile
+  [Back]
+  Profile
+  Mona Adel
+
+goes back
+  Your order
+  It is on its way
+  [My profile]
+
+taps "My profile"
+  -> GET /profile
+  [Back]
+  Profile
+  Mona Adel
+
+goes back
+  Your order
+  It is on its way
+  [My profile]
+
+waits
+  - It is on its way
+  + It is at your door

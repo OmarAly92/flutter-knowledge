@@ -1,0 +1,9 @@
+opens the app
+  GET /news loses its connection, GET /tips loses its connection: You seem to be offline.  [Try again]  You seem to be offline.  [Try again]
+  GET /news is refused, GET /tips is refused: The server says no to GET /news.  [Try again]  The server says no to GET /tips.  [Try again]
+  GET /news breaks down, GET /tips breaks down: You seem to be offline.  [Try again]  You seem to be offline.  [Try again]
+
+types "Cairo"
+  GET /places loses its connection: You seem to be offline.
+  GET /places is refused: The server says no to GET /places.
+  GET /places breaks down: You seem to be offline.

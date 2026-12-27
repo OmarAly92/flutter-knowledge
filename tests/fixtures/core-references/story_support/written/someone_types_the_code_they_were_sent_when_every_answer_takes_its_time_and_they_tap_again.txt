@@ -1,0 +1,9 @@
+taps "Resend", and waits
+  [The 4 digits | <>]
+  Resend
+  (it is working)
+
+types "1234", and waits
+  [The 4 digits | <1234>]
+  Resend in … s
+  (it is working)

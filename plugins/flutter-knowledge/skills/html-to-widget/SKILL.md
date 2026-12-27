@@ -164,7 +164,8 @@ Apply the [early design decision](../flutter-app-theme/SKILL.md#early-design-dec
 2. Where the page has content outside the screen, run `captureComposition` against the real capture boundary and carry what is visible into the plan.
 3. Match every value to a token; report unmatched and off-scale values before writing code.
 4. Mark which nodes are existing core widgets and find each one.
-5. Return source facts and reusable-component mappings to the selected workflow. Planning records these in briefs; implementation invokes the mapped convention skills and finishes with per-screen visual verification. Do not write Dart during planning.
+5. For a flow of several screens with an API, write down [the way through it and its cases](../flutter-testing/SKILL.md#before-the-code-the-whole-picture) now, while no code has decided them yet.
+6. Return source facts and reusable-component mappings to the selected workflow. Planning records these in briefs; implementation invokes the mapped convention skills and finishes with per-screen visual verification. Do not write Dart during planning.
 
 ## Common mistakes
 

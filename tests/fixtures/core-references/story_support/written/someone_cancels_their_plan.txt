@@ -1,0 +1,17 @@
+opens the app
+  Your plan
+  Gold, renews in May
+  [Cancel plan]
+  The club
+
+taps "Cancel plan"
+  Do you want to cancel it?
+  You keep it until the end of May. After that you play at the price for guests, and your place in the league goes to the next one who waits for it. Courts that you booked for June stay yours, and the money for the lessons you did not take goes back to your card within a week. Your racket waits at the desk. You can come back at any time, with the price of that day and without a new card.
+  [Yes, cancel]
+
+taps "Yes, cancel"
+  -> POST /plan/cancel
+  Your plan
+  Gold, ends in May
+  [Cancel plan]
+  The club

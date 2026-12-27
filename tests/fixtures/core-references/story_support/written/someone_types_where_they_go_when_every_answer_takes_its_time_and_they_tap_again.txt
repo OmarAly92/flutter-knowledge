@@ -1,0 +1,10 @@
+opens the app, and waits
+  as after it, but
+  - The hall is open again
+  - Bring water
+  + (it is working)
+
+types "Cairo", and waits
+  - [Where to | <>]
+  + [Where to | <Cairo>]
+  + (it is working)

@@ -1,0 +1,16 @@
+opens the app
+  [The 4 digits | <>]
+  Resend in … s
+
+waits
+  - Resend in … s
+  + [Resend]
+
+taps "Resend"
+  -> POST /code
+  - [Resend]
+  + Resend in … s
+
+types "1234"
+  -> POST /verify {code: 1234}
+  Your number is confirmed

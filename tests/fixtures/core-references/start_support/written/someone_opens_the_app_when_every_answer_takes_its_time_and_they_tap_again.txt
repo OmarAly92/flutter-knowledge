@@ -1,0 +1,3 @@
+opens the app, and waits
+  Hello Mona
+  (it is working)

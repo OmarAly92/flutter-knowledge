@@ -1,0 +1,3 @@
+opens the app, and waits
+  Parcels
+  (it is working)

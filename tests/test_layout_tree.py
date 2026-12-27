@@ -182,6 +182,15 @@ class ReferenceCaptureTests(unittest.TestCase):
         self.assertEqual(lines[lines.index('') + 1:][:5], [
             'Fonts: Arial x5', 'Text styles: 16/700 lh:20 x2, 14/400 lh:20 x2, 12/400 ls:0.5 lh:15', 'Text colors: #111827 x5', 'Backgrounds: #f8fafc, linear-gradient(#f8fafc00, #f8fafc)', 'Borders: 1,#e2e8f0 x2, 2,#0f172a80'])
 
+    def test_several_screens_ask_for_the_list_of_cases_before_the_code(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ('one', 'two'):
+                (Path(folder) / f'{name}.html').write_text(f'<!doctype html><meta charset="utf-8"><body><p>{name}</p>', encoding='utf-8')
+            for pages, is_asked in ((['one.html'], False), (['one.html', 'two.html'], True)):
+                done = self.capture(folder, *pages)
+                self.assertEqual((done.returncode, done.stderr), (0, ''))
+                self.assertEqual('Before the code: the whole picture' in done.stdout.splitlines()[-1], is_asked, pages)
+
     def test_it_names_what_a_layout_of_plain_boxes_would_hide(self):
         lines, _ = self.printed(
             '<style>.switch{position:relative;width:44px;height:24px;background:#0f766e}.switch::after{content:"";position:absolute;top:2px;right:2px;width:20px;height:20px;border-radius:50%;background:#fff}'

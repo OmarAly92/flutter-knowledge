@@ -1,0 +1,10 @@
+taps "Save it", and the server does it, but its answer is lost
+  as after taps "Save it"
+
+taps "Order it", and the server does it, but its answer is lost
+  as after taps "Order it"
+
+taps "Order it" too late: a 409, and the numbers have changed
+  - It costs EGP 120
+  + It costs EGP 127
+  + The server says no to POST /orders.

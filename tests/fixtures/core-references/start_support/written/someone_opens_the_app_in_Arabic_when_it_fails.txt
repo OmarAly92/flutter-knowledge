@@ -1,0 +1,4 @@
+opens the app
+  GET /notice loses its connection: لا يوجد اتصال بالإنترنت.  [حاول مرة أخرى]
+  GET /notice is refused: The server says no to GET /notice.  [حاول مرة أخرى]
+  GET /notice breaks down: لا يوجد اتصال بالإنترنت.  [حاول مرة أخرى]

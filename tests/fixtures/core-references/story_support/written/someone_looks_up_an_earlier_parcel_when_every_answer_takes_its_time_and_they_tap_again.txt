@@ -1,0 +1,8 @@
+opens the app, and waits
+  Parcels
+  (it is working)
+
+taps "12 Nile Street", and waits
+  [Back]
+  Earlier
+  (it is working)

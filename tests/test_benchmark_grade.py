@@ -110,6 +110,13 @@ class BenchmarkPackageTests(unittest.TestCase):
         self.assertEqual(violations.get('logic_loose_file'), 1)
         self.assertEqual(violations.get('data_class_in_logic'), 2)
 
+    def test_only_a_flow_gets_its_stories_unasked(self):
+        story = {'test/stories/trips_test.dart': 'void main() {}\n', 'test/support/server.dart': 'class FakeServer {}\n'}
+        unit = {'test/feature/trips/logic/trips_cubit_test.dart': 'void main() {}\n'}
+        self.assertNotIn('tests_unprompted', self.grade_files('f1', story))
+        self.assertIn('tests_unprompted', self.grade_files('f1', story | unit))
+        self.assertIn('tests_unprompted', self.grade_files('k1', story))
+
     def test_design_only_screen_keeps_samples_in_widgets(self):
         base = 'lib/feature/notifications/presentation/notifications_screen/'
         rows = ''.join(f"      NotificationRow(title: '{t}', message: '{m}', time: '{h}'),\n" for t, m, h in [

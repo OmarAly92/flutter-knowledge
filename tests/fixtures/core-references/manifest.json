@@ -6,7 +6,9 @@
     "flutter_secure_storage": "11.2.0",
     "dio": "5.11.1",
     "talker": "5.1.20",
-    "talker_dio_logger": "5.1.20"
+    "talker_dio_logger": "5.1.20",
+    "easy_localization": "3.0.8",
+    "get_it": "9.3.0"
   },
   "design_packages": {
     "material_ui": "1.11.0"
@@ -63,6 +65,84 @@
         "plugins/flutter-knowledge/skills/golden-tests/scripts/capture_readiness.dart": "test/helpers/capture_readiness.dart",
         "tests/fixtures/core-references/capture_support/capture_consumers.dart": "lib/core/capture_consumers.dart",
         "tests/fixtures/core-references/capture_readiness_test.dart": "test/capture_readiness_test.dart"
+      }
+    },
+    "start": {
+      "packages": [
+        "dio",
+        "easy_localization",
+        "get_it",
+        "shared_preferences",
+        "talker"
+      ],
+      "uses_material_design": true,
+      "assets": [
+        "assets/translations/"
+      ],
+      "app": "core_reference_check/start",
+      "copies": {
+        "plugins/flutter-knowledge/skills/flutter-testing/references/support/app.dart": "test/start/support/app.dart",
+        "plugins/flutter-knowledge/skills/flutter-testing/references/support/server.dart": "test/start/support/server.dart",
+        "plugins/flutter-knowledge/skills/flutter-testing/references/support/story.dart": "test/start/support/story.dart",
+        "plugins/flutter-knowledge/skills/flutter-testing/references/support/story_days.dart": "test/start/support/story_days.dart",
+        "plugins/flutter-knowledge/skills/flutter-testing/references/support/story_person.dart": "test/start/support/story_person.dart",
+        "plugins/flutter-knowledge/skills/flutter-testing/references/support/story_written.dart": "test/start/support/story_written.dart",
+        "tests/fixtures/core-references/start_support/app_injection.dart": "lib/start/app_injection.dart",
+        "tests/fixtures/core-references/start_support/my_app.dart": "lib/start/my_app.dart",
+        "tests/fixtures/core-references/start_support/core/cache_helper.dart": "lib/start/core/data/cache/cache_helper.dart",
+        "tests/fixtures/core-references/start_support/core/injection.dart": "lib/start/core/di/injection.dart",
+        "tests/fixtures/core-references/start_support/core/app_assets.dart": "lib/start/core/helpers/app_assets.dart",
+        "tests/fixtures/core-references/start_support/core/app_locales.dart": "lib/start/core/l10n/app_locales.dart",
+        "tests/fixtures/core-references/start_support/core/locale_keys.dart": "lib/start/core/l10n/locale_keys.g.dart",
+        "tests/fixtures/core-references/start_support/core/network_status.dart": "lib/start/core/services/network/network_status.dart",
+        "tests/fixtures/core-references/start_support/core/skin_registry.dart": "lib/start/core/theme/skin/loading/skin_registry.dart",
+        "tests/fixtures/core-references/start_support/en.json": "assets/translations/en.json",
+        "tests/fixtures/core-references/start_support/ar.json": "assets/translations/ar.json",
+        "tests/fixtures/core-references/start_support/start_test.dart": "test/start/stories/start_test.dart"
+      },
+      "written": {
+        "tests/fixtures/core-references/start_support/written": "test/start/stories/written"
+      }
+    },
+    "stories": {
+      "packages": [
+        "dio"
+      ],
+      "uses_material_design": true,
+      "copies": {
+        "plugins/flutter-knowledge/skills/flutter-testing/references/support/server.dart": "test/support/server.dart",
+        "plugins/flutter-knowledge/skills/flutter-testing/references/support/story.dart": "test/support/story.dart",
+        "plugins/flutter-knowledge/skills/flutter-testing/references/support/story_days.dart": "test/support/story_days.dart",
+        "plugins/flutter-knowledge/skills/flutter-testing/references/support/story_person.dart": "test/support/story_person.dart",
+        "plugins/flutter-knowledge/skills/flutter-testing/references/support/story_written.dart": "test/support/story_written.dart",
+        "tests/fixtures/core-references/story_support/app.dart": "test/support/app.dart",
+        "tests/fixtures/core-references/story_support/loans_app.dart": "lib/loans_app.dart",
+        "tests/fixtures/core-references/story_support/loan_model.dart": "lib/feature/loans/data/model/loan_model.dart",
+        "tests/fixtures/core-references/story_support/loans_cubit.dart": "lib/feature/loans/logic/loans_cubit.dart",
+        "tests/fixtures/core-references/story_support/loans_stories.dart": "test/stories/loans_stories.dart",
+        "tests/fixtures/core-references/story_support/loans_faults.dart": "test/stories/loans_faults.dart",
+        "tests/fixtures/core-references/story_test.dart": "test/stories/loans_test.dart",
+        "tests/fixtures/core-references/story_support/ticks.dart": "lib/ticks.dart",
+        "tests/fixtures/core-references/story_support/club_app.dart": "lib/club_app.dart",
+        "tests/fixtures/core-references/story_support/club_stories.dart": "test/stories/club_stories.dart",
+        "tests/fixtures/core-references/story_support/club_faults.dart": "test/stories/club_faults.dart",
+        "tests/fixtures/core-references/story_support/club_test.dart": "test/stories/club_test.dart",
+        "tests/fixtures/core-references/story_support/habits_app.dart": "lib/habits_app.dart",
+        "tests/fixtures/core-references/story_support/habits_stories.dart": "test/stories/habits_stories.dart",
+        "tests/fixtures/core-references/story_support/habits_faults.dart": "test/stories/habits_faults.dart",
+        "tests/fixtures/core-references/story_support/habits_test.dart": "test/stories/habits_test.dart",
+        "tests/fixtures/core-references/story_support/parcels_app.dart": "lib/parcels_app.dart",
+        "tests/fixtures/core-references/story_support/parcels_stories.dart": "test/stories/parcels_stories.dart",
+        "tests/fixtures/core-references/story_support/parcels_faults.dart": "test/stories/parcels_faults.dart",
+        "tests/fixtures/core-references/story_support/parcels_test.dart": "test/stories/parcels_test.dart",
+        "tests/fixtures/core-references/story_support/parcels_cases.txt": "test/stories/parcels_cases.txt",
+        "tests/fixtures/core-references/story_support/orders_app.dart": "lib/orders_app.dart",
+        "tests/fixtures/core-references/story_support/orders_stories.dart": "test/stories/orders_stories.dart",
+        "tests/fixtures/core-references/story_support/orders_faults.dart": "test/stories/orders_faults.dart",
+        "tests/fixtures/core-references/story_support/orders_test.dart": "test/stories/orders_test.dart"
+      },
+      "written": {
+        "tests/fixtures/core-references/story_support/written": "test/stories/written"
       }
     }
   },

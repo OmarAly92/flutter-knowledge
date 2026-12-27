@@ -1,0 +1,8 @@
+taps "Like", and the server does it, but its answer is lost
+  + You seem to be offline.
+
+taps "Follow", and the server does it, but its answer is lost
+  + You seem to be offline.
+
+taps the plus, and the server does it, but its answer is lost
+  + You seem to be offline.

@@ -1,0 +1,14 @@
+opens the app, and waits
+  as after it, but
+  - The hall is open again
+  - Bring water
+  + (it is working)
+
+taps "Book", and waits
+  - [Book]
+  + One moment…
+
+taps "Bookings", and waits
+  [Back]
+  My bookings
+  (it is working)

@@ -1,0 +1,4 @@
+opens the app
+  -> GET /notice
+  Hello Mona
+  Open until 10 pm

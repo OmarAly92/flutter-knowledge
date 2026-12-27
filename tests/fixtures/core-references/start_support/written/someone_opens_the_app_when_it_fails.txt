@@ -1,0 +1,4 @@
+opens the app
+  GET /notice loses its connection: You seem to be offline.  [Try again]
+  GET /notice is refused: The server says no to GET /notice.  [Try again]
+  GET /notice breaks down: You seem to be offline.  [Try again]

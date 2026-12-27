@@ -25,7 +25,9 @@ class FocusedCheckSelectionTests(unittest.TestCase):
             'flutter-init/scripts/empty_project.py': CHECKS.INIT,
             'flutter-init/package-catalog.json': CHECKS.INIT,
             'flutter-core/scripts/inspect_core.py': {'flutter_core'},
+            'flutter-review/scripts/affected_tests.py': {'flutter_review', 'stop_hook'},
             'flutter-review/scripts/checks.py': {'flutter_review', 'stop_hook'},
+            'flutter-testing/scripts/weak_tests.py': {'weak_tests'},
             'flutter-review/scripts/new_findings.py': {'flutter_review', 'stop_hook'},
             'flutter-app-theme/scripts/token_audit.py': {'token_audit', 'flutter_review', 'stop_hook'},
             'golden-tests/references/new-notes.md': {'harness_compatibility'},
@@ -164,6 +166,8 @@ class FocusedCheckSelectionTests(unittest.TestCase):
             CHECKS.SKILLS + 'golden-tests/scripts/capture_readiness.dart',
             'tests/fixtures/core-references/capture_readiness_test.dart',
             'tests/fixtures/core-references/capture_support/capture_consumers.dart',
+            CHECKS.SKILLS + 'flutter-testing/references/support/story.dart',
+            'tests/fixtures/core-references/story_support/written/someone_ticks_what_they_need.txt',
         ]
         for path in paths:
             with self.subTest(path=path):
@@ -172,6 +176,8 @@ class FocusedCheckSelectionTests(unittest.TestCase):
                 self.assertFalse(plan['browser'])
                 self.assertFalse(plan['fallback'])
                 self.assertIn('not compiled or exercised', plan['required_manual_checks'][0])
+        weak_tests = CHECKS.select([CHECKS.SKILLS + 'flutter-testing/scripts/weak_tests.py'])
+        self.assertIn('tests/check_core_references.py', weak_tests['required_manual_checks'][0])
         unknown = CHECKS.SKILLS + 'flutter-core/assets/reference-implementations/new_tool.py'
         self.assertEqual(set(CHECKS.select([unknown])['suites']), set(CHECKS.SUITES))
 

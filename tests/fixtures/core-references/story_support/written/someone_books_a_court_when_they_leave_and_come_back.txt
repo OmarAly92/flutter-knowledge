@@ -1,0 +1,18 @@
+Known, and still so
+  they go back while POST /courts/3/book is on its way, come again, and it is sent twice
+  they go back before POST /courts/3/book is refused, and nobody tells them
+  they go back while POST /courts/3/like is on its way, come again, and it is sent twice
+  they go back before POST /courts/3/like is refused, and nobody tells them
+
+taps "Bookings", and goes back
+  - Booked.
+
+taps "Court 3" again, after all they did there
+  as the first time: nothing is left of what they did there
+
+goes back before "Book", and taps "Court 3" again
+  as the first time, and this is forgotten
+  - (x) [Rules]
+
+then the answer to POST /courts/3/book comes
+  - Booked.

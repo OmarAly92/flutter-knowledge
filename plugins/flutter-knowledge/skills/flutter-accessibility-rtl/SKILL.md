@@ -29,6 +29,29 @@ extension LocaleContext on BuildContext {
 
 The helper imports Flutter widgets. If its existing localization import also exports `TextDirection`, hide that symbol from the localization import so these getters use Flutter's type.
 
+**A number in groups keeps its order in Arabic.** In an Arabic line the groups of a phone, card or account number change places: "010 1234 5678" shows as "5678 1234 010", also in a `Text` that holds nothing else. Put it between `\u2066` and `\u2069` where it becomes a text to show, for every language. What is copied, called or sent stays without them.
+
+**A number can be typed as ٠١٢.** An Arabic keyboard gives these digits. `digitsOnly` drops them without a word, and without it they reach the server. A field for numbers turns them into 0–9 while they are typed, by one formatter in `lib/core/helpers/` that comes before the others:
+
+```dart
+class WesternDigitsFormatter extends TextInputFormatter {
+  const WesternDigitsFormatter();
+
+  static final _digit = RegExp('[\u0660-\u0669\u06f0-\u06f9]');
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) => newValue.copyWith(
+    text: newValue.text.replaceAllMapped(
+      _digit,
+      (digit) => '${digit[0]!.codeUnitAt(0) & 0xf}',
+    ),
+  );
+}
+```
+
 Exercise real Arabic mixed with numbers, email and Latin names. Keep translation completeness and generated accessors under `add-translation`; semantics labels are user-facing text too.
 
 Respect the user's TextScaler. Do not globally disable or clamp scaling to rescue layout. Text-bearing controls must grow or scroll appropriately; do not fix clipping with smaller fonts or truncate essential errors, balances or actions. Invoke `flutter-responsive-layout` for constraint/overflow work.

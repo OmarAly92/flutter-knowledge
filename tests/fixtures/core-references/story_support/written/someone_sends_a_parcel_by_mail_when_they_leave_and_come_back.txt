@@ -1,0 +1,22 @@
+taps "Send another" again, after all they did there
+  as after taps "By mail"
+
+goes back before "Send it", and taps "Send another" again
+  as after taps "By mail"
+
+taps "Send another" again, while POST /parcels is on its way
+  as after taps "By mail", but
+  - Send it
+  + (it is working)
+
+then the answer to POST /parcels comes
+  as after taps "Send it"
+
+taps "Send it", goes back, and only then POST /parcels is refused
+  + The server says no to POST /parcels.
+
+taps "Send another" again, after POST /parcels was refused
+  as after taps "By mail"
+
+reads the refusal of POST /parcels, goes back, and taps "Send another" again
+  as after taps "By mail"

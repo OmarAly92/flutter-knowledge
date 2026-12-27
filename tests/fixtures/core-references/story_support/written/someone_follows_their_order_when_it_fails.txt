@@ -1,0 +1,9 @@
+opens the app
+  GET /order loses its connection: You seem to be offline.  [Try again]
+  GET /order is refused: The server says no to GET /order.  [Try again]
+  GET /order breaks down: You seem to be offline.  [Try again]
+
+taps "My profile"
+  GET /profile loses its connection: You seem to be offline.  [Try again]
+  GET /profile is refused: The server says no to GET /profile.  [Try again]
+  GET /profile breaks down: You seem to be offline.  [Try again]

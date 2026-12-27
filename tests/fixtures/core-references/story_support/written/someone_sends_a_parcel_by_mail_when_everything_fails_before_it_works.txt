@@ -1,0 +1,5 @@
+taps "Send it", and the server does it, but its answer is lost
+  + You seem to be offline.
+
+taps "Send it", and the answer to GET /parcel after it is lost
+  + This may be old

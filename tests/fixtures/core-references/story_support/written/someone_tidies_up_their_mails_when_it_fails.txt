@@ -1,0 +1,29 @@
+opens the app
+  GET /mails loses its connection: You seem to be offline.  [Try again]
+  GET /mails is refused: The server says no to GET /mails.  [Try again]
+  GET /mails breaks down: You seem to be offline.  [Try again]
+
+taps "Delete Rent"
+  DELETE /mails/Rent loses its connection: You seem to be offline.
+  DELETE /mails/Rent is refused: The server says no to DELETE /mails/*.
+  DELETE /mails/Rent breaks down: You seem to be offline.
+
+swipes "Invoice" away
+  DELETE /mails/Invoice loses its connection: You seem to be offline.
+  DELETE /mails/Invoice is refused: The server says no to DELETE /mails/*.
+  DELETE /mails/Invoice breaks down: You seem to be offline.
+
+taps "Delete"
+  DELETE /mails/Party loses its connection: [Party]  [Delete Party]  You seem to be offline.
+  DELETE /mails/Party is refused: [Party]  [Delete Party]  The server says no to DELETE /mails/*.
+  DELETE /mails/Party breaks down: [Party]  [Delete Party]  You seem to be offline.
+
+scrolls
+  GET /mails loses its connection: You seem to be offline.  [Try again]
+  GET /mails is refused: The server says no to GET /mails.  [Try again]
+  GET /mails breaks down: You seem to be offline.  [Try again]
+
+pulls down
+  GET /mails loses its connection: [Mail 1-1]  [Delete Mail 1-1]  [Mail 1-2]  …  You seem to be offline.
+  GET /mails is refused: [Mail 1-1]  [Delete Mail 1-1]  [Mail 1-2]  …  The server says no to GET /mails.
+  GET /mails breaks down: [Mail 1-1]  [Delete Mail 1-1]  [Mail 1-2]  …  You seem to be offline.

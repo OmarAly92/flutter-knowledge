@@ -1,0 +1,2 @@
+taps "Delete Rent", and the server does it, but its answer is lost
+  + You seem to be offline.

@@ -1,0 +1,43 @@
+opens the app
+  -> GET /parcel
+  Parcels
+  By bike
+  010 5556 6677
+  It costs EGP 45
+  At most 20 kg
+  [Send another]
+  [12 Nile Street | Arrived]
+  [7 Garden Road | Sent back]
+
+taps "Send another"
+  -> GET /parcel
+  (x) [By bike]
+  ( ) [By van]
+  ( ) [By mail]
+  [Their phone | <# >]
+  Send it
+
+taps "By mail"
+  ( ) [By bike]
+  ( ) [By van]
+  (x) [By mail]
+  [Their address or phone | <>]
+  Send it
+
+types "3 Palm Street"
+  - [Their address or phone | <>]
+  - Send it
+  + [Their address or phone | <3 Palm Street>]
+  + [Send it]
+
+taps "Send it"
+  -> POST /parcels {way: mail, to: 3 Palm Street}
+  -> GET /parcel
+  Parcels
+  By mail
+  3 Palm Street
+  It costs EGP 45
+  At most 20 kg
+  [Send another]
+  [12 Nile Street | Arrived]
+  [7 Garden Road | Sent back]

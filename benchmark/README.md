@@ -515,6 +515,32 @@ So with an open simulator the check costs no time: 8 of the 12 runs before wrote
 
 **What a run found.** One agent changed two words while the app was starting, read "Hot restarted the app" and still saw the old words. `flutter run` reads sources and assets once when it starts, and takes what changes until the app is up for known, so no reload brings it in. The tool now dates such files anew before its first load. The live check changes the code at that moment and fails without it. Two more cases were corrected after these runs: the first change made once the app is up is hot reloaded like any other, where it had restarted the app, and a build that resolved the packages itself counts as the last one too.
 
+### Stories instead of a test per class (2026-12-27)
+
+On request, `flutter-testing` used to write a test per class with mocks around it. Now it lives whole flows in the real app, against an imitated server and on seven kinds of day, and a flow gets these stories without being asked. Before the code it writes down everything that can happen in the flow. The question was whether fewer tests notice more of what a person would notice, and whether the app stays as good.
+
+A flow of five screens with an API: a balance, a sheet, a form, money on its way and its details. Sonnet 5.6 built it from HTML each time. For each finished build another agent, which knew nothing of the tests or of this work, read the app and wrote 36 faults that a person would notice sooner or later, each a small edit that compiles. A fault counts as noticed when a test that was green before fails.
+
+| Tests | Builds | Tests written | Faults noticed |
+|---|---|---|---|
+| A test per class, v2.12.0 | 2 | 217 | 40 of 72 (56 %) |
+| First stories, for the same two builds | 2 | 57 | 51 of 72 (71 %) |
+| Stories with more days | 3 new | 96 | 85 of 108 (79 %) |
+| Also the cases before the code, and what the days still left out | 2 new | 58 | 61 of 72 (85 %) |
+| Also what these two had shown the days to miss | 2 new | 66 | 67 of 72 (93 %) |
+
+Only the first two rows have the same builds and faults. The others show a direction: every row is a new build with new faults, and it is one flow and one model. A rename inside the code broke 13 of the 16 old test files and none of the new ones.
+
+**A count is only worth something for faults that nobody has read.** After the third row we read what two of its three builds had missed and taught the stories to live it. On these two they then noticed 63 of 72 instead of 57, on the third, whose misses stayed unread, 28 of 36 as before. So each row was counted once, before anybody read a miss.
+
+**What still slipped through.** Five of the last 72: a screen that is not drawn again when a request and the one after it both fail, digits that change places when they are typed one by one, a save button under the number pad, a refusal that stays while the number is corrected, and a withdrawal offered while another one is on its way. The stories live the first four since then, each with a planted fault of its own in the fixtures, and that is not in the count. The fifth needs a reply that holds both at once: the first run now names what no reply held together. Out of reach stays what an imitated server and no phone can show, such as a push message or how fast it feels.
+
+**What it costs.** A build of the fourth row took about a third more than with v2.12.0: $2.86 against $2.18, and 57 calls against 40. It was slower too: 18 and 20 minutes against 11 to 13. Other work kept the computer busy each time, but of the seven minutes more, three are the model's own, which a busy computer doesn't slow down. The last two needed 65 and 101 calls. Their price and time don't compare, because the computer slept for hours in the middle. The stories of a flow run for about 30 seconds, the first ones took 10.
+
+**What stayed the same.** No build broke a rule of the review or left a comment, and all are 0.02 to 1.4 % of the pixels away from the HTML, old and new. The grader marked one hardcoded value in the last four builds: a badge with a fixed size, whose colors come from the tokens. A script that uses each finished app as a person would, with the same 29 questions, found as much right as before: 27 and 28 of them with v2.12.0, 26 to 29 now. What fails most often is a choice made in the sheet that the screen below does not show.
+
+**What the builds got from it.** The stories showed real faults in finished apps that had looked right: the same wallet added twice by somebody who went back while it was sent, a refusal that reached nobody because its sheet was closed, a number whose parts change places in Arabic, digits of an Arabic keyboard that reach the server or are dropped, and an older list that removes what was just added. Each has its rule now, in the skill that owns it.
+
 ### Description discovery: scoped Codex comparison
 
 The pre-change working-tree catalog and shortened catalog were tested on the
@@ -639,7 +665,7 @@ python3 benchmark/skill_selection.py prepare --root . --out benchmark/out/select
 ```
 
 Freeze both source trees before preparing. Each output contains a catalog, body
-hashes and the same 48 requests in `prompt.txt`, without expected answers. Give
+hashes and the same 50 requests in `prompt.txt`, without expected answers. Give
 only that prompt to a fresh agent per repetition and save its JSON decisions.
 Use the same provider, model and reasoning settings for both variants, with five
 independent repetitions each; record those settings with the results. Do not load

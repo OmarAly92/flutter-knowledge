@@ -1,0 +1,22 @@
+opens the app
+  My garden
+  [Like]
+  12 likes
+  [Follow]
+  1 in the basket
+  [Add one]
+
+taps "Like"
+  -> POST /post/like
+  - 12 likes
+  + 13 likes
+
+taps "Follow"
+  -> POST /author/follow
+  - [Follow]
+  + [Following]
+
+taps the plus
+  -> PUT /basket {count: 2}
+  - 1 in the basket
+  + 2 in the basket

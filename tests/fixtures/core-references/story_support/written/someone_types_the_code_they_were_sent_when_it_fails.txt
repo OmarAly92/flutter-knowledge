@@ -1,0 +1,9 @@
+taps "Resend"
+  POST /code loses its connection: You seem to be offline.
+  POST /code is refused: The server says no to POST /code.
+  POST /code breaks down: You seem to be offline.
+
+types "1234"
+  POST /verify loses its connection: You seem to be offline.
+  POST /verify is refused: The server says no to POST /verify.
+  POST /verify breaks down: You seem to be offline.  [Resend]
