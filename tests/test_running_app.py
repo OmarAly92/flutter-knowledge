@@ -37,8 +37,10 @@ def load():
         return json.load(file)
 
 def save(state):
-    with open(os.path.join(folder, 'state.json'), 'w') as file:
+    path = os.path.join(folder, 'state.json')
+    with open(f'{path}.{os.getpid()}', 'w') as file:
         json.dump(state, file)
+    os.replace(file.name, path)
 
 def log(*call):
     with open(os.path.join(folder, 'calls.log'), 'a') as file:
@@ -222,6 +224,7 @@ else:
             return '\n'.join([f"Connection succeeded to {given['uri']}. Connected apps:", *lines, ''])
         if name in ('hot_reload', 'hot_restart'):
             log(name, given['appUri'])
+            time.sleep(0.002)
             refused = app.get(name) == 'refuse'
             if 'bundle' in app and loses_assets(app, refused) or refused:
                 save(state)
@@ -280,7 +283,9 @@ def load():
     return json.loads((folder / 'state.json').read_text())
 
 def save(state):
-    (folder / 'state.json').write_text(json.dumps(state))
+    next_state = folder / f'state.json.{os.getpid()}'
+    next_state.write_text(json.dumps(state))
+    next_state.replace(folder / 'state.json')
 
 def log(*call):
     with open(folder / 'calls.log', 'a') as file:
@@ -332,6 +337,8 @@ else:
     print('\n'.join(run.get('says', [])), flush=True)
     if run.get('fails') or (last and run.get('last build fails')):
         event('app.stop')
+        if run.get('fails'):
+            log('failed')
         sys.exit(1)
     if not last:
         bundle = Path('build/ios/iphonesimulator/Runner.app')
@@ -399,7 +406,9 @@ class RunningAppCase(unittest.TestCase):
             os.utime(path, (old, old))
 
     def save(self):
-        (self.fake / 'state.json').write_text(json.dumps(self.state))
+        next_state = self.fake / 'state.json.next'
+        next_state.write_text(json.dumps(self.state))
+        next_state.replace(self.fake / 'state.json')
 
     def update(self, **values):
         self.state = json.loads((self.fake / 'state.json').read_text())
@@ -1655,7 +1664,13 @@ class LaunchTests(RunningAppCase):
         error = "lib/main.dart:3:7: Error: Expected ';' after this."
         self.change(run={'fails': True, 'says': ['Launching lib/main.dart on iPhone Two in debug mode...', 'Failed to build iOS app', error, '** BUILD FAILED **']})
         reason = f'The app could not be started on iPhone Two:\n  {error}'
-        late = lambda: time.sleep(0.6)
+
+        def late():
+            deadline = time.time() + 5
+            while '"failed"' not in (self.fake / 'calls.log').read_text() and time.time() < deadline:
+                time.sleep(0.05)
+            time.sleep(0.3)
+
         self.assertEqual(self.drive(['run'], late, ['look'], ['look'])[1:], [reason, reason])
         self.assertEqual([call for call in self.runs() if call[0] == 'run'], [['run', 'SIM-2']] * 2)
 
@@ -1724,6 +1739,7 @@ class LaunchTests(RunningAppCase):
         self.assertIn('there is no device named "Galaxy". There are Pixel 9, Phone of the user, iPhone Two, iPhone One.', self.drive(['run -d Galaxy', 'look'])[0])
         shutil.move(self.project / 'ios', self.project / 'android')
         self.assertIn('Started the app on Pixel 9.', self.drive(['look'])[0])
+        self.runs()
         self.change(devices=[])
         self.assertIn('no simulator or emulator is free here. `flutter emulators` lists them', self.drive(['look'])[0])
         shutil.rmtree(self.project / 'android')
@@ -1768,6 +1784,7 @@ class LaunchTests(RunningAppCase):
         look = {'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': ['look']}}}
         errors = self.talk(look, late, ask)[1]['content'][0]['text']
         self.assertEqual(errors, f'Runtime errors since the last reload:\n- {line}')
+        self.runs()
         self.change(built={**self.state['built'], 'first frame': 'false'}, run={'then': uncaught}, daemons=[], apps={})
         self.assertEqual(self.drive(['look'])[0].splitlines()[1:], ['It shows no screen, so none of the steps was taken: `main()` stopped before `runApp`, or a splash still waits.', line])
 
