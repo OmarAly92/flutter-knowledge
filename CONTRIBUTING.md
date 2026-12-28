@@ -144,7 +144,8 @@ ignores.
 - `mcp/feedback.mjs` writes the tickets, from the `plugin_feedback` tool, from its script for
   harnesses without the server, and from the tools and hooks themselves. A tool that turns a
   call down throws a `Refusal`, which is only counted. Any other error counts as a bug of ours
-  and is written down with its frames. All text goes through `mcp/secrets.mjs` first. Sessions
+  and is written down with its frames. All text goes through `mcp/secrets.mjs` first, which
+  finds what was typed into the app by the shape of a step in `mcp/step-text.mjs`. Sessions
   only ever append to `feedback.jsonl`, since several write at once, and `feedback.md` is made
   from it anew each time.
 - `hooks/log-script-failure.mjs` knows a crash of our own scripts by the frames in
@@ -190,6 +191,46 @@ ignores.
   Dart files through `mcp/source-check.mjs`. Each tool answers in
   a few lines and is always in the agent's context, so add one only when it saves more
   than it costs.
+- The tools ask an app on this computer directly (`mcp/vm-line.mjs`) and any other through
+  Dart's server, which is several times slower. The list of the apps and a reload come
+  directly too, from the services that Dart's daemon and `flutter run` register. Code for the
+  app is compiled once and kept in it (`repeat` and `using` in `mcp/live-app.mjs`), since
+  compiling takes most of the time of a question. Dart runs such code also in the middle of a
+  frame, where no size or layer can be read, so the same file has it wait for the end of the
+  frame.
+- An answer waits for the analysis of the changed files only when it is due within two
+  seconds. Otherwise it says that the analysis still runs, and the next answer has it.
+- `mcp/open-project.mjs` holds what belongs to one project: its app, its analysis and its
+  tickets. A session that works in a worktree gives its folder to `drive_app` as `project`,
+  since nothing else says reliably which code is meant: agents also edit through the shell,
+  whose folder is set back after a command. The server keeps the projects of one session
+  apart, so that subagents in several worktrees don't replace each other's app, and the
+  hooks learn the folder from the record of the session in the temporary folder. An agent
+  whose shell command ran in another checkout is told once to give it, by
+  `hooks/guard-generated-dart.mjs`. While agents of one session use the apps of several
+  folders, a `drive_app` without `project` is turned down: nothing in a call says which agent
+  sent it.
+- A step is over when the app is at rest, which `mcp/app-rest.mjs` reads from the app itself:
+  no request, no call to the phone without an answer and no animation, except one that never
+  ends. Before a look no timer may be due within a second either. A fixed wait is either too
+  short or most of the time of a walk. It counts by the clock of the app: on a busy computer
+  an answer comes late, and by our own clock a search looked finished before it was sent. After
+  a restart it follows the requests from the time that clock showed before it, or a walk would
+  begin on the loading screen.
+- A touch goes to the element that the step chose, not to the place it had, and is sent in the
+  same moment as that place is read. The page moves with every frame while the keyboard opens,
+  and one tap in ten right after typing missed its button. A timer and a stream send it: when
+  the app throws at a touch that evaluated code sent itself, Flutter fails on the stack trace
+  and the error is lost.
+- A made-up reply needs a `dio` client to put it in, and many apps make theirs with the first
+  request. `mcp/app-fakes.mjs` refuses that one by its path, through `HttpOverrides`, which
+  `dio` reports like a lost connection. So `states` shows the app offline first, and a change
+  never reaches the server.
+- No step reaches a window of iOS, such as a permission question or the photo picker, and
+  Flutter doesn't know that one is open. When a call to the phone stays without an answer or
+  a step changed nothing, `mcp/phone-screen.mjs` compares the simulator with the picture that
+  the app draws of itself, leaving out what moves, such as a video. The walk ends there with
+  what the user would see.
 - When a reload or restart fails, Flutter still marks the new assets and fonts as sent,
   and the app never gets them. It fails on code that doesn't compile and on a bundled
   file that is gone. `mcp/live-app.mjs` therefore dates such assets anew, checks the code
@@ -210,17 +251,29 @@ ignores.
   such an app by the beginning of its build. `flutter run` reads the sources once when it
   starts and takes what changes until the app is up for known, so no later reload would bring
   it in. `mcp/live-app.mjs` dates those files anew before the first one and restarts the app.
-- `mcp/app-build.mjs` decides whether the last build still holds. Then `drive_app` opens it
-  with `--use-application-binary` and restarts the app with the current Dart code, which
-  takes about 10 seconds where Xcode takes 30 to 60 on a simulator that was closed. Anything
-  else in the app that is new, such as an asset, a package or native code, means a build. In
-  doubt it has to build: an old build shown as the current one would cost more than the wait.
+- `mcp/app-build.mjs` keeps the last five builds for the simulator in the temporary folder.
+  The contents of the files decide whether one still holds, not their dates, so a branch
+  switched there and back or a new worktree needs no build. Then `drive_app` opens it with
+  `--use-application-binary`, dates the changed assets anew and restarts the app with the
+  current code, which takes about 10 seconds where Xcode takes minutes for a large app. What
+  Flutter can't send to a running app means a build: native code, plugins, fonts, shaders,
+  the `flutter:` part of `pubspec.yaml`, the arguments and another Flutter. In doubt it has to
+  build: an old build shown as the current one would cost more than the wait. Files that the
+  build itself writes, such as `Podfile.lock`, may be as before it or as after it. A script of
+  the project that stamps a file in every build, such as a build number, costs one more build
+  the first time, and then that file no longer counts. Another shape of `build.json` needs
+  another number in the name of the folder.
+- `fresh` takes the app off the simulator and opens that build, since agents removed the app
+  themselves to see a first start and then waited minutes for the same build again. It takes
+  off only a copy that the tool installed, which it knows by the date of the installation: any
+  other may be the user's. iOS keeps the Keychain even then, so the answer says that a sign-in
+  can survive.
 - A simulator is busy for up to half a minute after it was opened, and the app waits as long
   to be installed. One that the tool opened therefore stays open for half an hour after the
   session. The process that closes it knows by the process of the simulator itself whether it
   is still the one that the tool opened, and leaves it alone when an app runs on it.
-- No test starts a simulator, so after a change to these four files call `drive_app` in a
-  project with an `ios` folder too.
+- No test starts a simulator, so after a change to these files, and to `mcp/phone-screen.mjs`,
+  call `drive_app` in a project with an `ios` folder too.
 - `tests/test_harness_compatibility.py` runs the hooks locally. It doesn't start
   the real harnesses.
 

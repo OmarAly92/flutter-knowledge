@@ -227,11 +227,11 @@ class StopHookTests(unittest.TestCase):
     def test_a_fault_of_a_hook_itself_is_written_down_and_stays_silent(self):
         plugin = Path(self.temp.name) / 'flutter-knowledge'
         shutil.copytree(PLUGIN, plugin, ignore=shutil.ignore_patterns('__pycache__'))
-        for name in ('dart-stop-check.mjs', 'app-state.mjs'):
+        for name, line in {'dart-stop-check.mjs': '  const files = await changedDartFiles(root);', 'app-state.mjs': "  if (!root) return '';"}.items():
             path = plugin / 'hooks' / name
             source = path.read_text()
-            self.assertEqual(source.count("  if (!root) return"), 1, name)
-            path.write_text(source.replace("  if (!root) return", "  if (root) null.crash;\n  if (!root) return"))
+            self.assertEqual(source.count(line), 1, name)
+            path.write_text(source.replace(line, f'  if (root) null.crash;\n{line}'))
             done = subprocess.run([NODE, str(path)], input=json.dumps({'cwd': str(self.project)}), cwd=self.project, env=self.env, capture_output=True, text=True, timeout=30)
             self.assertEqual((done.returncode, done.stdout, done.stderr), (0, '', ''), name)
         entries = [json.loads(line) for line in (self.project / '.flutter-knowledge/logs/feedback.jsonl').read_text().splitlines()]

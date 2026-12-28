@@ -9,8 +9,7 @@ const SEND_LIMIT = 30000;
 const EARLY = 'The app had not made its `dio` client yet, so this went out without what the app adds to it later, such as the sign-in.\n';
 
 export async function dioClients(live, app) {
-  const { libraries } = await live.ask(app, 'getIsolate');
-  const at = (address) => libraries.find(({ uri }) => uri === address)?.id;
+  const at = (address) => app.libraries.find(({ uri }) => uri === address)?.id;
   const library = (file) => at(`${LIBRARIES}${file}`);
   if (!library('dio.dart')) return null;
   const { classes } = await live.ask(app, 'getObject', { objectId: library('dio.dart') });
@@ -23,7 +22,7 @@ export async function dioClients(live, app) {
   return { library, locator: at(LOCATOR), clients: Object.fromEntries(instances.map(({ id }, index) => [`client${index}`, id])) };
 }
 
-async function registered(live, app, { library, locator }) {
+export async function registered(live, app, { library, locator }) {
   if (!locator) return {};
   const getIt = await live.run(app, 'GetIt.instance', { library: locator });
   const place = { library: library('dio.dart'), scope: { getIt: getIt.id } };

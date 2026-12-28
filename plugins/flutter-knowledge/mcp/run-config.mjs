@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { folderAbove, pathInside, readRecord } from './project.mjs';
+import { folderAbove, mainCheckout, pathInside, readRecord, readText } from './project.mjs';
 import { Refusal } from './refusal.mjs';
 
 const MAIN = 'lib/main.dart';
@@ -30,14 +30,6 @@ export function parseRun(text) {
   return wanted;
 }
 
-function read(...path) {
-  try {
-    return readFileSync(join(...path), 'utf8');
-  } catch {
-    return '';
-  }
-}
-
 function filesIn(...path) {
   try {
     return readdirSync(join(...path));
@@ -59,7 +51,7 @@ function targetArgs(root, file) {
 function ideaConfigs(root, folder) {
   const files = ['.idea/runConfigurations', '.run'].flatMap((place) => filesIn(folder, place).map((file) => join(place, file)));
   return ['.idea/workspace.xml', ...files.filter((file) => file.endsWith('.xml'))].flatMap((file) =>
-    [...read(folder, file).matchAll(/<configuration\b([^>]*\btype="FlutterRunConfigurationType"[^>]*)>([\s\S]*?)<\/configuration>/g)].flatMap(([, head, body]) => {
+    [...readText(folder, file).matchAll(/<configuration\b([^>]*\btype="FlutterRunConfigurationType"[^>]*)>([\s\S]*?)<\/configuration>/g)].flatMap(([, head, body]) => {
       const plain = (text = '') => text.replace(/&\w+;/g, (entity) => ENTITIES[entity] ?? entity);
       const option = (key) => plain(new RegExp(`<option name="${key}" value="([^"]*)"`).exec(body)?.[1]);
       const target = targetArgs(root, resolve(folder, option('filePath').replace('$PROJECT_DIR$', folder)));
@@ -70,7 +62,7 @@ function ideaConfigs(root, folder) {
 }
 
 function codeConfigs(root, folder) {
-  const text = read(folder, '.vscode/launch.json').replace(/^\s*\/\/.*$/gm, '').replace(/,(?=\s*[}\]])/g, '');
+  const text = readText(folder, '.vscode/launch.json').replace(/^\s*\/\/.*$/gm, '').replace(/,(?=\s*[}\]])/g, '');
   let listed = [];
   try {
     listed = JSON.parse(text).configurations ?? [];
@@ -90,7 +82,7 @@ export function runConfigs(root) {
 }
 
 function flavorsOf(root) {
-  const gradle = ['build.gradle.kts', 'build.gradle'].map((file) => read(root, 'android/app', file)).join('\n');
+  const gradle = ['build.gradle.kts', 'build.gradle'].map((file) => readText(root, 'android/app', file)).join('\n');
   const block = /^[ \t]*productFlavors\s*\{([\s\S]*)/m.exec(gradle)?.[1] ?? '';
   const flavors = [...block.matchAll(/^[ \t]*(?:(?:create|register)\("(\w+)"\)|(\w+))\s*\{/gm)].map(([, made, plain]) => made ?? plain);
   const end = flavors.findIndex((name) => /^(?:buildTypes|signingConfigs|dependencies|flutter)$/.test(name));
@@ -116,7 +108,7 @@ export function runArgs(root, { name, args }) {
     return [...found.args, ...args];
   }
   if (args.length > 0) return args;
-  const last = readRecord(root, 'launch').args;
+  const last = readRecord(root, 'launch').args ?? readRecord(mainCheckout(root), 'launch').args;
   if (last) return last;
   const ways = waysToRun(root);
   if (ways.length > 1) {

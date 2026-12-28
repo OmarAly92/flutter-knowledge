@@ -205,7 +205,7 @@ class PrivacyTests(FeedbackCase):
             'password: hunter2': 'hunter2', '{"passcode":"98 21"}': '98 21', "apiKey = 'abc-def'": 'abc-def', 'Authorization: Bearer abc.def-ghi123': 'abc.def', 'curl -H "Authorization: Basic dXNlcjpwYXNz"': 'dXNlcjpwYXNz',
             'access_token=a1b2c3d4e5f6g7h8i9': 'a1b2c3', 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc': 'eyJ', 'sk-' + 'a1' * 12: 'sk-', 'ghp_' + 'a1' * 15: 'ghp_', '"idToken": "short"': 'short', 'audit.py --token=abc --api-key k9': 'k9',
             'AKIAABCDEFGHIJKLMNOP': 'AKIA', 'https://omar:pa55@example.com/x': 'pa55', 'flutter run --dart-define=MAPS=xyz123 -d x': 'xyz123', 'write to sara.a+b@mail.example.com': 'sara', 'call +20 100 123 4567': '4567',
-            '{Authorization: Token 9944b09199c62bcf, accept: json}': '9944', 'Cookie: lang=ar; sessionid=38afes7a8cd9': '38af', 'SMTP_PASS=pa55 and DB_PASS=pa55': 'pa55', r'-d "{\"password\":\"pa55\"}"': 'pa55', 'curl -u sara:pa55 x': 'pa55',
+            '12|' + 'aB3' * 14: 'aB3', '`states POST /login: enter Password: pa55 then tap Save` failed': 'pa55', '{Authorization: Token 9944b09199c62bcf, accept: json}': '9944', 'Cookie: lang=ar; sessionid=38afes7a8cd9': '38af', 'SMTP_PASS=pa55 and DB_PASS=pa55': 'pa55', r'-d "{\"password\":\"pa55\"}"': 'pa55', 'curl -u sara:pa55 x': 'pa55',
             'https://example.com/reset?token=a1b2c3': 'a1b2', 'https://example.com/a.png?X-Amz-Signature=fe5f80f7': 'fe5f', 'https://a1b2c3d4@example.com/2': 'a1b2', 'x-auth-token: a1b2c3d4': 'a1b2', 'otpCode: 482913': '4829', 'phone 0100 123 4567': '4567',
             '<string name="maps_api_key">a1b2c3</string>': 'a1b2', 'card 4242 4242 4242 4242': '4242', '-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----': 'MIIE', 'cut off\n' + ('MIIEvQ' * 11 + '\n') * 3 + 'MIIE==': 'MIIE', f'{home}/work/other/x.dart': str(home), '/Users/sara/app/lib/x.dart': 'sara', 'file:///home/sara/app': 'sara', 'C:\\Users\\sara\\app': 'sara', str(self.app): str(self.app),
         }
@@ -227,14 +227,14 @@ class PrivacyTests(FeedbackCase):
     def test_what_was_typed_into_the_app_is_left_out_of_the_calls(self):
         self.js("const journal = new feedback.Journal(root, 'claude-code 2.1');"
                 "journal.add('hot_reload', {}, [{type: 'text', text: 'Reloaded.'}], 400);"
-                "journal.add('drive_app', {steps: ['tap Sign in', 'enter Name: Sara Ali', 'enter Password: hunter2', 'fake /login: 200 {\"token\": \"abc\"}'], details: {apiKey: 'k1'}}, [{type: 'image', data: 'AAAA'}, {type: 'text', text: 'Shows sara@example.com'}], 2500);"
+                "journal.add('drive_app', {steps: ['tap Sign in', 'enter Name: Sara Ali', 'enter Password: hunter2', 'states POST /login: enter Phone: 0100 then enter Code: 98 21, tap Sign in', 'fake /login: 200 {\"token\": \"abc\"}'], details: {apiKey: 'k1'}}, [{type: 'image', data: 'AAAA'}, {type: 'text', text: 'Shows 98 21 and sara@example.com'}], 2500);"
                 "journal.add('package_source', {package: 'dio'}, [{type: 'text', text: 'x'}], 100);"
                 "process.stdout.write(journal.ticket({kind: 'bug', part: 'drive_app', weight: 'high', title: 'Wrong field', happened: 'It typed into the field below.', better: 'The named one.'}))")
         entry, = self.entries()
         self.assertEqual([call['tool'] for call in entry['calls']], ['drive_app'])
-        self.assertEqual(json.loads(entry['calls'][0]['input']), {'steps': ['tap Sign in', 'enter Name: (8 characters)', 'enter Password: (7 characters)', 'fake /login: 200 {"token": (hidden)}'], 'details': {'apiKey': '(hidden)'}})
-        self.assertEqual((entry['calls'][0]['answer'], entry['calls'][0]['seconds'], entry['on']['harness']), ('Shows (e-mail)', 2.5, 'claude-code 2.1'))
-        self.assertIn('- **It answered:** Shows (e-mail)\n', self.page())
+        self.assertEqual(json.loads(entry['calls'][0]['input']), {'steps': ['tap Sign in', 'enter Name: (8 characters)', 'enter Password: (7 characters)', 'states POST /login: enter Phone: (4 characters) then enter Code: (5 characters), tap Sign in', 'fake /login: 200 {"token": (hidden)}'], 'details': {'apiKey': '(hidden)'}})
+        self.assertEqual((entry['calls'][0]['answer'], entry['calls'][0]['seconds'], entry['on']['harness']), ('Shows (typed) and (e-mail)', 2.5, 'claude-code 2.1'))
+        self.assertIn('- **It answered:** Shows (typed) and (e-mail)\n', self.page())
 
 
 class PlaceTests(FeedbackCase):

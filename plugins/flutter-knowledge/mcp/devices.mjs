@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { claim, flutterCall, readRecord, release, writeRecord } from './project.mjs';
+import { claim, flutterCall, readRecord, readText, release, writeRecord } from './project.mjs';
 import { Refusal } from './refusal.mjs';
 
 const TEST_DEVICE = { id: 'flutter-tester', name: 'Flutter test device' };
@@ -21,35 +21,63 @@ function output(command, args, options) {
 }
 
 function bundleIds(root) {
-  const file = join(root, 'ios/Runner.xcodeproj/project.pbxproj');
-  const project = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  const project = readText(root, 'ios/Runner.xcodeproj/project.pbxproj');
   return new Set([...project.matchAll(/PRODUCT_BUNDLE_IDENTIFIER = "?([\w.-]+)"?;/g)].map(([, id]) => id));
+}
+
+function namesAll(root, ids) {
+  const isOpen = /PRODUCT_BUNDLE_IDENTIFIER = "?[^;]*\$/.test(readText(root, 'ios/Runner.xcodeproj/project.pbxproj'));
+  return !isOpen && [...ids].some((id) => !/Tests$/.test(id));
+}
+
+function isOurs(folder, ids) {
+  try {
+    return readFileSync(join(folder, OWNER), 'latin1').match(/[\w-]+(?:\.[\w-]+)+/g)?.some((id) => ids.has(id)) === true;
+  } catch {
+    return false;
+  }
 }
 
 function installedAt(folder, ids) {
   try {
-    const owners = readdirSync(join(folder, INSTALLED)).map((name) => join(folder, INSTALLED, name, OWNER)).filter((file) => existsSync(file));
-    const ours = owners.filter((file) => readFileSync(file, 'latin1').match(/[\w-]+(?:\.[\w-]+)+/g)?.some((id) => ids.has(id)));
-    return Math.max(0, ...ours.map((file) => statSync(file).mtimeMs));
+    const ours = readdirSync(join(folder, INSTALLED)).map((name) => join(folder, INSTALLED, name)).filter((app) => isOurs(app, ids));
+    return Math.max(0, ...ours.map((app) => statSync(join(app, OWNER)).mtimeMs));
   } catch {
     return 0;
   }
 }
 
-async function simulators(ids) {
+const installKey = (id, ids) => [id, ...ids].join(' ');
+
+function isInstalledHere(id, ids, installed) {
+  return installed > 0 && readRecord(installKey(id, ids), 'installed').at === installed;
+}
+
+export function noteInstalled(root, { id, dataPath, ours }) {
+  const ids = bundleIds(root);
+  if (dataPath && ours) writeRecord(installKey(id, ids), { at: installedAt(dataPath, ids) }, 'installed');
+}
+
+async function simulators(root, ids) {
   const listed = await output('xcrun', ['simctl', 'list', 'devices', 'available', '--json']);
   if (!listed) return [];
+  const isSure = namesAll(root, ids);
   return Object.values(JSON.parse(listed).devices)
     .flat()
-    .map(({ udid, name, state, dataPath, deviceTypeIdentifier }) => ({
-      id: udid,
-      name,
-      platform: 'ios',
-      simulator: true,
-      phone: /iPhone/.test(deviceTypeIdentifier),
-      open: state === 'Booted',
-      installed: installedAt(dataPath, ids),
-    }))
+    .map(({ udid, name, state, dataPath, deviceTypeIdentifier }) => {
+      const installed = installedAt(dataPath, ids);
+      return {
+        id: udid,
+        name,
+        platform: 'ios',
+        simulator: true,
+        phone: /iPhone/.test(deviceTypeIdentifier),
+        open: state === 'Booted',
+        dataPath,
+        installed,
+        ours: isInstalledHere(udid, ids, installed) || (isSure && installed === 0),
+      };
+    })
     .sort((one, other) => (other.installed > 0) - (one.installed > 0) || other.open - one.open || other.installed - one.installed);
 }
 
@@ -64,8 +92,8 @@ export async function isOpenedHere(id) {
 }
 
 async function appsOn(id) {
-  const listed = await output('xcrun', ['simctl', 'spawn', id, 'launchctl', 'list']);
-  return [...listed.matchAll(/UIKitApplication:([\w.-]+)\[/g)].map(([, app]) => app).filter((app) => !app.startsWith('com.apple.'));
+  const running = await output('ps', ['-Ao', 'command=']);
+  return [...running.matchAll(new RegExp(`(/\\S.*/Devices/${id}/data/${INSTALLED}/[^/\\n]+)/[^/\\n]+\\.app/[^/\\s]+(?=\\s|$)`, 'g'))].map(([, app]) => app);
 }
 
 async function someoneRunsFlutter() {
@@ -74,7 +102,7 @@ async function someoneRunsFlutter() {
 
 async function isInUse({ id, open }, ids) {
   const apps = open ? await appsOn(id) : [];
-  return apps.some((app) => !ids.has(app)) || (apps.length > 0 && (await someoneRunsFlutter()));
+  return apps.some((app) => !isOurs(app, ids)) || (apps.length > 0 && (await someoneRunsFlutter()));
 }
 
 async function flutterDevices(root, ...flags) {
@@ -111,21 +139,28 @@ function reserved(device) {
   throw new Refusal(`another session runs its app on ${device.name}. Without \`-d\` the app opens on a free simulator.`);
 }
 
-export async function pickDevice(root, wanted, last) {
+export async function runsHere(root, { id, simulator }) {
   const ids = bundleIds(root);
-  const known = await simulators(ids);
+  return simulator === true && (await appsOn(id)).some((app) => isOurs(app, ids));
+}
+
+export async function pickDevice(root, wanted, { last, isHeld, fresh }) {
+  const ids = bundleIds(root);
+  const known = await simulators(root, ids);
   if (wanted) return reserved(await named(root, wanted, known));
+  const isFree = (device) => !(fresh && !device.ours) && !isHeld(device.id) && claimed(device);
   const again = last && (await named(root, last, known).catch(() => null));
-  if (again && claimed(again)) return again;
+  if (again && isFree(again)) return again;
   const phones = existsSync(join(root, 'ios')) ? known.filter(({ phone, name, installed }) => phone && (installed > 0 || name.startsWith('iPhone'))) : [];
   for (const phone of phones.filter(({ installed, open }) => installed > 0 || open)) {
-    if (!(await isInUse(phone, ids)) && claimed(phone)) return phone;
+    if (!(await isInUse(phone, ids)) && isFree(phone)) return phone;
   }
   const attached = existsSync(join(root, 'android')) ? await flutterDevices(root, '--device-connection', 'attached') : [];
   const emulators = attached.filter(({ emulator, platform }) => emulator && platform === 'android');
-  const found = [...emulators, ...phones.filter(({ open }) => !open)].find(claimed);
+  const found = [...emulators, ...phones.filter(({ open }) => !open)].find(isFree);
   if (found) return found;
   if (!['ios', 'android'].some((folder) => existsSync(join(root, folder)))) throw new Refusal('this project has no `ios` or `android` folder, so there is no app to run on a phone.');
+  if (fresh) throw new Refusal('`fresh` deletes what the app keeps, and on each free device the app may be the user\'s, with their data. `run -d <device>` as the step before `fresh` says that it may go there.');
   throw new Refusal('no simulator or emulator is free here. `flutter emulators` lists them, and `flutter emulators --launch <id>` opens one; then send the same steps again.');
 }
 
@@ -135,6 +170,18 @@ export async function openDevice({ id, open }) {
   await output('xcrun', ['simctl', 'bootstatus', id], { timeout: OPEN_LIMIT });
   const boot = await bootOf(id);
   if (boot) writeRecord(id, { boot }, 'opened');
+}
+
+export async function removeApp(root, { id }, args, app) {
+  const bundle = app && (await output('plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(app, 'Info.plist')])).trim();
+  const flavor = args.join(' ').match(/--flavor[= ](\S+)/)?.[1];
+  const uninstall = bundle ? ['xcrun', ['simctl', 'uninstall', id, bundle]] : flutterCall(root, ['install', '--uninstall-only', '--debug', ...(flavor ? ['--flavor', flavor] : []), '-d', id]);
+  return new Promise((done, refuse) => {
+    execFile(uninstall[0], uninstall[1], { timeout: 120000, ...uninstall[2] }, (error, _, said) => {
+      if (error || /uninstall.* (?:failed|error)/i.test(said)) refuse(new Error(`The app could not be taken off the phone, so \`fresh\` has not run:\n  ${(said || error.message).trim().split('\n').slice(-3).join('\n  ')}`));
+      else done();
+    });
+  });
 }
 
 export function leaveDevice(id) {

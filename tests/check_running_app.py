@@ -18,10 +18,12 @@ from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SERVER = ROOT / 'plugins/flutter-knowledge/mcp/server.mjs'
+MCP = ROOT / 'plugins/flutter-knowledge/mcp'
+SERVER = MCP / 'server.mjs'
 STATE_HOOK = ROOT / 'plugins/flutter-knowledge/hooks/app-state.mjs'
 START_LIMIT = 240
 READS_SOURCES = 5
+LONGEST_OF_THE_APP = 20000
 
 
 class Backend(BaseHTTPRequestHandler):
@@ -54,8 +56,8 @@ class Backend(BaseHTTPRequestHandler):
 
 
 class Tools:
-    def __init__(self, project, env):
-        self.process = subprocess.Popen(['node', str(SERVER)], cwd=project, env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    def __init__(self, project, env, *options):
+        self.process = subprocess.Popen(['node', *options, str(SERVER)], cwd=project, env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.count = 0
 
     def ask(self, name, **arguments):
@@ -96,11 +98,16 @@ def children(pid):
     return found + [deeper for child in found for deeper in children(child)]
 
 
-def freeze(check, steps):
+def through_dart(check, project, env):
+    direct, check.tools = check.tools, Tools(project, env, '--no-experimental-websocket')
+    check('drives the app through the Dart server where Node has no line of its own', 'drive_app', 'After `tap Add trip`', 'has "Giza"', '- "Trips"', steps=['tap Add trip', 'look', 'enter Name: Giza', 'look', 'back'])
+    source = project / 'lib/counter.dart'
+    source.write_text(source.read_text().replace("'Total $count'", "'Whole $count'"))
+    check('loads a change through it', 'drive_app', 'Hot reloaded the app. No runtime errors.', '"Whole 0"')
     stuck = children(check.tools.process.pid)
     for pid in stuck:
         os.kill(pid, signal.SIGSTOP)
-    steps('starts the Dart server again when it stops answering', expect=('"Trip 1"',))
+    check('starts the Dart server again when it stops answering', 'drive_app', '"Trip 1"')
     for pid in stuck:
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGCONT)
@@ -108,6 +115,8 @@ def freeze(check, steps):
     while (left := subprocess.run(['ps', '-o', 'pid=', '-p', ','.join(map(str, stuck))], capture_output=True, text=True).stdout.split()) and time.monotonic() < limit:
         time.sleep(0.2)
     check.that('leaves none of the old one behind', stuck and not left, f'{stuck}, left: {left}')
+    check.tools.close()
+    check.tools = direct
 
 
 def drive(check, project):
@@ -137,10 +146,11 @@ def drive(check, project):
     steps('types by label and by the text above', 'enter Name: Cairo $1 "x" رحلة', 'enter Phone: 0100', 'submit', expect=('has "Cairo $1 "x" رحلة"', 'has "0100"'))
     steps('reports an exception from a field', 'enter Phone: !', expect=('It now reports:', 'Not a phone number (lib/main.dart:'))
     steps('submits the focused field', 'enter name: Giza', 'submit', expect=('"Saved Giza"',))
-    steps('leaves a hidden field to the user', 'enter Password: x', expect=('it is for the user to fill in',))
+    steps('fills a field that hides what is typed', 'enter Password: Trip-2026', expect=('field "Password", 9 hidden characters',), absent=('Trip-2026"',))
     steps('taps a link inside a text', 'tap terms', expect=('"Terms opened"', '`tap terms` used "By saving'))
     steps('turns a switch', 'tap Notify me', expect=('- switch "Notify me", on',), absent=('- "Notify me"',))
     steps('explains an unknown step', 'press Save', expect=('it is not a step this tool knows', '`tap <text>`'))
+    profile(steps)
     steps('waits for an answer', 'back', 'tap Requests', 'tap Load', expect=('"Status 200', 'Requests sent meanwhile:', '/trips?page=1&api_key=(hidden) 200,'), absent=('query-secret',))
     steps('does not wait for a spinner for ever', 'back', 'tap Spinner', expect=('"Please wait"',))
     steps('sends the sign-in', 'back', 'tap Requests', 'tap Sign in', expect=('/login 422,',))
@@ -173,7 +183,47 @@ def drive(check, project):
     steps('restarts by itself for a change that needs it', expect=('so this restarted the app. No runtime errors.\nOn the screen now:\n- "Trips"\n', '"Total 0"'))
     check('sends a request with the client that is only registered', 'http_requests', '/mine 200, ', 'Received: {"data":[{"id":1,"stops":[1,2]}', send='/mine')
     fit(check, steps)
-    freeze(check, steps)
+    first_change(check, project, steps)
+    left = [rest for rest in timers(project) if rest > LONGEST_OF_THE_APP]
+    check.that('leaves no timer of its own in the app', not left, left)
+
+
+def first_change(check, project, steps):
+    main, sent = project / 'lib/main.dart', [*Backend.changed]
+    main.write_text(main.read_text().replace('  GetIt.instance.registerLazySingleton(() => api);\n', ''))
+    check('restarts an app that registers no client', 'hot_restart', 'Hot restarted the app.')
+    book = '`POST /mine/*/book`'
+    steps('shows the states of a change before the app has a client', 'states POST /mine/*/book: tap Mine then tap Book', 'tap Again', expect=(
+        f'{book}, offline:\n- icon "Back", button\n- "My trips"\n- "2 trips"\n- "Not booked"\n', '- "connectionError"\n', f'{book}, loading', '"Booking"', f'{book}, failed with a 500', '"badResponse"',
+        '/mine/7/book: loading, 500 without a body\n', '/mine?page=1 200,'))
+    check.that('sends none of it to the server', Backend.changed == sent, Backend.changed)
+    steps('leaves that screen', 'back', expect=('- "Trips"\n',))
+
+
+def timers(project):
+    code = f'''
+        const {{ LiveApp }} = await import('{(MCP / 'live-app.mjs').as_uri()}');
+        const {{ EXACT_LOOK, PARTS, readScreen }} = await import('{(MCP / 'app-screen.mjs').as_uri()}');
+        const live = new LiveApp('{project}');
+        const [app] = await live.find();
+        console.log(JSON.stringify(readScreen(await live.repeat(app, EXACT_LOOK, {{ made: PARTS }})).due));
+        live.close();
+    '''
+    done = subprocess.run(['node', '--input-type=module', '-e', code], cwd=project, text=True, capture_output=True, timeout=60)
+    return json.loads(done.stdout or '[null]')
+
+
+def profile(steps):
+    steps('names a field by what stands in it or by its number', 'back', 'tap Profile', expect=('- field "DD", empty\n- field "MM", empty\n- field #3, empty\n- "Not sent"\n', '- native "Home", selected\n- native "Account"\n'))
+    steps('fills a whole form and submits it once', 'enter DD: 15', 'enter MM: 06', 'enter #3: Mona', 'tap Send', expect=('- field "DD", has "15"\n- field "MM", has "06"\n- field #3, has "Mona"', '- "Sent with 1"\n'))
+    steps('waits for what a timer brings', 'tap Send later', 'look', expect=('- "Sent later"\n',))
+    steps('leaves a field under a sheet alone', 'tap Add a driver', 'enter MM: 7', expect=('Step 2, `enter MM: 7`: a sheet, dialog or menu is open over that field. The field there is "Driver".',))
+    steps('counts the fields that nothing lies over', 'enter #1: Omar', 'look', 'back', expect=('- field "Driver", has "Omar"', '- field "MM", has "06"\n- field #3, has "Mona"'))
+    steps('goes on with a form below the screen', 'tap My car', 'enter Seats: 3', 'enter Plate number: 77', 'look', 'enter Brand: Kia',
+          expect=('- field after "Seats", has "3"', '- field "Red", empty\n- "Plate number"\n- field "ABC 123", has "77"', '- field after "Brand", has "Kia"'))
+    steps('goes back to where the form began', 'back', expect=('- field #3, has "Mona"',))
+    steps('taps a bar that the phone draws', 'tap Account', expect=('The phone draws "Account", not Flutter, so this called what its widget does for a tap.', '- native "Home"\n- native "Account", selected\n', '- error widget "Bad state: No picture was chosen"', 'No picture was chosen (lib/profile.dart:'))
+    steps('says that only once', 'tap Home', expect=('- native "Home", selected\n',), absent=('The phone draws', 'error widget'))
 
 
 def new_assets(check, project, source, steps):
@@ -283,7 +333,7 @@ def states(check, steps):
         return [f'{titles[0]}:{shown(states[0])}', *changes]
 
     loading, empty, offline = 'progress indicator at 40,74', '"No trips yet"', '"Failed: connectionError"'
-    steps('says that there is no client to answer for yet', 'back', 'fake /mine: 500', expect=('Step 2, `fake /mine: 500`: the app has made no `dio` client yet.',))
+    steps('answers the first request that the app sends', 'back', 'fake /mine: 500', 'tap Mine', 'look', 'back', expect=('"Failed: badResponse"', '- "Trips"\n'), absent=('answered nothing',))
     parts = [('`/mine`, loading', loading), ('`/mine`, empty', empty), ('`/mine`, failed with a 500', '"Failed: badResponse"'), ('`/mine`, offline', offline), ('`/mine`, without a fake', '"2 trips"')]
     answer = steps('shows a screen in every state with one step', 'states /mine: tap Mine', picture=True,
                    expect=[*follow(parts), '/mine?page=1: loading, its list emptied, 500 without a body, offline\n', '/mine?page=1 200,'])
@@ -292,7 +342,7 @@ def states(check, steps):
     steps('opens it once more for each state', 'back', expect=('- "Trips"\n', '"Mine", button'))
     steps('starts the app again for each state', 'states /mine: reopen then tap Mine', expect=follow(parts))
     steps('shows the states of a change', 'states POST /mine/*/book: tap Book', expect=(f'`POST /mine/*/book`, loading:{shown(parts[-1][1], "Booking")}', f'`POST /mine/*/book`, failed with a 500:{shown(parts[-1][1], "Not booked", "badResponse")}', '- new: "connectionError"\n- gone: "badResponse"', '/mine/7/book: loading, 500 without a body, offline\n'))
-    steps('says when the screen keeps what it loaded', 'states /mine: tap My trips', expect=('Step 1, `states /mine: tap My trips`: the app sent no request that matches `/mine` after `tap My trips`.', 'Try `states /mine: reopen then tap My trips`.'))
+    steps('says when the screen keeps what it loaded', 'states /mine: tap My trips', expect=('Step 1, `states /mine: tap My trips`: the app sent no request that matches `/mine` after `tap My trips`.', 'Try `states /mine: reopen then tap My trips`, with the steps that lead here after `reopen`.'))
     steps('starts afresh', 'back', 'tap Mine', expect=(shown(parts[-1][1]),))
     parts = [('After `fake /mine: loading`, `tap Again`', loading), ('After `fake /mine: empty`', empty), ('After `fake /mine: 500 {"message": "Down"}`, `tap Again`', '"Failed: Down"')]
     steps('answers with one reply after the other', 'fake /mine: loading', 'tap Again', 'fake /mine: empty', 'fake /mine: 500 {"message": "Down"}', 'tap Again', expect=follow(parts))
@@ -358,7 +408,7 @@ def launch(check, project, env):
     check.that('closes the app with the session', not left, left)
     check.tools = Tools(project, env)
     main.write_text(code.replace('  WidgetsFlutterBinding.ensureInitialized();', '  WidgetsFlutterBinding.ensureInitialized()'))
-    check('names the error of a build', 'drive_app', 'The app could not be started on Flutter test device', "lib/main.dart:22:43: Error: Expected ';' after this.", steps=['run -d flutter-tester', 'look'])
+    check('names the error of a build', 'drive_app', 'The app could not be started on Flutter test device', "lib/main.dart:23:43: Error: Expected ';' after this.", steps=['run -d flutter-tester', 'look'])
     main.write_text(code)
 
 
@@ -384,6 +434,7 @@ def main():
                 app = start(project, env, Path(folder) / 'run.log')
                 try:
                     drive(check, project)
+                    through_dart(check, project, env)
                 finally:
                     check.that('the app ran to the end', app.poll() is None, (Path(folder) / 'run.log').read_text()[-3000:])
                     if app.poll() is None:

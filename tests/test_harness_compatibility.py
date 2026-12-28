@@ -258,14 +258,18 @@ class HarnessRuntimeTests(unittest.TestCase):
     def test_a_subagent_gets_the_tools_and_the_name_of_the_map(self):
         manifests = {'${CLAUDE_PLUGIN_ROOT}': PLUGIN / 'hooks/hooks.json', '${PLUGIN_ROOT}': PLUGIN / '.codex-plugin/plugin.json'}
         tools = re.search(r'^## Tools first\n.*?(?=^## )', map_body(), re.MULTILINE | re.DOTALL)[0].strip()
+        tree = self.root.resolve() / 'tree'
+        (tree / 'lib').mkdir(parents=True)
+        (tree / 'pubspec.yaml').write_text('name: app\ndependencies:\n  flutter:\n    sdk: flutter\n')
+        (tree / 'lib/main.dart').write_text('')
         for folder, manifest in manifests.items():
             with self.subTest(manifest=manifest.name):
                 group, = read_json(manifest)['hooks']['SubagentStart']
                 hook, = group['hooks']
                 self.assertIn(folder, hook['command'])
 
-                def told(cwd, **more):
-                    return self.run_session_hook(hook['command'], json.dumps({'cwd': str(cwd), **more}), self.plain, event='SubagentStart')
+                def told(cwd, env=None, **more):
+                    return self.run_session_hook(hook['command'], json.dumps({'cwd': str(cwd), **more}), self.plain, env=env, event='SubagentStart')
 
                 text = told(self.nested, agent_type='general-purpose')
                 self.assertIn('`flutter-knowledge` skill', text)
@@ -273,6 +277,8 @@ class HarnessRuntimeTests(unittest.TestCase):
                 self.assertLess(len(before + tools), 4000)
                 self.assertIn('\n- compatibility_fixture\n', project)
                 self.assertIsNone(told(self.nested, agent_type='web-fetch'))
+                self.assertNotIn('"project"', text)
+                self.assertIn(f'give `drive_app` `"project": "{tree}"`', told(tree, env={'CLAUDE_PROJECT_DIR': str(self.nested)}, agent_type='general-purpose'))
                 self.assertIsNone(told(self.plain, agent_type='general-purpose'))
 
     def write(self, files):

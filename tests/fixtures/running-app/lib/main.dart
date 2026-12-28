@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'counter.dart';
 import 'mine.dart';
+import 'profile.dart';
 import 'stops.dart';
 import 'tight.dart';
 
@@ -115,6 +116,10 @@ class HomeScreen extends StatelessWidget {
               TextButton(
                 onPressed: () => open(context, const TightScreen(easy: easy)),
                 child: const Text('Tight'),
+              ),
+              TextButton(
+                onPressed: () => open(context, const ProfileScreen()),
+                child: const Text('Profile'),
               ),
               TextButton(
                 onPressed: () => throw StateError('No trip is selected'),

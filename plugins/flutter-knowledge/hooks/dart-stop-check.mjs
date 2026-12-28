@@ -5,7 +5,7 @@ import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { logBug, logRules } from '../mcp/feedback.mjs';
-import { changedAfter, dartCommand, projectRoot, readRecord, writeRecord } from '../mcp/project.mjs';
+import { changedAfter, dartCommand, projectRoot, readRecord, sessionProject, writeRecord } from '../mcp/project.mjs';
 import { analysisFindings, conventionFindings, isAuthored, notToldYet, run } from '../mcp/source-check.mjs';
 
 const SOURCE_DIRS = ['lib', 'test', 'integration_test', 'test_driver'];
@@ -16,7 +16,7 @@ const TIME_LIMIT = 110000;
 const RELOAD_LIMIT = 40000;
 const NAME = 'dart-stop-check';
 
-let root = null;
+let roots = [];
 
 function readInput() {
   try {
@@ -154,21 +154,27 @@ async function appSections(root) {
   }
 }
 
+async function checked(root, { stop_hook_active: again, session_id: session }) {
+  const files = await changedDartFiles(root);
+  if (files.length > 0) await run(dartCommand(root), ['format', ...files], root, within(30000));
+  const source = files.length === 0 || again === true ? { compiles: true, sections: [] } : await sourceSections(root, files, session);
+  const app = source.compiles ? await appSections(root) : { sections: [] };
+  const sections = [...source.sections, ...app.sections];
+  return { notice: app.notice, sections: sections.length > 0 && roots.length > 1 ? [`In \`${root}\`:`, ...sections] : sections };
+}
+
 async function main() {
   if (process.env.FLUTTER_KNOWLEDGE_STOP_HOOK === '0') return;
   const input = readInput();
-  root = projectRoot(input.cwd || process.cwd());
-  if (!root) return;
-  const files = await changedDartFiles(root);
-  if (files.length > 0) await run(dartCommand(root), ['format', ...files], root, within(30000));
-  const again = input.stop_hook_active === true;
-  const source = files.length === 0 || again ? { compiles: true, sections: [] } : await sourceSections(root, files, input.session_id);
-  const app = source.compiles ? await appSections(root) : { sections: [] };
-  const reason = [...source.sections, ...app.sections].join('\n\n');
-  const output = { ...(app.notice && { systemMessage: app.notice }), ...(reason && { decision: 'block', reason }) };
+  const isShared = input.background_tasks?.some(({ type, status }) => type === 'subagent' && status === 'running');
+  roots = [...new Set([projectRoot(input.cwd || process.cwd()), !isShared && sessionProject(input.session_id)].filter(Boolean))];
+  const found = await Promise.all(roots.map((root) => checked(root, input)));
+  const notice = found.map((one) => one.notice).filter(Boolean).join(' ');
+  const reason = found.flatMap(({ sections }) => sections).join('\n\n');
+  const output = { ...(notice && { systemMessage: notice }), ...(reason && { decision: 'block', reason }) };
   if (Object.keys(output).length > 0) process.stdout.write(JSON.stringify(output));
 }
 
 main()
-  .catch((error) => logBug(root, NAME, error))
+  .catch((error) => logBug(roots[0], NAME, error))
   .catch(() => {});

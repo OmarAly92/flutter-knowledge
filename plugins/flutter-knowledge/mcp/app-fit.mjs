@@ -67,6 +67,11 @@ const PLAIN = {
   load: 'owner.load(locale); final loaded = Future<void>.value();',
 };
 
+const LATER = `(void Function() stop) {
+  final limit = Timer(const Duration(minutes: 1), stop);
+  return limit.cancel;
+}`;
+
 const languages = ({ state, owner, load }) => `() {
   ${FIND}
   final app = find((element) => element.widget is WidgetsApp);
@@ -80,23 +85,24 @@ const languages = ({ state, owner, load }) => `() {
   final shown = [...others.where(leftwards), ...others.where((locale) => !leftwards(locale))].take(${MAX_LANGUAGES}).toList();
   var busy = false;
   var done = false;
+  dynamic cancel;
   void speak(Locale locale) {
     busy = true;
     ${load}
     loaded.then((_) => Future<void>.delayed(const Duration(milliseconds: 100))).whenComplete(binding.reassembleApplication).whenComplete(() => busy = false);
   }
   void stop() {
+    cancel?.call();
     if (!done && element.mounted && owner.locale != own) speak(own);
     done = true;
   }
-  Future<void>.delayed(const Duration(minutes: 1), stop);
+  if (shown.isNotEmpty) cancel = later(stop);
   return <String, Object>{'names': shown.join(','), 'speak': (int index) => speak(shown[index]), 'busy': () => busy, 'stop': stop};
 }()`;
 
 export class AppFit {
   #live;
   #app;
-  #libraries;
   #undos = [];
 
   constructor(live, app) {
@@ -143,20 +149,20 @@ export class AppFit {
   }
 
   async #mediaOf(phone) {
-    const { id } = await this.#live.run(this.#app, media(phone), { library: await this.#library(MEDIA_QUERY) });
+    const { id } = await this.#live.run(this.#app, media(phone), { library: this.#library(MEDIA_QUERY) });
     return id;
   }
 
-  async #library(file) {
-    this.#libraries ??= (await this.#live.ask(this.#app, 'getIsolate')).libraries;
-    return this.#libraries.find(({ uri }) => uri === file)?.id;
+  #library(file) {
+    return this.#app.libraries.find(({ uri }) => uri === file)?.id;
   }
 
   async #languages() {
     for (const kind of [EASY, PLAIN]) {
-      const library = await this.#library(kind.library);
+      const library = this.#library(kind.library);
       if (!library) continue;
-      const { id } = await this.#live.run(this.#app, languages(kind), { library });
+      const { id: later } = await this.#live.run(this.#app, LATER);
+      const { id } = await this.#live.run(this.#app, languages(kind), { library, scope: { later } });
       const names = await this.#do(id, `return state['names']`);
       if (names) return { id, names: names.split(',') };
     }

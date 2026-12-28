@@ -127,6 +127,25 @@ class GeneratedGuardTests(unittest.TestCase):
             with self.subTest(payload=payload):
                 self.assertIsNone(self.run_guard(payload))
 
+    def test_a_command_in_another_checkout_names_it_for_the_tools_once(self):
+        top = Path(self.temp.name).resolve()
+        for folder in ('app', 'other', 'app/packages/own'):
+            (top / folder / 'lib').mkdir(parents=True, exist_ok=True)
+            (top / folder / 'pubspec.yaml').write_text('name: app\ndependencies:\n  flutter:\n    sdk: flutter\n')
+        for folder in ('app', 'other'):
+            (top / folder / 'lib/main.dart').write_text('')
+
+        def told(folder, session='one'):
+            env = {'CLAUDE_PROJECT_DIR': str(self.project), 'TMPDIR': str(top)}
+            return self.run_guard(self.shell('flutter run', cwd=str(top / folder), session_id=session), env=env)
+
+        self.assertIn(f'give `drive_app` `"project": "{top / "other"}"`', told('other/lib')['additionalContext'])
+        self.assertIsNone(told('other'))
+        self.assertIsNotNone(told('other', session='two'))
+        for folder in ('app', 'app/lib', 'app/packages/own', '.'):
+            with self.subTest(folder=folder):
+                self.assertIsNone(told(folder, session='three'))
+
     def test_claude_code_and_codex_declare_the_guard_for_their_edit_tools(self):
         claude = json.loads((PLUGIN / 'hooks/hooks.json').read_text())['hooks']['PreToolUse']
         codex = json.loads((PLUGIN / '.codex-plugin/plugin.json').read_text())['hooks']['PreToolUse']

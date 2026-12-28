@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { folderAbove, pathInside, projectFolder } from '../mcp/project.mjs';
+import { elsewhere, folderAbove, pathInside, projectFolder, writeRecord } from '../mcp/project.mjs';
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const skillPath = resolve(scriptDir, '..', 'skills', 'flutter-knowledge', 'SKILL.md');
@@ -81,7 +81,7 @@ function forSubagent(body, project, root) {
       'around, and it names the skill for each kind of code. The links below are ' +
       'relative to its folder.',
     tools.trim(),
-    ...(project ? [project] : []),
+    ...[elsewhere(cwd, input.session_id), project].filter(Boolean),
   ].join('\n\n');
 }
 
@@ -106,6 +106,7 @@ const root = projectFolder(cwd);
 const part = process.argv[2];
 
 if (root && !NEVER_IN_THE_PROJECT.has(input.agent_type)) {
+  if (part === 'subagent' && input.session_id) writeRecord(input.session_id, { at: Date.now() }, 'subagent');
   const additionalContext = await textFor(part, root);
   if (additionalContext) {
     process.stdout.write(

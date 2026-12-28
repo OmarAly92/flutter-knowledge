@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { logRules } from './feedback.mjs';
-import { WINDOWS, configFile, dartCommand, packageConfig, pathInside } from './project.mjs';
+import { WINDOWS, configFile, dartCommand, packageConfig, pathInside, readRecord, writeRecord } from './project.mjs';
 
 const CONVENTIONS = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'flutter-review', 'scripts', 'new_findings.py');
 const GENERATED = ['.g.dart', '.freezed.dart', '.mocks.dart', '.gr.dart', '.gen.dart'];
@@ -12,6 +12,8 @@ const DESIGN_LIBRARY = /package:(?:material_ui\/material_ui|cupertino_ui\/cupert
 const DESIGN_PACKAGE = /^ {2}(?:material_ui|cupertino_ui):/m;
 const MAX_LINES = 12;
 const TIME_LIMIT = 100000;
+const WORTH_WAITING = 2000;
+const STILL_RUNNING = 'The analysis of the changed files is still running. It comes with the next answer or the final review, so it needs none of your own.';
 
 export function isAuthored(file) {
   return file.endsWith('.dart') && !GENERATED.some((suffix) => file.endsWith(suffix));
@@ -25,7 +27,7 @@ export function run(command, args, cwd, { timeout, signal } = {}) {
     });
     child.stdin?.on('error', () => {});
     child.stdin?.end();
-  });
+  }).catch(({ code }) => ({ failed: true, status: code, stdout: '', stderr: '' }));
 }
 
 export async function analysisFindings(root, files, options) {
@@ -94,8 +96,11 @@ export class SourceCheck {
     this.close();
     const stop = new AbortController();
     const checks = [analysisFindings, conventionFindings, untouchedLines];
+    const began = Date.now();
     const work = Promise.all(checks.map((check) => check(this.#root, files, { timeout: TIME_LIMIT, signal: stop.signal })));
-    this.#current = { files, stop, work };
+    const current = { files, stop, work, due: began + (readRecord(this.#root, 'check').takes ?? 0) };
+    work.then(() => this.#current === current && writeRecord(this.#root, { takes: Date.now() - began }, 'check'));
+    this.#current = current;
   }
 
   close() {
@@ -103,11 +108,12 @@ export class SourceCheck {
     this.#current = undefined;
   }
 
-  async report(patience, said) {
+  async report(waits, said) {
     if (!this.#current) return '';
-    const { files, work } = this.#current;
-    const done = await Promise.race([work, sleep(patience, undefined, { ref: false })]);
-    if (!done) return '';
+    const { files, work, due } = this.#current;
+    const isSoon = waits && due - Date.now() < WORTH_WAITING;
+    const done = await Promise.race([work, sleep(isSoon ? WORTH_WAITING : 0, undefined, { ref: false })]);
+    if (!done) return waits ? STILL_RUNNING : '';
     this.#current = undefined;
     const [analysis, conventions, untouched] = done;
     const names = [analysis && 'Analysis', conventions && 'conventions'].filter(Boolean).join(' and ');

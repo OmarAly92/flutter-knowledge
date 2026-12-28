@@ -62,14 +62,16 @@ so you stay signed in, or on a free iPhone simulator or an open Android emulator
 a simulator alone that shows another app, and asks before it uses your own phone. The
 simulator it opens has no window (`open -a Simulator` shows it). The app ends with the
 session or after an hour without use. That simulator stays open for another half hour, so
-the next session doesn't wait for it. While only Dart code is new since the last build, the
-app is up within seconds instead of being built again.
+the next session doesn't wait for it. While the native code is the same as in one of the
+last builds, the app is up within seconds instead of being built again, also in another
+worktree and for a first start without its old data.
 In a project with several flavors or run configurations the agent takes the one for
 development and keeps to it.
 
-The server works through the Dart SDK's own `dart mcp-server`, so it needs Dart 3.13 or
-newer, and `node` like the hooks. Nothing is added to your app. In Gemini CLI, Cursor, Kimi and Pi, connect the official server
-yourself with the command `dart mcp-server`; the skills cover it too.
+The server uses the Dart SDK's own `dart mcp-server`, so it needs Dart 3.13 or newer, and
+`node` like the hooks. Nothing is added to your app. In Gemini CLI, Cursor, Kimi and Pi,
+connect the official server yourself with the command `dart mcp-server`; the skills cover
+it too.
 
 In Claude Code and Codex the agent also gets the state of the running app with each of
 your messages, from a `UserPromptSubmit` hook: the screen that is open with the files

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const WINDOWS = process.platform === 'win32';
 const NOT_SEARCHED = new Set(['node_modules', 'build', 'Pods']);
@@ -56,6 +56,29 @@ export function projectRoot(start) {
   return root && realpathSync(root);
 }
 
+export function readText(...path) {
+  try {
+    return readFileSync(join(...path), 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+export function mainCheckout(root) {
+  const top = folderAbove(root, '.git');
+  const [, link] = (top && /^gitdir: (.+)$/m.exec(readText(top, '.git'))) || [];
+  const common = link && readText(resolve(top, link), 'commondir').trim();
+  if (!common) return root;
+  const repository = resolve(top, link, common);
+  const same = join(dirname(repository), relative(top, root));
+  return basename(repository) === '.git' && existsSync(join(same, 'pubspec.yaml')) ? same : root;
+}
+
+export function hasWorktrees(root) {
+  const main = folderAbove(mainCheckout(root), '.git');
+  return main !== null && existsSync(join(main, '.git', 'worktrees'));
+}
+
 export function packageName(root) {
   return /^name:\s*["']?(\w+)/m.exec(readFileSync(join(root, 'pubspec.yaml'), 'utf8'))?.[1] ?? '';
 }
@@ -106,11 +129,36 @@ export function pathInside(root, file) {
   return path && !path.startsWith('..') && !isAbsolute(path) ? path.split(sep).join('/') : null;
 }
 
+function usedPackages(file, name) {
+  try {
+    const { packages } = JSON.parse(readFileSync(join(dirname(file), 'package_graph.json'), 'utf8'));
+    const needs = new Map(packages.map((item) => [item.name, item]));
+    const used = new Set([name, ...(needs.get(name).devDependencies ?? [])]);
+    for (const one of used) for (const next of needs.get(one)?.dependencies ?? []) used.add(next);
+    return used;
+  } catch {
+    return null;
+  }
+}
+
+export function packagesOf(root) {
+  const { file, packages = [], flutterRoot, pubCache } = packageConfig(root) ?? {};
+  const used = file && usedPackages(file, packageName(root));
+  const [flutter, cache] = [flutterRoot, pubCache].map((place) => place && fileURLToPath(place));
+  return packages.filter(({ name }) => !used || used.has(name)).map(({ name, rootUri }) => {
+    const folder = resolve(fileURLToPath(new URL(rootUri, pathToFileURL(file))));
+    const fetched = cache && pathInside(cache, folder);
+    const isOwn = Boolean(flutter && cache) && !fetched && !pathInside(flutter, folder) && folder !== resolve(root);
+    return { name, folder, isOwn, version: fetched || name };
+  });
+}
+
 export function changedAfter(root, time) {
-  const files = ['lib', 'assets'].flatMap((folder) => {
+  const packages = packagesOf(root).filter(({ isOwn }) => isOwn).map(({ folder }) => relative(root, folder));
+  const files = ['', ...packages].flatMap((place) => [join(place, 'lib'), join(place, 'assets')]).flatMap((folder) => {
     if (!existsSync(join(root, folder))) return [];
     return readdirSync(join(root, folder), { recursive: true })
-      .filter((file) => folder === 'assets' || file.endsWith('.dart'))
+      .filter((file) => basename(folder) === 'assets' || /\.(?:dart|arb)$/.test(file))
       .map((file) => join(folder, file).split(sep).join('/'));
   });
   return ['pubspec.yaml', ...files].filter((file) => statSync(join(root, file), { throwIfNoEntry: false })?.mtimeMs > time);
@@ -145,6 +193,19 @@ function removeIfEmpty(folder) {
 
 function recordFile(key, kind) {
   return join(tmpdir(), `flutter-knowledge-${kind}-${createHash('sha256').update(key).digest('hex')}.json`);
+}
+
+export function sessionProject(session) {
+  const { root } = session ? readRecord(session, 'session') : {};
+  return root && existsSync(join(root, 'pubspec.yaml')) ? root : null;
+}
+
+export function elsewhere(cwd, session) {
+  const start = process.env.CLAUDE_PROJECT_DIR;
+  const tools = sessionProject(session) ?? (start ? projectRoot(start) : null);
+  const here = projectRoot(cwd);
+  if (!here || !tools || here === tools || !isApp(here)) return '';
+  return `This folder is another project or checkout than the one the tools of this plugin work on, \`${tools}\`. For the code here, give \`drive_app\` \`"project": "${here}"\`. The other tools then stay with it.`;
 }
 
 export function readRecord(key, kind = 'app') {

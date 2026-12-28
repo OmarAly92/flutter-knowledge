@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { release } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { feedbackPage, partOf } from './feedback-page.mjs';
-import { configFile, folderAbove, pathInside, sdkVersions } from './project.mjs';
+import { configFile, mainCheckout, pathInside, readText, sdkVersions } from './project.mjs';
 import { inputWithoutSecrets, typedTexts, withoutSecrets } from './secrets.mjs';
 
 export const KINDS = ['bug', 'improvement', 'idea', 'correction'];
@@ -33,17 +33,9 @@ const TRIES = 5;
 const NEW_LINE = 10;
 const SYSTEMS = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
 
-function read(...path) {
-  try {
-    return readFileSync(join(...path), 'utf8');
-  } catch {
-    return '';
-  }
-}
-
 export function feedbackLevel(root) {
   if (process.env.FLUTTER_KNOWLEDGE_FEEDBACK === '0') return 'off';
-  const [, level = ''] = /^feedback:[ \t]*["']?(\w+)/m.exec(read(root, configFile(root).name)) ?? [];
+  const [, level = ''] = /^feedback:[ \t]*["']?(\w+)/m.exec(readText(root, configFile(root).name)) ?? [];
   if (OFF.includes(level.toLowerCase())) return 'off';
   return Object.hasOwn(KEPT, level.toLowerCase()) ? level.toLowerCase() : 'balanced';
 }
@@ -58,20 +50,10 @@ export function worthATicket(root) {
 
 function pluginVersion() {
   try {
-    return JSON.parse(read(PLUGIN, '.claude-plugin/plugin.json')).version;
+    return JSON.parse(readText(PLUGIN, '.claude-plugin/plugin.json')).version;
   } catch {
     return '';
   }
-}
-
-export function mainCheckout(root) {
-  const top = folderAbove(root, '.git');
-  const [, link] = (top && /^gitdir: (.+)$/m.exec(read(top, '.git'))) || [];
-  const common = link && read(resolve(top, link), 'commondir').trim();
-  if (!common) return root;
-  const repository = resolve(top, link, common);
-  const same = join(dirname(repository), relative(top, root));
-  return basename(repository) === '.git' && existsSync(join(same, 'pubspec.yaml')) ? same : root;
 }
 
 function openLog(root) {
@@ -101,7 +83,7 @@ function replace(file, text) {
 }
 
 function linesOf(folder) {
-  return read(folder, LINES).split('\n').flatMap((line) => {
+  return readText(folder, LINES).split('\n').flatMap((line) => {
     try {
       const value = JSON.parse(line);
       return value && typeof value === 'object' && typeof value.id === 'string' && typeof value.at === 'string' ? [value] : [];

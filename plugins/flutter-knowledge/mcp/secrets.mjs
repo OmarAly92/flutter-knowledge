@@ -1,4 +1,5 @@
 import { homedir } from 'node:os';
+import { typedIn } from './step-text.mjs';
 
 const SECRET = /pass(?:word|code|phrase|wd)|token|secret|api_?key|authorization|session|cookie|card_?number|iban|(?:^|_)(?:pass|pwd|otp|pin|cvv|cvc)(?:_|$)/;
 const KEYS = [
@@ -17,9 +18,11 @@ const KEYS = [
   /\bA(?:KIA|SIA)[A-Z\d]{16}\b/g,
   /\d{6,12}:[\w-]{30,}/g,
   /[\w-]{8,64}:APA91[\w-]{10,}/g,
+  /\b\d{1,12}\|[A-Za-z\d]{40,}\b/g,
   /\b[\da-f]{64}\b/gi,
 ];
 const AUTHORIZATION = /(authorization\\*["'`]?\s*(?:=>|[:=])\s*\\*["'`]?)(?:digest\b[^\n]*|(?:[a-z][\w-]*\s+)?[^\s"'`,;&)}\]\\]+)/gi;
+const BEARER = /\b([Bb](?:earer|asic))\s+(?=[\w.~+/=-]*[\dA-Z=])[\w.~+/=-]{8,}/g;
 const COOKIE = /(cookies?\\*["'`]?\s*(?:=>|[:=])\s*\\*["'`]?)(?!(?:null|none|true|false)\b)(?:[\w.-]+=[^;\s"'`,}\\]*(?:;\s*[\w.-]+(?:=[^;\s"'`,}\\]*)?)*|[^\s"'`,;}\\]+)/gi;
 const NAMED =
   /((?:pass(?:word|code|phrase|wd)|secret|(?:api|private|access|signing|encryption)[_-]?key|(?:auth|access|refresh|device|session|csrf)[_-]?token|iban|(?<=\w_)(?:pass|pwd)(?![a-z])|(?<=["'])(?:pass|pwd)(?=\\*["']))[\w-]{0,40}\\*["'`]?(?:\s*(?:=>|[:=])\s*|[ \t]+(?=["'])))(?!(?:true|false|null|none|required|missing)\b|\w{1,60}\()(?:\\+"[^"]*"|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"'`,;&)}\]\\]+)/gi;
@@ -34,8 +37,7 @@ const HOME = /(?<![\w.~}\])-])(?:\/Users|\/home|[A-Z]:\\Users)[/\\][^/\\\s"'`:]+
 const E_MAIL = /[\p{L}\p{N}_.+-]{1,64}@(?!\d(?:\.\d)?x[.~])[\p{L}\p{N}-]{1,64}(?:\.[\p{L}\p{N}-]{1,64}){0,6}\.\p{L}{2,}/gu;
 const NUMBERS =
   /\+\d[\d -]{7,}\d|\b0[1-9]\d{1,2}[ -]\d{3,4}[ -]\d{3,4}\b|\(0\d{1,4}\)[ -]?\d{3,4}[ -]?\d{3,4}\b|\b[A-Z]{2}\d{2}(?: ?[\dA-Z]{4}){3,7}(?: ?[\dA-Z]{1,3})?\b|\b\d{4}([ -])\d{4}\1\d{4}\1\d{1,7}\b|(?<!\d\.|[\da-f]{4}-)\b\d{9,}\b/g;
-const TYPED = /^(\s*enter\s+[^:]+:\s*)(.+)$/is;
-const QUOTED_STEP = /(`enter\s[^`:]+:\s*)([^`]+)`/gi;
+const QUOTED_STEP = /(`(?:[^`]*?\s)?enter\s[^`:]+:\s*)([^`]+)`/gi;
 
 export function isSecret(key) {
   return SECRET.test(key.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase());
@@ -47,14 +49,17 @@ function shorter(text, folder, name) {
   return text.replace(place, (found) => (found.length > folder.length ? name : name.slice(0, -1) || '.'));
 }
 
-export function withoutSecrets(text, root) {
-  let shown = shorter(shorter(`${text}`, root, ''), homedir(), '~/');
-  for (const key of KEYS) shown = shown.replace(key, '(hidden)');
-  return shown
-    .replace(HOME, '~')
+export function withoutKeys(text) {
+  return KEYS.reduce((shown, key) => shown.replace(key, '(hidden)'), text)
     .replace(/(:\/\/)[^\s/?#@"'`]+@/g, '$1(hidden)@')
     .replace(AUTHORIZATION, '$1(hidden)')
-    .replace(/\b([Bb](?:earer|asic))\s+(?=[\w.~+/=-]*[\dA-Z=])[\w.~+/=-]{8,}/g, '$1 (hidden)')
+    .replace(BEARER, '$1 (hidden)')
+    .replace(QUERY, '$1(hidden)');
+}
+
+export function withoutSecrets(text, root) {
+  return withoutKeys(shorter(shorter(`${text}`, root, ''), homedir(), '~/'))
+    .replace(HOME, '~')
     .replace(COOKIE, '$1(hidden)')
     .replace(/(\s(?:-u|--user)[ =]["']?[^\s:"']+:)[^\s"']+/g, '$1(hidden)')
     .replace(FLAG, (all, flag, about, value) => (about.toLowerCase() === 'token' && NAME.test(value) ? all : `${flag}(hidden)`))
@@ -62,12 +67,21 @@ export function withoutSecrets(text, root) {
     .replace(CODE, '$1(hidden)')
     .replace(QUOTED_TOKEN, (all, name, value) => (NAME.test(value.replace(/^\\*["']|\\*["']$/g, '')) ? all : `${name}(hidden)`))
     .replace(TOKEN, (all, name, value) => (NAME.test(value) ? all : `${name}(hidden)`))
-    .replace(QUERY, '$1(hidden)')
     .replace(RESOURCE, '$1(hidden)')
     .replace(/(--dart-define[= ][\w-]+=)\S+/g, '$1(hidden)')
     .replace(E_MAIL, '(e-mail)')
     .replace(NUMBERS, '(number)')
     .replace(QUOTED_STEP, (_, field, typed) => `${field}(${typed.length} characters)\``);
+}
+
+function withoutTyped(step, root) {
+  let from = 0;
+  const parts = typedIn(step).map((found) => {
+    const before = step.slice(from, found.index + found[1].length);
+    from = found.index + found[0].length;
+    return `${withoutSecrets(before, root)}(${found[2].length} characters)`;
+  });
+  return `${parts.join('')}${withoutSecrets(step.slice(from), root)}`;
 }
 
 export function inputWithoutSecrets(value, root, key = '') {
@@ -76,10 +90,9 @@ export function inputWithoutSecrets(value, root, key = '') {
   if (value === null || typeof value === 'boolean') return value;
   if (isSecret(key) && !(/token/i.test(key) && NAME.test(value))) return '(hidden)';
   if (typeof value !== 'string') return value;
-  const [, field, typed] = (key === 'steps' && TYPED.exec(value)) || [];
-  return typed ? `${withoutSecrets(field, root)}(${typed.length} characters)` : withoutSecrets(value, root);
+  return key === 'steps' ? withoutTyped(value, root) : withoutSecrets(value, root);
 }
 
 export function typedTexts({ steps } = {}) {
-  return (Array.isArray(steps) ? steps : []).map((step) => TYPED.exec(`${step}`)?.[2]?.trim()).filter((typed) => typed?.length > 2);
+  return (Array.isArray(steps) ? steps : []).flatMap((step) => typedIn(`${step}`)).map(([, , typed]) => typed.trim()).filter((typed) => typed.length > 2);
 }

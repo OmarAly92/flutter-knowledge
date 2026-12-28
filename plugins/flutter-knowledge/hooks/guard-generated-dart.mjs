@@ -2,7 +2,7 @@
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
-import { projectFolder } from '../mcp/project.mjs';
+import { elsewhere, projectFolder, readRecord, writeRecord } from '../mcp/project.mjs';
 
 const GENERATED = ['.g.dart', '.freezed.dart', '.mocks.dart', '.gr.dart', '.gen.dart'];
 const GENERATOR = /\b(?:dart|pub) run\b|\b(?:build_runner|fluttergen|slang|make|melos|just|task|git)\b|\.sh\b/;
@@ -88,11 +88,19 @@ function afterCommand(cwd, input) {
   };
 }
 
+function inAnotherCheckout(cwd, session) {
+  const additionalContext = session && elsewhere(cwd, session);
+  const { told = [] } = additionalContext ? readRecord(session, 'elsewhere') : {};
+  if (!additionalContext || told.includes(additionalContext)) return null;
+  writeRecord(session, { told: [...told, additionalContext] }, 'elsewhere');
+  return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext } };
+}
+
 function main() {
   if (process.env.FLUTTER_KNOWLEDGE_GENERATED_GUARD === '0') return;
   const input = readInput();
   const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
-  const answer = input.hook_event_name === 'PostToolUse' ? afterCommand(cwd, input) : beforeEdit(cwd, input);
+  const answer = input.hook_event_name === 'PostToolUse' ? (afterCommand(cwd, input) ?? inAnotherCheckout(cwd, input.session_id)) : beforeEdit(cwd, input);
   if (answer) process.stdout.write(JSON.stringify(answer));
 }
 

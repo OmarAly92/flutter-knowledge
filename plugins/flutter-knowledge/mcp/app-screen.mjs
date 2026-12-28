@@ -3,7 +3,13 @@ const ITEM = '\u001e';
 const MAX_ITEMS = 80;
 const MAX_HIDDEN = 400;
 const MAX_FAULTS = 8;
+const MAX_TITLE = 40;
 const FAULT = /^cut off$|^splits | is drawn away from /;
+const UNSEEN = /^[\u200b-\u200f\u2060\ufeff]+|[\u200b-\u200f\u2060\ufeff]+$/g;
+const NATIVE_ENTRIES = ['items', 'destinations', 'labels', 'tabs', 'segments'];
+const NATIVE_NAMES = ['label', 'title', 'text', 'buttonLabel'];
+const NATIVE_CALLS = ['onTap', 'onDestinationSelected', 'onSelected', 'onValueChanged', 'onChanged', 'onPressed'];
+const read = (from, names) => names.map((name) => `tried(() => ${from}.${name})`).join(', ');
 
 export const WALK = `
   final binding = WidgetsBinding.instance;
@@ -80,7 +86,53 @@ export const WALK = `
     elements.add(element);
     return item;
   }
+  Object? tried(Object? Function() part) {
+    try {
+      return part();
+    } catch (_) {
+      return null;
+    }
+  }
+  String nameOf(dynamic one) {
+    for (final text in [one, ${read('one', NATIVE_NAMES)}]) {
+      if (text is String && text.trim().isNotEmpty) return text;
+    }
+    return '';
+  }
+  final presses = <List<String>, void Function()>{};
+  final natives = <String>[];
+  void addNative(Element element, List<String> marks) {
+    final render = element.renderObject;
+    if (render is RenderBox && render.hasSize) {
+      final area = render.localToGlobal(Offset.zero) & render.size;
+      natives.add([area.left, area.top, area.width, area.height].map((side) => side.round()).join(','));
+    }
+    var up = 0;
+    var found = false;
+    element.visitAncestorElements((parent) {
+      if (parent is RenderObjectElement || parent is ProxyElement) return true;
+      final dynamic owner = parent.widget;
+      final calls = [${read('owner', NATIVE_CALLS)}].whereType<Function>();
+      if (calls.isNotEmpty) {
+        final press = calls.first;
+        final entries = [${read('owner', NATIVE_ENTRIES)}].whereType<List<Object?>>().firstOrNull ?? const [];
+        final names = [for (final entry in entries) nameOf(entry)];
+        final chosen = tried(() => owner.currentIndex) ?? tried(() => owner.selectedIndex);
+        for (final (index, name) in (names.any((name) => name.isNotEmpty) ? names : [nameOf(owner)]).indexed) {
+          if (name.isEmpty) continue;
+          final item = add(element, 'native', name, [...marks, if (names.isNotEmpty && chosen == index) 'selected']);
+          if (item == null) continue;
+          found = true;
+          if (press is void Function(int)) presses[item] = () => press(index);
+          if (press is void Function()) presses[item] = press;
+        }
+      }
+      return !found && (up += 1) < 8;
+    });
+    if (!found) add(element, 'native view', '\${tried(() => (element.widget as dynamic).viewType) ?? ''}', marks);
+  }
   final further = <String>{};
+  final fieldNames = <List<String>>{};
   const toggles = ['switch', 'checkbox', 'radio'];
   bool leads(Element child) => child.widget is LayoutId && (child.widget as LayoutId).id.toString().endsWith('Slot.appBar');
   void visit(Element element, List<String> marks, List<String>? label, List<String> told) {
@@ -104,6 +156,14 @@ export const WALK = `
       add(element, 'progress indicator', '', marks);
       return;
     }
+    if (widget is ErrorWidget) {
+      add(element, 'error widget', widget.message.split('\\n').first, marks);
+      return;
+    }
+    if (const ['UiKitView', 'AppKitView', 'AndroidView', 'PlatformViewLink'].contains(name)) {
+      addNative(element, marks);
+      return;
+    }
     if (widget is Semantics) {
       final facts = widget.properties;
       marks = [
@@ -124,19 +184,24 @@ export const WALK = `
       }
     } else if (name == 'InputDecorator') {
       final decoration = (widget as dynamic).decoration;
-      told = [for (final text in [decoration.labelText, decoration.hintText]) if (text is String) text];
+      final own = <String>[for (final text in [decoration.labelText, decoration.hintText]) if (text is String) text];
       void seek(Element child, bool inside) {
         inside = inside || identical(child.widget, decoration.label) || identical(child.widget, decoration.hint);
-        if (inside && child.widget is RichText) told = [...told, (child.widget as RichText).text.toPlainText()];
+        if (inside && child.widget is RichText) own.add((child.widget as RichText).text.toPlainText());
         child.visitChildren((next) => seek(next, inside));
       }
       element.visitChildren((child) => seek(child, false));
+      told = [...own, ...told];
     } else if (name == 'CupertinoTextField') {
       final text = (widget as dynamic).placeholder;
-      told = [if (text is String) text];
+      told = [if (text is String) text, ...told];
     }
     if (widget is EditableText) {
       final text = widget.controller.text;
+      if (label != null && told.isNotEmpty && label[1] == told.first) {
+        label[0] = 'read aloud';
+        fieldNames.add(label);
+      }
       add(element, 'field', told.isEmpty ? '' : told.first, [
         ...marks,
         if (widget.readOnly) 'read-only',
@@ -150,7 +215,12 @@ export const WALK = `
       final icon = text.isNotEmpty && text.runes.every((rune) => rune >= 0xE000 && rune <= 0xF8FF || rune >= 0xF0000);
       if (icon && label == null) add(element, 'icon', '', marks);
       if (icon && label != null && label[0].isEmpty) label[0] = 'icon';
-      if (!icon && text.isNotEmpty && label != null && label[0].isEmpty) label[0] = 'read aloud';
+      final named = label != null && label[1] == text;
+      if (!icon && named && label[0] != 'icon' && !fieldNames.contains(label)) {
+        label[0] = 'text';
+        label[2] = [if (label[2].isNotEmpty) label[2], ...flawsOf(render)].join(',');
+      }
+      if (!icon && !named && text.isNotEmpty && label != null && label[0].isEmpty) label[0] = 'read aloud';
       if (!icon && text.isNotEmpty && !told.contains(text)) add(element, 'text', text, [...marks, ...flawsOf(render)]);
     }
     final first = items.length;
@@ -170,17 +240,61 @@ export const WALK = `
   visit(binding.rootElement!, const [], null, const []);
 `;
 
-const REPORT = `
+const report = (busy, facts = '') => `
   final scheduler = SchedulerBinding.instance;
-  final busy = !ready || scheduler.transientCallbackCount > 0 || scheduler.hasScheduledFrame;
-  final head = [busy ? 'busy' : '', '\${view.size.width}', '\${view.size.height}', further.join(' and '), '\$behind', '\${DateTime.now().millisecondsSinceEpoch}'];
-  return [head, ...items].map((parts) => parts.join('\\u{1f}')).join('\\u{1e}');
+  ${busy}
+  final head = [busy ? 'busy' : '', '\${view.size.width}', '\${view.size.height}', further.join(' and '), '\$behind', '\${DateTime.now().millisecondsSinceEpoch}'${facts}];
+  final shown = [for (final (index, item) in items.indexed) [...item, '\${identityHashCode(elements[index])}']];
+  return [head, ...shown].map((parts) => parts.join('\\u{1f}')).join('\\u{1e}');
 `;
 
-export const LOOK = `() { if (SchedulerBinding.instance.schedulerPhase != SchedulerPhase.idle) return 'busy'; ${WALK} ${REPORT} }()`;
+const looking = (code) => `() { if (WidgetsBinding.instance.renderViews.isEmpty) return 'busy'; ${WALK} ${code} }()`;
+
+export const LOOK = looking(report('final busy = !ready || scheduler.transientCallbackCount > 0 || scheduler.hasScheduledFrame;'));
+
+export const EXACT_LOOK = looking(
+  report(
+    `final moving = ticks() as List<int>;
+  final busy = !ready || moving.isEmpty && scheduler.hasScheduledFrame;
+  final typing = primaryFocus?.context?.findAncestorStateOfType<EditableTextState>();
+  if (typing != null) moving.remove(tickOf(tickerOf(typing._backingCursorBlinkOpacityController)));
+  final loading = PaintingBinding.instance.imageCache.pendingImageCount;`,
+    `, '\${view.flutterView.viewInsets.bottom / view.flutterView.devicePixelRatio}', moving.join(' '), timers(undoing(primaryFocus?.context?.findAncestorStateOfType<UndoHistoryState<TextEditingValue>>())).join(' '), asked().join(' '), '\$loading', '\${WidgetsBinding.instance.lifecycleState?.name}', '\${view.flutterView.viewPadding.top / view.flutterView.devicePixelRatio}', natives.join(' '), '\${calls()}'`,
+  ),
+);
+
+export const PARTS = {
+  ticks: {
+    from: 'package:flutter/src/scheduler/binding.dart',
+    source: '() => [for (final entry in SchedulerBinding.instance._transientCallbacks.values) entry.callback.hashCode]',
+  },
+  tickOf: { from: 'package:flutter/src/scheduler/ticker.dart', source: '(Ticker? one) => one?._tick.hashCode' },
+  tickerOf: { from: 'package:flutter/src/animation/animation_controller.dart', source: '(AnimationController? one) => one?._ticker' },
+  timers: {
+    from: 'dart:isolate',
+    source: '(Object? own) => [for (final one in _Timer._heap._list.take(_Timer._heap._used)) if (!one._repeating && !identical(one, own)) one._wakeupTime - VMLibraryHooks.timerMillisecondClock()]',
+  },
+  undoing: { from: 'package:flutter/src/widgets/undo_history.dart', source: '(UndoHistoryState<TextEditingValue>? one) => one?._throttleTimer' },
+  asked: {
+    from: 'package:flutter/src/services/platform_channel.dart',
+    source: `() {
+  debugProfilePlatformChannels = true;
+  _profilePlatformChannelsIsRunning = true;
+  return [for (final one in _profilePlatformChannelsStats.values) if (one._upCount > one._downCount && !one.channel.startsWith('flutter/')) one.channel];
+}`,
+  },
+  calls: {
+    from: 'package:flutter/src/services/platform_channel.dart',
+    source: "() => _profilePlatformChannelsStats.values.where((one) => !one.channel.startsWith('flutter/')).fold<int>(0, (sum, one) => sum + one._upCount)",
+  },
+};
+
+function numbers(text) {
+  return text ? text.split(' ').map(Number) : [];
+}
 
 export function readScreen(report) {
-  const [[state, width, height, further, behind = 0, at = 0], ...items] = report.split(ITEM).map((item) => item.split(PART));
+  const [[state, width, height, further, behind = 0, at = 0, keyboard, moving, due, asked, loading = 0, phase, top = 0, natives, calls = 0], ...items] = report.split(ITEM).map((item) => item.split(PART));
   return {
     drawn: width !== undefined,
     busy: state === 'busy',
@@ -189,8 +303,37 @@ export function readScreen(report) {
     further,
     behind: Number(behind),
     at: Number(at),
-    items: items.map(([kind, text, marks, x, y, place, value], index) => ({ index, kind: kind || 'label', text, marks: marks ? marks.split(',') : [], x, y, place, value })),
+    exact: keyboard !== undefined,
+    keyboard: Number(keyboard ?? 0),
+    moving: numbers(moving),
+    due: numbers(due),
+    asked: asked ? asked.split(' ') : [],
+    loading: Number(loading),
+    phase,
+    top: Number(top),
+    natives: natives ? natives.split(' ').map((area) => area.split(',').map(Number)) : [],
+    calls: Number(calls),
+    items: numbered(items.map(([kind, text, marks, x, y, place, value, id], index) => {
+      const item = { index, kind: kind || 'label', text, marks: marks ? marks.split(',') : [], x, y, place, value };
+      return Object.defineProperty(item, 'id', { value: Number(id) });
+    }), Number(behind)),
   };
+}
+
+function titleOf(field, items) {
+  const shown = items.filter(({ kind, place }) => place === '' && kind !== 'read aloud');
+  const { kind, text = '', marks = [] } = shown[shown.indexOf(field) - 1] ?? {};
+  const isTitle = kind === 'text' && marks.length === 0 && text.length <= MAX_TITLE && items.filter((item) => item.text === text).length === 1;
+  return isTitle ? text : undefined;
+}
+
+function numbered(items, behind) {
+  const isCovered = ({ index, place }) => index < behind && place === 'covered';
+  const isOver = items.some(isCovered);
+  const isUnder = (item) => isCovered(item) || (isOver && item.index < behind && item.place === 'off');
+  items.filter(isUnder).forEach((item) => Object.assign(item, { under: true }));
+  items.filter(({ kind, under }) => kind === 'field' && !under).forEach((field, order) => Object.assign(field, { order, title: titleOf(field, items) }));
+  return items;
 }
 
 const letters = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
@@ -223,8 +366,9 @@ export async function screenOf(live, app) {
 }
 
 function fieldValue({ marks, value }) {
-  if (value === '' || value === '0') return 'empty';
-  return marks.includes('obscured') ? `${value} hidden characters` : `has ${quoted(value)}`;
+  const seen = value.replace(UNSEEN, '');
+  if (marks.includes('obscured')) return value === '0' ? 'empty' : `${value} hidden characters`;
+  return seen === '' ? 'empty' : `has ${quoted(seen)}`;
 }
 
 export function quoted(text) {
@@ -232,9 +376,14 @@ export function quoted(text) {
   return `"${line.length > 200 ? `${line.slice(0, 200)}…` : line}"`;
 }
 
+export function nameOf({ text, order, title }) {
+  if (text) return quoted(text);
+  return title ? `after ${quoted(title)}` : order !== undefined && `#${order + 1}`;
+}
+
 function line(item, aside) {
   const { kind, text, marks, x, y } = item;
-  const name = [kind === 'text' ? '' : kind, text && quoted(text)].filter(Boolean).join(' ');
+  const name = [kind === 'text' ? '' : kind, nameOf(item)].filter(Boolean).join(' ');
   const state = marks.filter((mark) => mark !== 'obscured');
   const place = aside || text || kind === 'field' ? '' : `at ${x},${y}`;
   return [[name, place].filter(Boolean).join(' '), kind === 'field' && fieldValue(item), ...state].filter(Boolean).join(', ');

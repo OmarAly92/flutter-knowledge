@@ -2,24 +2,33 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { followsUp, isFake } from './app-fakes.mjs';
 import { AppFit } from './app-fit.mjs';
 import { AppMatch } from './app-match.mjs';
-import { LOOK, WALK, quoted, readScreen } from './app-screen.mjs';
+import { AppRest } from './app-rest.mjs';
+import { WALK, nameOf, quoted } from './app-screen.mjs';
 import { dart } from './live-app.mjs';
+import { PhoneScreen } from './phone-screen.mjs';
+import { readRecord } from './project.mjs';
+import { NEXT_STEP, STATES } from './step-text.mjs';
 
 const TARGET_WAIT = 5000;
-const CALM_WAIT = 4000;
-const REQUEST_WAIT = 10000;
-const SAME_FOR = 1000;
-const DEBOUNCE = 600;
+const GIVE_UP = 700;
+const PACE = 60;
 const RETRY_WAIT = 10000;
+const STUCK_AFTER = 2000;
 const TOAST_WAIT = 4000;
+const ANSWER_WAIT = 3000;
+const WINDOW_WAIT = 5000;
+const CLOSE_WAIT = 2000;
+const TRIES = 4;
 const MAX_SCROLLS = 40;
 const TAP_SCROLLS = 10;
 const SCROLL_AFTER = 1000;
 const FORMS =
   '`tap <text>`, `tap <x>,<y>`, `enter <field>: <text>`, `submit`, `scroll to <text>`, `scroll down`, `swipe left <text>`, `hold <text>`, `back`, `reopen`, `look`, `fit`, `match <design.png>`, `states <path>: <step>` or `fake <path>: <reply>`';
-const STATES = /^states\s+((?:\w+\s+)?\S+?):\s+(.+)$/is;
 const PULL = 'A pull works only on something that scrolls, so a short or empty screen needs `AlwaysScrollableScrollPhysics`.';
-const NEXT_STEP = /(?:\s*(?:[,;>→]|->)\s*(?:then\s+)?|\s+(?:and\s+)?then\s+)(?=(?:tap|enter|submit|scroll|swipe|hold|back|reopen)\b)/i;
+const MORE_WORDS = 2;
+const MAX_FIELDS = 8;
+
+const TOUCHED = new Set(['field', 'switch', 'checkbox', 'radio', 'native']);
 
 const FIELDS = `
   final fields = <EditableTextState>[];
@@ -113,33 +122,73 @@ const FASTER = `() {
   };
 }()`;
 
+const FLAVOR = `'$appFlavor'`;
+
 const REPEATED = new Set([BACK, ROUTES, CLEAR]);
 
 const offset = ({ x, y }) => `Offset(${x}, ${y})`;
+const placeOf = ({ id, text }) => `place(${id}, ${dart(text)})`;
 
-const touching = (events) => `() {
+const touch = (events) => ({
+  source: `(dynamic Function() place, [Offset by = Offset.zero]) {
+  final Offset? seen = place();
+  if (seen == null) return 'gone';
   final binding = WidgetsBinding.instance;
   final id = binding.renderViews.first.flutterView.viewId;
-  final events = Stream<PointerEvent>.fromIterable([${events}]).listen(binding.handlePointerEvent);
-  events.pause();
-  Timer.run(events.resume);
+  Timer.run(() {
+    final Offset at = place() ?? seen;
+    Stream<PointerEvent>.fromIterable([${events}]).listen(binding.handlePointerEvent);
+  });
   return '';
-}()`;
+}`,
+});
 
-const down = (at) => `PointerDownEvent(viewId: id, pointer: 90001, position: ${offset(at)})`;
-const up = (at) => `PointerUpEvent(viewId: id, pointer: 90001, position: ${offset(at)})`;
+const DOWN = 'PointerDownEvent(viewId: id, pointer: 90001, position: at)';
+const UP = 'PointerUpEvent(viewId: id, pointer: 90001, position: at)';
 
-const dragging = (from, by) =>
-  touching(`
-    ${down(from)},
+const TOUCHES = {
+  tap: touch(`${DOWN}, ${UP}`),
+  press: touch(DOWN),
+  release: touch(UP),
+  drag: touch(`
+    ${DOWN},
     for (var step = 1; step <= 12; step++)
-      PointerMoveEvent(viewId: id, pointer: 90001, position: ${offset(from)} + ${offset(by)} * (step / 12), delta: ${offset(by)} / 12, timeStamp: Duration(milliseconds: step * 16)),
-    PointerUpEvent(viewId: id, pointer: 90001, position: ${offset(from)} + ${offset(by)}, timeStamp: const Duration(milliseconds: 200))`);
+      PointerMoveEvent(viewId: id, pointer: 90001, position: at + by * (step / 12), delta: by / 12, timeStamp: Duration(milliseconds: step * 16)),
+    PointerUpEvent(viewId: id, pointer: 90001, position: at + by, timeStamp: const Duration(milliseconds: 200))`),
+};
 
-const revealing = (index) => `() {
+const FIND = `
   ${WALK}
-  final box = elements[${index}].findRenderObject()!;
-  for (var area = Scrollable.maybeOf(elements[${index}]); area != null; area = Scrollable.maybeOf(area.context)) {
+  final all = [for (final (index, element) in elements.indexed) (index, items[index], identityHashCode(element))];
+  final own = all.where((one) => one.$3 == id);
+  final named = all.where((one) => text.isNotEmpty && one.$2[1] == text && one.$2[5].isEmpty);
+  final (index, item, _) = own.where((one) => one.$2[1] == text).firstOrNull ?? own.firstOrNull ?? (named.length == 1 ? named.first : (-1, const <String>[], 0));
+`;
+
+const PLACE = {
+  source: `(int id, String text) {
+  ${FIND}
+  return index < 0 || item[5].isNotEmpty ? null : Offset(double.parse(item[3]), double.parse(item[4]));
+}`,
+};
+
+const NATIVE = {
+  source: `(int id, String text) {
+  ${FIND}
+  if (index < 0) return 'gone';
+  final press = item[1] == text ? presses[item] : null;
+  if (press == null) return 'none';
+  Timer.run(press);
+  return '';
+}`,
+};
+
+const REVEAL = {
+  source: `(int id, String text) {
+  ${FIND}
+  if (index < 0) return 'gone';
+  final box = elements[index].findRenderObject()!;
+  for (var area = Scrollable.maybeOf(elements[index]); area != null; area = Scrollable.maybeOf(area.context)) {
     final position = area.position;
     final viewport = RenderAbstractViewport.maybeOf(area.context.findRenderObject() == null ? null : box);
     if (viewport == null || !position.hasContentDimensions) continue;
@@ -148,23 +197,26 @@ const revealing = (index) => `() {
     break;
   }
   return '';
-}()`;
+}`,
+};
 
-const pointing = (index, text) => `() {
-  ${WALK}
-  final paragraph = elements[${index}].findRenderObject();
-  if (paragraph is! RenderParagraph) return '';
-  final start = paragraph.text.toPlainText().toLowerCase().indexOf(${dart(text.toLowerCase())});
-  if (start < 0) return '';
-  final boxes = paragraph.getBoxesForSelection(TextSelection(baseOffset: start, extentOffset: start + ${text.length}));
-  if (boxes.isEmpty) return '';
-  final at = paragraph.localToGlobal(boxes.first.toRect().center);
-  return '\${at.dx.round()},\${at.dy.round()}';
-}()`;
+const WORD = {
+  source: `(int id, String text, String word) {
+  ${FIND}
+  final paragraph = index < 0 || item[5].isNotEmpty ? null : elements[index].findRenderObject();
+  if (paragraph is! RenderParagraph) return null;
+  final start = paragraph.text.toPlainText().toLowerCase().indexOf(word);
+  if (start < 0) return null;
+  final boxes = paragraph.getBoxesForSelection(TextSelection(baseOffset: start, extentOffset: start + word.length));
+  return boxes.isEmpty ? null : paragraph.localToGlobal(boxes.first.toRect().center);
+}`,
+};
 
-const entering = (index, text) => `() {
+const ENTER = {
+  source: `(int id, String text) {
   ${FIELDS}
-  final field = fields[${index}];
+  final field = fields.where((one) => identityHashCode(one.context) == id).firstOrNull;
+  if (field == null) return 'gone';
   BuildContext? inside;
   void seek(Element element) {
     if (inside == null && element.widget is Actions) element.visitChildren((child) => inside = child);
@@ -174,18 +226,20 @@ const entering = (index, text) => `() {
   final old = field.textEditingValue.text;
   final change = ReplaceTextIntent(
     TextEditingValue(text: old, selection: TextSelection.collapsed(offset: old.length)),
-    ${dart(text)},
+    text,
     TextRange(start: 0, end: old.length),
     SelectionChangedCause.keyboard,
   );
   Timer.run(field.requestKeyboard);
   Future(() => change).then(Actions.find<ReplaceTextIntent>(inside!).invoke);
   return '';
-}()`;
+}`,
+};
 
-const scrolling = (direction) => `() {
+const SCROLL = {
+  source: `(AxisDirection direction) {
   ${WALK}
-  const horizontal = ${direction === 'left' || direction === 'right'};
+  final horizontal = axisDirectionToAxis(direction) == Axis.horizontal;
   ScrollableState? best;
   var size = 0.0;
   void seek(Element element) {
@@ -207,13 +261,14 @@ const scrolling = (direction) => `() {
   seek(binding.rootElement!);
   final position = best?.position;
   if (position == null) return 'none';
-  final toEnd = best!.axisDirection == AxisDirection.${direction};
+  final toEnd = best!.axisDirection == direction;
   final part = position.runtimeType.toString().contains('Page') ? 1.0 : 0.8;
   final target = (position.pixels + position.viewportDimension * part * (toEnd ? 1 : -1)).clamp(position.minScrollExtent, position.maxScrollExtent).toDouble();
   if (target == position.pixels) return 'end';
   Future(() => target).then(position.jumpTo);
   return '';
-}()`;
+}`,
+};
 
 export const AT_START = 'At the start';
 const LOOKS = /^look$/i;
@@ -241,15 +296,21 @@ function titleOf(part, first) {
 
 const wordsOf = (text) => ` ${(plain(text).match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).join(' ')} `;
 
-const plain = (text) => text.replace(/[\u200e\u200f\u2066-\u2069]/g, '').toLowerCase().replace(/\s+/g, ' ').replace(/^["'`]|["'`]$/g, '').replace(/:$/, '').trim();
+const plain = (text) => text.replace(/[\u200e\u200f\u2066-\u2069\u0640\u064b-\u065f\u0670]/g, '').toLowerCase().replace(/\s+/g, ' ').replace(/^["'`]|["'`]$/g, '').replace(/:$/, '').trim();
 
 function holds(shown, text) {
   return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{M}\\p{N}])`, 'u').test(shown);
 }
 
-const AS_PRINTED = /^(?:icon|label|image|text|button|field|switch|checkbox|radio)\s+(?=\S)/i;
+const PRODUCTION = /(?:(?<![A-Za-z])(?:prod|PROD)|Prod)(?!uct(?!ion))/;
+const AS_PRINTED = /^(?:(?:icon|label|image|text|button|field|switch|checkbox|radio)\s+(?=\S)|after\s+(?="))/i;
+const NUMBER = /^\s*#?(\d+)\s*$/;
 
-function choose(items, wanted) {
+function takesTouches({ kind, marks }) {
+  return TOUCHED.has(kind) || marks.includes('button') || marks.includes('link');
+}
+
+function choose(items, wanted, toTouch = false) {
   const [, name, count] = /^(.*?)(?:\s+#(\d+))?$/s.exec(wanted.trim());
   const text = plain(name);
   const equal = items.filter((item) => plain(item.text) === text);
@@ -259,19 +320,54 @@ function choose(items, wanted) {
   const seen = same.filter(({ place }) => place === '');
   const free = [...seen, ...same.filter(({ place }) => place === 'off')];
   const found = free.length > 0 ? free : same;
-  if (found.length === 0 && AS_PRINTED.test(name)) return choose(items, wanted.trim().replace(AS_PRINTED, ''));
+  if (found.length === 0 && AS_PRINTED.test(name)) return choose(items, wanted.trim().replace(AS_PRINTED, ''), toTouch);
   const counted = found[count - 1] ?? free.find((item) => item === same[count - 1]);
-  return { item: count ? counted : found[0], count: count ? 0 : seen.length || found.length, name: name.trim().replace(/^["'`]|["'`]$/g, ''), exact: equal.length > 0 };
+  const touched = toTouch ? found.filter(takesTouches) : [];
+  const picked = touched.length > 0 ? touched : found;
+  return {
+    item: count ? counted : picked[0],
+    count: count ? 0 : picked.filter(({ place }) => place === '').length || picked.length,
+    next: found.indexOf(picked[1]) + 1,
+    name: name.trim().replace(/^["'`]|["'`]$/g, ''),
+    exact: equal.length > 0,
+  };
+}
+
+function namesInPart(title, wanted) {
+  const [whole, part] = [wordsOf(title), wordsOf(wanted)];
+  return part.trim() !== '' && whole.startsWith(part) && whole.slice(part.length).trim().split(' ').length <= MORE_WORDS;
 }
 
 function chooseField(items, wanted) {
-  const fields = items.filter(({ kind }) => kind === 'field').map((field, order) => ({ ...field, order }));
-  const number = /^#?(\d+)$/.exec(wanted.trim())?.[1];
-  if (number) return fields[number - 1];
-  const named = choose(fields, wanted).item;
-  if (named) return named;
-  const title = choose(items.filter(({ kind }) => kind !== 'field'), wanted).item;
-  return title && fields.find(({ index }) => index > title.index);
+  const fields = items.filter(({ order }) => order !== undefined);
+  const [, number] = NUMBER.exec(wanted) ?? [];
+  if (number) return { field: fields[number - 1] };
+  const own = choose(fields.map((field) => ({ ...field, text: field.text || (field.title ?? '') })), wanted);
+  const titled = fields.find(({ title }) => title && plain(title) === plain(wanted));
+  if (own.item && (own.exact || !titled)) return { field: items[own.item.index] };
+  if (titled) return { field: titled };
+  const near = fields.find(({ title }) => title && namesInPart(title, wanted));
+  if (near) return { field: near, guessed: true };
+  const { item: above, exact } = choose(items.filter(({ kind, under }) => kind !== 'field' && !under), wanted);
+  const field = exact && above ? fields.find(({ index }) => index > above.index) : undefined;
+  return { field, guessed: field && items.slice(above.index + 1, field.index).some(({ kind, text }) => kind === 'text' && /\p{L}/u.test(text)) };
+}
+
+function isIdle({ exact, holds, expects, due }, rest) {
+  return exact && !holds && !expects && !due.some((wait) => wait < rest);
+}
+
+function nothingComes(screen, rest) {
+  return isIdle(screen, rest) && !screen.items.some(({ kind }) => kind === 'progress indicator');
+}
+
+function isAway({ phase }) {
+  return !['resumed', 'null', undefined].includes(phase);
+}
+
+function callName(call) {
+  const name = call.split('/').at(-1);
+  return name.includes('#') ? name : name.split('.').slice(-2).join('.');
 }
 
 function chosenOf({ items }) {
@@ -285,11 +381,9 @@ export class AppSteps {
   #requests;
   #fakes;
   #root;
-  #slow = new Set();
+  #rest;
+  #phone;
   #screen;
-  #shown = '';
-  #since = 0;
-  #handled = 0;
   #faster;
   #count = 0;
   #unsent;
@@ -301,12 +395,14 @@ export class AppSteps {
     this.#requests = requests;
     this.#fakes = fakes;
     this.#root = root;
+    this.#rest = new AppRest(live, app, requests);
+    this.#phone = new PhoneScreen(live, app);
   }
 
   async start(hurry) {
-    const { at } = await this.#look();
+    const { at } = await this.#rest.look();
     if (hurry) this.#faster = (await this.#live.run(this.#app, FASTER)).id;
-    this.#screen = await this.#calm();
+    this.#screen = await this.#rest.calm();
     return { ...this.#screen, at: at || this.#screen.at };
   }
 
@@ -317,6 +413,12 @@ export class AppSteps {
   }
 
   async *run(steps) {
+    const window = await this.#windowBefore();
+    if (window) {
+      const none = steps.some((step) => !LOOKS.test(step)) ? ' None of the steps was taken.' : '';
+      yield { screen: this.#screen, window, problem: `${this.#aboutWindow(window)}${none}` };
+      return;
+    }
     if (steps.length === 0) yield { screen: this.#screen };
     try {
       const parts = inParts(steps).filter(({ length }) => length > 0);
@@ -331,15 +433,19 @@ export class AppSteps {
           await this.#take(step);
           if (!LOOKS.test(step)) this.#unsent = undefined;
         }
-        if (!part.every((step) => LOOKS.test(step))) await this.#debounced();
-        if (part.some((step) => LOOKS.test(step)) || !isMatch(parts[index + 1]?.[0] ?? '')) yield this.#show(titleOf(part, this.#count === part.length));
+        const quiet = !part.every((step) => LOOKS.test(step));
+        if (part.some((step) => LOOKS.test(step)) || !isMatch(parts[index + 1]?.[0] ?? '')) yield this.#show(titleOf(part, this.#count === part.length), { quiet });
       }
     } catch (error) {
       if (!error.step) throw error;
       const rest = steps.length - this.#count;
       const unsent = this.#unsent ? ` \`states\` never sends a change, so the app is still on that screen. To go on from there, take \`${this.#unsent}\` itself first.` : '';
       const skipped = rest > 0 ? ` The ${rest === 1 ? 'step' : `${rest} steps`} after it did not run.` : '';
-      yield { screen: await this.#calm(), problem: `Step ${this.#count}, \`${steps[this.#count - 1]}\`: ${error.message}${unsent}${skipped}` };
+      if (error.window) {
+        yield { screen: this.#screen, window: error.window, problem: `After step ${this.#count}, \`${steps[this.#count - 1]}\`: ${error.message}${skipped}` };
+        return;
+      }
+      yield { screen: await this.#rest.calm(), problem: `Step ${this.#count}, \`${steps[this.#count - 1]}\`: ${error.message}${unsent}${skipped}` };
     }
   }
 
@@ -349,7 +455,7 @@ export class AppSteps {
     const steps = way.split(NEXT_STEP);
     const grips = new Map();
     const returns = steps.some((taken) => /^(?:back|reopen)$/i.test(taken));
-    const afresh = steps.some((taken) => /^reopen$/i.test(taken)) ? '' : `\`states ${request}: reopen then ${steps.filter((taken) => !/^back$/i.test(taken)).join(' then ')}\``;
+    const afresh = steps.some((taken) => /^reopen$/i.test(taken)) ? '' : `\`states ${request}: reopen then ${steps.filter((taken) => !/^back$/i.test(taken)).join(' then ')}\`, with the steps that lead here after \`reopen\``;
     await this.#clear();
     const before = new Set((await this.#requests.since()).map(({ id }) => id));
     const start = { routes: await this.#do(ROUTES), items: JSON.stringify(this.#screen.items), chosen: chosenOf(this.#screen) };
@@ -368,7 +474,7 @@ export class AppSteps {
         const now = this.#screen.items.filter((item) => item.text === text && item.place === '');
         if (taps === steps.length || now.length !== 1 || now[0].marks.includes('selected')) continue;
         taps += 1;
-        await this.#do(touching(`${down(now[0])}, ${up(now[0])}`));
+        await this.#touchAt('tap', placeOf(now[0]));
         await this.#settle();
       }
     };
@@ -376,7 +482,7 @@ export class AppSteps {
       try {
         for (const taken of steps) await this.#take(taken, grips);
       } catch (error) {
-        throw error.step && shown ? this.#problem(`it could not send the request again: ${error.message}${afresh && ` Try ${afresh}.`}`) : error;
+        throw error.step && !error.window && shown ? this.#problem(`it could not send the request again: ${error.message}${afresh && ` Try ${afresh}.`}`) : error;
       }
       shown = true;
     };
@@ -401,22 +507,36 @@ export class AppSteps {
       const once = `the app sent no second request after \`${way}\`.${pulled || ` For a choice, take another one before it: \`states ${request}: tap <another choice> then ${way}\`.${afresh && ` For a screen that keeps what it loaded, try ${afresh}.`}`}`;
       throw this.#problem(this.#fakes.missed(sent) || (first ? never : once));
     };
+    const messageGone = async (spinning = []) => {
+      await this.#clear();
+      await this.#until((items) => items === start.items, TOAST_WAIT, (screen, rest) => isIdle(screen, rest) && screen.moving.every((tick) => spinning.includes(tick)));
+    };
+    let lost = false;
     if (!(await this.#faked(() => this.#fakes.start()))) {
-      await repeat();
+      await this.#fakes.refuse(`fake ${request}:`);
+      const problem = await repeat().then(() => undefined, (error) => error);
+      const refused = await this.#fakes.refused();
+      if (problem && !(refused && problem.step && !problem.window)) throw problem;
       const since = Date.now();
       while (!(await this.#fakes.start()) && Date.now() - since < TARGET_WAIT) await sleep(200);
-      await this.#settle();
+      const first = await this.#show(`\`${request}\`, offline`, { quiet: true });
+      lost = refused && !problem;
+      if (lost) yield first;
+      await messageGone();
     }
     const { method } = await answer('loading');
-    await this.#debounced();
-    const loading = await this.#show(`\`${request}\`, loading`);
+    const loading = await this.#show(`\`${request}\`, loading`, { quiet: true });
     yield loading;
     const seen = JSON.stringify(loading.screen.items);
     const waiting = seen === start.items ? '' : seen;
     const show = async (state) => {
-      if (!waiting || state === end) await this.#debounced();
-      const shown = await this.#show(`\`${request}\`, ${state}`, (items) => items !== waiting, RETRY_WAIT);
-      if (JSON.stringify(shown.screen.items) === waiting) this.notes.push(`\`${request}\`, ${state}: the screen still shows its loading state after ${RETRY_WAIT / 1000} seconds.`);
+      const start = Date.now();
+      const isStuck = (screen, rest) => RETRY_WAIT - rest > STUCK_AFTER && isIdle(screen, rest);
+      const shown = await this.#show(`\`${request}\`, ${state}`, { quiet: !waiting || state === end, ready: (items) => items !== waiting, wait: RETRY_WAIT, isStuck });
+      if (JSON.stringify(shown.screen.items) === waiting) {
+        const why = Date.now() - start < RETRY_WAIT ? ', with no request, timer or call to the phone under way that could end it' : '';
+        this.notes.push(`\`${request}\`, ${state}: the screen still shows its loading state after ${Math.round((Date.now() - start) / 1000)} seconds${why}.`);
+      }
       return shown;
     };
     if (method === 'GET') {
@@ -428,12 +548,11 @@ export class AppSteps {
     }
     await answer('500', method === 'GET');
     yield show('failed with a 500');
-    if (method !== 'GET') {
-      await this.#clear();
-      await this.#until((items) => items === start.items, TOAST_WAIT);
+    if (!lost) {
+      if (method !== 'GET') await messageGone(loading.screen.moving);
+      await answer('offline');
+      yield show('offline');
     }
-    await answer('offline');
-    yield show('offline');
     this.#unsent = method === 'GET' ? undefined : way;
     await this.#fakes.clear(`fake ${request}:`, earlier);
     if (method !== 'GET') return this.#clear();
@@ -449,7 +568,7 @@ export class AppSteps {
       for await (const view of fit.views(text && Number(text))) yield { ...view, ...(await this.#show(view.title)), aside: true };
     } finally {
       await fit.stop();
-      this.#screen = await this.#calm();
+      this.#screen = await this.#rest.calm();
     }
   }
 
@@ -468,7 +587,7 @@ export class AppSteps {
     } finally {
       await match.stop();
       await fit.stop();
-      this.#screen = await this.#calm();
+      this.#screen = await this.#rest.calm();
     }
   }
 
@@ -479,39 +598,83 @@ export class AppSteps {
   }
 
   async #settle() {
-    this.#since = Date.now();
-    this.#handled = 0;
-    this.#screen = await this.#calm();
+    this.#rest.begin();
+    this.#screen = await this.#rest.calm();
   }
 
-  #debounced() {
-    return sleep(Math.max(0, this.#handled + DEBOUNCE - Date.now()));
-  }
-
-  async #until(ready, wait) {
+  async #until(ready, wait, isStuck = () => false) {
     const start = Date.now();
-    while (!ready(JSON.stringify(this.#screen.items)) && Date.now() - start < wait) {
+    for (let rest = wait; rest > 0 && !ready(JSON.stringify(this.#screen.items)) && !isStuck(this.#screen, rest); rest = wait - (Date.now() - start)) {
       await sleep(200);
-      this.#screen = await this.#calm();
+      await this.#look();
     }
   }
 
-  async #show(title, ready = () => true, wait = 0) {
-    this.#screen = await this.#calm();
-    await this.#until(ready, wait);
+  async #show(title, { quiet = false, ready = () => true, wait = 0, isStuck } = {}) {
+    await this.#look(quiet);
+    await this.#until(ready, wait, isStuck);
     return { title, screen: this.#screen };
   }
 
+  async #look(quiet) {
+    const seen = await this.#rest.calm(quiet);
+    this.#screen = seen;
+    await this.#watch(seen);
+    if (this.#screen !== seen) this.#screen = await this.#rest.calm(quiet);
+  }
+
   async #take(step, grips) {
-    await this.#act(step, this.#screen, grips);
+    if (LOOKS.test(step)) return;
+    const before = this.#screen;
+    await this.#act(step, before, grips);
     await this.#settle();
+    await this.#watch(before);
+  }
+
+  async #watch(before) {
+    const { asks = [], calls, items } = this.#screen;
+    const isSilent = calls > before.calls && JSON.stringify(items) === JSON.stringify(before.items);
+    if (asks.length === 0 && !isSilent && !isAway(this.#screen)) return;
+    const window = await this.#window();
+    if (window) throw Object.assign(new Error(this.#aboutWindow(window)), { step: true, window });
+  }
+
+  async #window() {
+    let window = await this.#phone.window(this.#screen);
+    for (const start = Date.now(); !window && this.#screen.asks?.length > 0 && Date.now() - start < WINDOW_WAIT; ) {
+      await sleep(PACE);
+      const { asked } = await this.#rest.look();
+      if (!this.#screen.asks.some((call) => asked.includes(call))) await this.#settle();
+      window = await this.#phone.window(this.#screen);
+    }
+    const { asks = [] } = this.#screen;
+    if (!window && asks.length > 0) this.notes.push(`The app waits for the phone to answer ${asks.map((call) => `\`${callName(call)}\``).join(', ')}. When that opened a window of the phone, these steps can't reach it.`);
+    return window;
+  }
+
+  async #windowBefore() {
+    const { known } = this.#app;
+    if (known.window === null && !this.#screen.asks?.length && !isAway(this.#screen)) return null;
+    let window = await this.#window();
+    for (const start = Date.now(); window && this.#phone.isSame(window, known.shown, this.#screen) && Date.now() - start < CLOSE_WAIT; ) window = await this.#window();
+    if (window) return window;
+    const isOpen = () => this.#screen.asked.some((call) => known.window?.includes(call));
+    for (const start = Date.now(); isOpen() && Date.now() - start < ANSWER_WAIT; ) this.#screen = await this.#rest.calm();
+    known.window = null;
+    return null;
+  }
+
+  #aboutWindow({ device, cells }) {
+    const calls = this.#screen.asked.map((call) => `\`${callName(call)}\``);
+    Object.assign(this.#app.known, { window: this.#screen.asked, shown: cells });
+    return `iOS shows a window over the app${calls.length > 0 ? ` for ${calls.join(', ')}` : ''}, which these steps can't reach. Answer it with the simulator's own control (device ${device}), then go on here without a pause: the call waits for the app.`;
   }
 
   #act(step, screen, grips = new Map()) {
-    if (LOOKS.test(step) || /^wait\b/i.test(step)) return undefined;
+    if (/^wait\b/i.test(step)) return undefined;
     if (isFake(step)) return this.#fake(step).then(() => this.#clear());
     const [, x, y] = /^tap\s+(?:at\s+)?(\d+)\s*,\s*(\d+)$/i.exec(step) ?? [];
-    if (x) return this.#do(touching(`${down({ x, y })}, ${up({ x, y })}`));
+    if (x) return this.#touchAt('tap', offset({ x, y }));
     const [, field, text = ''] = /^enter\s+(.+?):(?:\s(.*))?$/is.exec(step) ?? [];
     if (field) return this.#enter(field, text);
     const [, target] = /^scroll to\s+(.+)$/is.exec(step) ?? [];
@@ -524,6 +687,7 @@ export class AppSteps {
     if (name) return this.#touch(name, step, verb.toLowerCase() === 'hold');
     if (/^submit$/i.test(step)) return this.#do(SUBMIT, 'no field has the focus.');
     if (/^back$/i.test(step)) return this.#back();
+    if (/^(?:run|fresh)\b/i.test(step)) throw this.#problem('it starts the app, so it has to be the first step.');
     if (/^reopen$/i.test(step)) return this.#do(REOPEN, 'this app does not show one plain widget tree, so only `hot_restart` starts it again.');
     throw this.#problem(`it is not a step this tool knows. The steps are ${FORMS}.`);
   }
@@ -555,46 +719,37 @@ export class AppSteps {
     return answer;
   }
 
-  async #look() {
-    const screen = readScreen(await this.#live.repeat(this.#app, LOOK));
-    this.#handled ||= Date.now();
-    return screen;
+  #touchAt(how, at, by) {
+    const needed = Object.entries({ place: PLACE, word: WORD }).filter(([name]) => at.includes(`${name}(`));
+    return this.#live.using(this.#app, { [how]: TOUCHES[how], ...Object.fromEntries(needed) }, `${how}(${[`() => ${at}`, by && offset(by)].filter(Boolean).join(', ')})`);
   }
 
-  async #calm() {
-    const start = Date.now();
-    for (;;) {
-      await sleep(60);
-      const screen = await this.#look();
-      const waiting = (await this.#requests.pending()).filter((id) => !this.#slow.has(id));
-      const now = Date.now();
-      const shown = screen.items.map(({ text, place, value }) => `${text} ${place} ${value}`).join('\n');
-      if (screen.drawn && shown !== this.#shown) [this.#shown, this.#since] = [shown, now];
-      if (screen.drawn && waiting.length === 0 && (!screen.busy || now - this.#since > SAME_FOR || now - start > CALM_WAIT)) return screen;
-      if (now - start > REQUEST_WAIT) {
-        waiting.forEach((id) => this.#slow.add(id));
-        return screen;
-      }
+  async #untilHeld(wanted, act) {
+    for (let left = TRIES; left > 0; left -= 1) {
+      const found = await this.#reach(wanted);
+      if ((await act(found)) !== 'gone') return found;
     }
+    throw this.#problem('it went away each time before the touch got there.');
   }
 
   async #await(pick) {
     const start = Date.now();
     for (;;) {
-      const screen = await this.#look();
+      const screen = await this.#rest.look();
       const found = pick(screen);
-      if (found || Date.now() - start > (screen.further ? SCROLL_AFTER : TARGET_WAIT)) return { found, further: screen.further, items: screen.items };
-      await sleep(200);
+      const rest = (screen.further ? SCROLL_AFTER : TARGET_WAIT) - (Date.now() - start);
+      if (found || rest < 0 || (rest < TARGET_WAIT - GIVE_UP && nothingComes(screen, rest))) return { found, further: screen.further, items: screen.items };
+      await sleep(PACE);
     }
   }
 
   async #reach(wanted) {
     const pick = ({ items }) => {
-      const found = choose(items, wanted);
+      const found = choose(items, wanted, true);
       return found.item && found;
     };
     let { found, further, items } = await this.#await(pick);
-    if (!found && further && (await this.#seek(wanted, TAP_SCROLLS))) found = pick(await this.#calm());
+    if (!found && further && (await this.#seek(pick, TAP_SCROLLS))) found = pick(await this.#rest.calm());
     if (!found) {
       const [, name] = /^(.+?)\s+#\d+$/s.exec(wanted) ?? [];
       const others = name ? choose(items, name).count : 0;
@@ -602,8 +757,8 @@ export class AppSteps {
       throw this.#problem(`nothing on the screen has that text${further ? ', and scrolling did not bring it up' : ''}.`);
     }
     if (found.item.place !== '') {
-      await this.#do(revealing(found.item.index));
-      found = pick(await this.#calm()) ?? found;
+      await this.#reveal(found.item);
+      found = pick(await this.#rest.calm()) ?? found;
     }
     if (found.item.place === 'covered' && (await this.#do(CLEAR)) !== 'none') {
       await this.#settle();
@@ -615,41 +770,92 @@ export class AppSteps {
   }
 
   async #touch(wanted, step, hold) {
-    const { item, count, name, exact } = await this.#reach(wanted);
-    const point = !exact && item.kind === 'text' ? /^(\d+),(\d+)$/.exec(await this.#do(pointing(item.index, name))) : null;
-    const at = point ? { x: point[1], y: point[2] } : item;
+    const { item, count, next, exact } = await this.#untilHeld(wanted, (found) => this.#press(found, hold));
     if (!exact) this.notes.push(`\`${step}\` used ${quoted(item.text)}.`);
-    if (count > 1) this.notes.push(`${count} things match \`${step}\`; it used the first. Add #2 for the next.`);
-    if (!hold) return this.#do(touching(`${down(at)}, ${up(at)}`));
-    await this.#do(touching(down(at)));
+    if (count > 1) this.notes.push(`${count} things match \`${step}\`; it used the first. Add #${next} for the next.`);
+    if (item.marks.includes('disabled')) this.notes.push(`${quoted(item.text)} is disabled.`);
+  }
+
+  async #press({ item, name, exact }, hold) {
+    if (item.kind.startsWith('native')) return this.#pressNative(item);
+    const at = `${!exact && item.kind === 'text' ? `word(${item.id}, ${dart(item.text)}, ${dart(name.toLowerCase())}) ?? ` : ''}${placeOf(item)}`;
+    const answer = await this.#touchAt(hold ? 'press' : 'tap', at);
+    if (!hold || answer === 'gone') return answer;
     await sleep(700);
-    return this.#do(touching(up(at)));
+    return this.#touchAt('release', `${at} ?? ${offset(item)}`);
+  }
+
+  async #pressNative({ id, text }) {
+    const pressed = await this.#live.using(this.#app, { native: NATIVE }, `native(${id}, ${dart(text)})`);
+    if (pressed === 'none') throw this.#problem('the phone draws it, not Flutter, so only a tool that controls the simulator itself can touch it.');
+    const { known } = this.#app;
+    if (!known.pressed && pressed !== 'gone') this.notes.push(`The phone draws ${quoted(text)}, not Flutter, so this called what its widget does for a tap.`);
+    known.pressed ||= pressed !== 'gone';
+    return pressed;
+  }
+
+  #reveal({ id, text }) {
+    return this.#live.using(this.#app, { reveal: REVEAL }, `reveal(${id}, ${dart(text)})`);
   }
 
   async #enter(wanted, text) {
-    const { found: field, further } = await this.#await(({ items }) => chooseField(items, wanted));
-    if (!field) throw this.#problem(`no field on the screen has that name.${further ? ` The screen scrolls further ${further}, so try \`scroll to ${wanted}\` before it.` : ''}`);
-    if (field.marks.includes('obscured')) throw this.#problem('this field hides what is typed, so it is for the user to fill in.');
-    if (field.marks.includes('read-only')) throw this.#problem('this field is read-only. Tap it instead.');
-    if (text && field.value === text) {
-      await this.#do(entering(field.order, ''));
-      await this.#calm();
+    for (let left = TRIES; left > 0; left -= 1) {
+      const { field, guessed } = await this.#field(wanted);
+      const { id, value } = field;
+      const type = (given) => this.#live.using(this.#app, { enter: ENTER }, `enter(${id}, ${dart(given)})`);
+      if (text && value === text) {
+        await type('');
+        await this.#rest.calm();
+      }
+      if ((await type(text)) === 'gone') continue;
+      if (guessed) this.notes.push(`\`enter ${wanted}\` used the field ${nameOf(field)}.`);
+      return;
     }
-    return this.#do(entering(field.order, text));
+    throw this.#problem('the field went away each time before the text got there.');
+  }
+
+  async #field(wanted) {
+    const pick = ({ items }) => {
+      const chosen = chooseField(items, wanted);
+      return chosen.field && chosen;
+    };
+    const { found, further, items } = await this.#await(pick);
+    const fields = items.filter(({ order }) => order !== undefined);
+    if (!found && NUMBER.test(wanted)) throw this.#problem(`a number counts the fields on the screen at that point, which are ${fields.length}.`);
+    const chosen = found ?? (further ? await this.#seek(pick, TAP_SCROLLS) : undefined);
+    if (!chosen) {
+      const isUnder = choose(items.filter(({ kind, under }) => kind === 'field' && under), wanted).item;
+      const why = isUnder ? 'a sheet, dialog or menu is open over that field' : `no field on the screen has that name${further ? ', and scrolling did not bring it up' : ''}`;
+      const names = fields.slice(0, MAX_FIELDS).map(nameOf).join(', ');
+      throw this.#problem(`${why}.${names && ` ${fields.length === 1 ? 'The field there is' : 'The fields there are'} ${names}${fields.length > MAX_FIELDS ? '…' : ''}.`}`);
+    }
+    const { marks } = chosen.field;
+    if (marks.includes('read-only')) throw this.#problem('this field is read-only. Tap it instead.');
+    if (marks.includes('obscured') && (await this.#isForProduction())) throw this.#problem('this field hides what is typed, and this is the app for production, so it is for the user to fill in.');
+    return chosen;
+  }
+
+  async #isForProduction() {
+    const { uri, args = [] } = readRecord(this.#root, 'launch');
+    const flavor = await this.#live.repeat(this.#app, FLAVOR).catch(() => '');
+    return [this.#app.main, flavor, ...(uri === this.#app.uri ? args : [])].some((name) => PRODUCTION.test(name));
+  }
+
+  #scrollOnce(direction) {
+    return this.#live.using(this.#app, { scroll: SCROLL }, `scroll(AxisDirection.${direction})`);
   }
 
   async #scroll(direction) {
-    const answer = await this.#do(scrolling(direction));
+    const answer = await this.#scrollOnce(direction);
     if (answer) this.notes.push(`\`scroll ${direction}\` did nothing: ${answer === 'end' ? 'it is already at the end' : 'nothing on the screen scrolls that way'}.`);
   }
 
-  async #seek(wanted, most) {
-    const visible = ({ items }) => choose(items, wanted).item;
-    let found = visible(await this.#calm());
+  async #seek(pick, most) {
+    let found = pick(await this.#rest.calm());
     for (const direction of found ? [] : ['down', 'up']) {
       for (let count = 0; !found && count < most; count += 1) {
-        const answer = await this.#do(scrolling(direction));
-        found = visible(await this.#calm());
+        const answer = await this.#scrollOnce(direction);
+        found = pick(await this.#rest.calm());
         if (answer) break;
       }
     }
@@ -657,17 +863,18 @@ export class AppSteps {
   }
 
   async #scrollTo(wanted) {
-    const found = await this.#seek(wanted, MAX_SCROLLS);
+    const found = await this.#seek(({ items }) => choose(items, wanted).item, MAX_SCROLLS);
     if (!found) throw this.#problem('scrolling to both ends did not bring up that text.');
-    if (found.place !== '') await this.#do(revealing(found.index));
+    if (found.place !== '') await this.#reveal(found);
   }
 
   async #swipe(direction, start, { width, height, items }, grips) {
-    const gone = start && !choose(items, start).item && grips.get(start);
-    const item = !start ? { x: Math.round(width / 2), y: Math.round(height / 2) } : gone || (await this.#reach(start)).item;
-    grips.set(start, item);
     const along = direction === 'left' || direction === 'right' ? { x: Math.round(width * 0.6), y: 0 } : { x: 0, y: Math.round(height * 0.5) };
     const sign = direction === 'left' || direction === 'up' ? -1 : 1;
-    return this.#do(dragging(item, { x: along.x * sign, y: along.y * sign }));
+    const drag = (at) => this.#touchAt('drag', at, { x: along.x * sign, y: along.y * sign });
+    if (!start) return drag(offset({ x: Math.round(width / 2), y: Math.round(height / 2) }));
+    if (grips.has(start) && !choose(items, start).item) return drag(offset(grips.get(start)));
+    const { item } = await this.#untilHeld(start, (found) => drag(placeOf(found.item)));
+    grips.set(start, item);
   }
 }

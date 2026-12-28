@@ -1,5 +1,5 @@
 import { STATUS_CODES } from 'node:http';
-import { dioClients } from './app-dio.mjs';
+import { dioClients, registered } from './app-dio.mjs';
 import { address } from './app-requests.mjs';
 import { dart } from './live-app.mjs';
 import { Refusal } from './refusal.mjs';
@@ -127,6 +127,29 @@ const INSTALL = (clients) => `() {
   return <String, Object>{'set': set, 'stop': stop, 'told': told};
 }()`;
 
+const REFUSE = ({ path, query }) => `() {
+  final before = HttpOverrides.current;
+  final usual = HttpOverrides.runZoned(() => HttpOverrides.current!);
+  final wanted = <String, String>{${Object.entries(query).map((pair) => pair.map(dart).join(': ')).join(', ')}};
+  final refused = <Uri>[];
+  final refusing = HttpOverrides.runZoned(() => HttpOverrides.current!, findProxyFromEnvironment: (uri, environment) {
+    final isNamed = RegExp(${dart(path)}).hasMatch(uri.path) && wanted.keys.every((key) => uri.queryParameters[key] == wanted[key]);
+    if (!isNamed || !StackTrace.current.toString().contains('package:dio/')) return usual.findProxyFromEnvironment(uri, environment);
+    refused.add(uri);
+    throw const SocketException('Failed host lookup');
+  });
+  HttpOverrides.global = refusing;
+  late final Timer limit;
+
+  void end() {
+    limit.cancel();
+    if (identical(HttpOverrides.current, refusing)) HttpOverrides.global = before;
+  }
+
+  limit = Timer(const Duration(minutes: 1), end);
+  return <String, Object>{'refused': refused, 'end': end};
+}()`;
+
 function parse(step) {
   const [, method = '', target = '', reply = ''] = STEP.exec(step) ?? [];
   return (method || target) && { method: method.toUpperCase(), target: target || '/', reply: reply.trim() };
@@ -191,7 +214,9 @@ export class AppFakes {
   #live;
   #app;
   #state;
+  #refusing;
   #library;
+  #adapter;
   #fakes = [];
   #set = new Map();
 
@@ -209,9 +234,19 @@ export class AppFakes {
     const { method, target, reply } = parse(step);
     if (!target) throw new Refusal(`write it as ${FORM}.`);
     const fake = { id: this.#fakes.length, step, known, method, ...readTarget(target, method), ...readReply(reply) };
-    if (!(await this.start())) throw new Refusal('the app has made no `dio` client yet. Open a screen that sends a request first.');
+    if (!(await this.start())) throw new Refusal('the app has made no `dio` client yet. Open a screen that sends a request first, or use `states`, which needs none.');
     await this.#put(`${method} ${target}`, fake);
+    await this.#refuseNoMore();
     this.#fakes.push(fake);
+  }
+
+  async refuse(step) {
+    const { method, target } = parse(step);
+    this.#refusing = (await this.#live.run(this.#app, REFUSE(readTarget(target, method)), { library: this.#adapter })).id;
+  }
+
+  async refused() {
+    return (await this.#live.evaluate(this.#app, `() { return '\${state['refused'].isNotEmpty}'; }()`, { scope: { state: this.#refusing } })) === 'true';
   }
 
   current(step) {
@@ -246,9 +281,16 @@ export class AppFakes {
   }
 
   async stop() {
+    await this.#refuseNoMore().catch(() => {});
     const end = () => this.#do(`state['stop'](); return ''`);
     if (this.#state) await end().catch(() => this.#live.find().then(end)).catch(() => {});
     this.#state = undefined;
+  }
+
+  async #refuseNoMore() {
+    const state = this.#refusing;
+    this.#refusing = undefined;
+    if (state) await this.#live.evaluate(this.#app, `() { state['end'](); return ''; }()`, { scope: { state } });
   }
 
   async #told() {
@@ -271,10 +313,12 @@ export class AppFakes {
   async #install() {
     const found = await dioClients(this.#live, this.#app);
     if (!found) throw new Refusal('only requests sent with `dio` can be answered this way, and this app does not use it.');
-    const { library, clients } = found;
+    const { library } = found;
     this.#library = library('dio_mixin.dart');
+    this.#adapter = library('adapters/io_adapter.dart');
+    const clients = Object.keys(found.clients).length > 0 ? found.clients : await registered(this.#live, this.#app, found);
     if (Object.keys(clients).length === 0) return undefined;
-    const offline = await this.#live.run(this.#app, `const SocketException('Failed host lookup')`, { library: library('adapters/io_adapter.dart') });
+    const offline = await this.#live.run(this.#app, `const SocketException('Failed host lookup')`, { library: this.#adapter });
     const scope = { ...clients, offline: offline.id };
     return (await this.#live.run(this.#app, INSTALL(Object.keys(clients).join(', ')), { library: this.#library, scope })).id;
   }
