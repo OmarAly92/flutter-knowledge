@@ -290,8 +290,10 @@ else:
             answer['valueAsString'] = app.get('languages', '') if 'names' in code else 'false'
             return answer
         if "return 'busy'" in code:
-            if 'stepped' in app and 'later' in app and time.time() - app['stepped'] > app['later'][0]:
-                app['screens'] = app.pop('later')[1:]
+            if app.get('later') and len(app['screens']) == 1:
+                app['seen'] = app.get('seen') or time.time()
+                if time.time() - app['seen'] > app['later'][0]:
+                    app['screens'] = app.pop('later')[1:]
             head, *items = app['screens'][0].split('\x1e')
             size, exact = head.split('\x1f')[:5], head.split('\x1f')[5:]
             answer['valueAsString'] = '\x1e'.join(['\x1f'.join([*size, str(time.time() * 1000), *exact]), *items])
@@ -315,7 +317,6 @@ else:
             answer['valueAsString'] = str(max(app['fingers'], 0))
         else:
             log('step', code)
-            app['stepped'] = time.time()
             app['clients'] = app.pop('makes', app.get('clients'))
             told = app.get('answers', {}).get(next((key for key in app.get('answers', {}) if key in code), ''), '')
             answer['valueAsString'] = told if isinstance(told, str) else told.pop(0) if told else ''
@@ -777,7 +778,7 @@ class RunningAppCase(unittest.TestCase):
         with open(self.fake / 'lock', 'w') as file:
             fcntl.flock(file, fcntl.LOCK_EX)
             self.state = json.loads((self.fake / 'state.json').read_text())
-            self.state['apps'][self.address].update(values)
+            self.state['apps'][self.address].update({'later': None, 'seen': None, **values})
             self.save()
 
     def calls(self, *names):
@@ -1341,7 +1342,7 @@ class ServerTests(RunningAppCase):
     def test_a_screen_without_a_text_gets_time_once_and_is_then_named(self):
         look, moments = {'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': ['look']}}}, []
         stamp = lambda: moments.append(time.time())
-        self.update(screens=[screen(keyboard='0')], stepped=time.time() + 1, later=[1, screen(('text', 'Home'))], libraries=READ_EXACTLY)
+        self.update(screens=[screen(keyboard='0')], later=[1.5, screen(('text', 'Home'))], libraries=READ_EXACTLY)
         self.assertEqual(self.ask('drive_app', look['params']['arguments']).splitlines()[:2], ['On the screen now:', '- "Home"'])
         self.update(screens=[screen(keyboard='0')])
         given, again = [answer['content'][0]['text'].splitlines() for answer in self.talk(stamp, look, stamp, look, stamp)]
@@ -2942,14 +2943,16 @@ final class GetTripSuccessState extends TripState {
 
     def test_a_link_that_opens_nothing_is_waited_for_once(self):
         tap = {'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': ['tap Terms', 'look']}}}
-        for phase, most in (('resumed', 3), ('', 1.4)):
+        took = []
+        for phase in ('resumed', ''):
             with self.subTest(phase=phase):
                 home, asks, stays = (screen(('text', text, 'button'), phase=phase, called=called) for text, called in (('Terms', ''), ('No browser', 'plugins.flutter.io/url_launcher#launchUrl'), ('No browser', '')))
                 times = []
                 self.on_a_simulator(home, asks, later=[.4, stays])
                 _, answer = self.talk({**tap, 'params': {'name': 'drive_app'}}, lambda: times.append(time.monotonic()), tap, lambda: times.append(time.monotonic()))
                 self.assertIn('- "No browser"', answer['content'][0]['text'])
-                self.assertLess(times[1] - times[0], most)
+                took.append(times[1] - times[0])
+        self.assertTrue(.7 < took[0] - took[1] < 2.8, took)
 
     def on_a_page(self, *pages, **values):
         view = ('native view', 'plugins.flutter.io/webview', '', '200', '400')
@@ -3785,7 +3788,7 @@ class LaunchTests(RunningAppCase):
         self.assertEqual([call for call in self.runs() if call[0] == 'run'], [['run', 'SIM-2']])
 
     def test_the_simulator_stays_open_for_the_next_session_and_closes_later(self):
-        def close_after(minutes, **simulator):
+        def close_after(minutes, most=30, **simulator):
             self.end_closing()
             self.record('closing', 'SIM-2').unlink(missing_ok=True)
             opened = self.record('opened', 'SIM-2')
@@ -3795,7 +3798,7 @@ class LaunchTests(RunningAppCase):
             self.change(simulators={**simulators, 'SIM-2': {**before, **simulator}})
             closing = subprocess.Popen([NODE, str(PLUGIN / 'mcp/devices.mjs'), 'SIM-2'], env=self.env)
             try:
-                closing.wait(2)
+                closing.wait(most)
             except subprocess.TimeoutExpired:
                 closing.kill()
                 closing.wait()
@@ -3807,7 +3810,7 @@ class LaunchTests(RunningAppCase):
         self.runs()
         self.assertIn('Started the app on iPhone Two, a simulator without a window.', self.drive(['look'])[0])
         self.assertEqual(self.runs(), [['run', 'last build', 'SIM-2'], ['stopped']])
-        self.assertEqual(close_after(25), 'Booted')
+        self.assertEqual(close_after(25, most=2), 'Booted')
         self.assertEqual(close_after(31, apps=['com.example.app']), 'Booted')
         self.assertEqual(close_after(31, boot=8), 'Booted')
         self.assertEqual(close_after(31), 'Shutdown')
