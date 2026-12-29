@@ -9,11 +9,16 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:get_it/get_it.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'code.dart';
 import 'counter.dart';
+import 'meals.dart';
 import 'mine.dart';
 import 'profile.dart';
+import 'router.dart';
+import 'seats.dart';
 import 'stops.dart';
 import 'tight.dart';
+import 'visits.dart';
 
 const server = String.fromEnvironment('SERVER');
 const easy = true;
@@ -22,6 +27,7 @@ const languages = [Locale('en'), Locale('ar')];
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   GetIt.instance.registerLazySingleton(() => api);
+  GetIt.instance.registerLazySingleton(VisitsCubit.new);
   if (!easy) return runApp(const App());
   SharedPreferences.setMockInitialValues({});
   await EasyLocalization.ensureInitialized();
@@ -30,7 +36,7 @@ Future<void> main() async {
       supportedLocales: languages,
       path: 'assets/translations',
       startLocale: languages.first,
-      child: const App(),
+      child: const SharedVisits(child: App()),
     ),
   );
 }
@@ -46,7 +52,13 @@ class App extends StatelessWidget {
       localizationsDelegates: easy
           ? context.localizationDelegates
           : GlobalMaterialLocalizations.delegates,
-      home: const HomeScreen(),
+      initialRoute: 'home-screen',
+      onGenerateRoute: (settings) => settings.name == 'home-screen'
+          ? MaterialPageRoute(
+              settings: settings,
+              builder: (_) => const HomeScreen(),
+            )
+          : makeRoute(settings),
     );
   }
 }
@@ -68,7 +80,13 @@ class HomeScreen extends StatelessWidget {
             tooltip: 'Filter',
             onPressed: () => showModalBottomSheet<void>(
               context: context,
-              builder: (_) => const ListTile(title: Text('Only mine')),
+              builder: (sheet) => ListTile(
+                title: const Text('Only mine'),
+                trailing: IconButton(
+                  onPressed: Navigator.of(sheet).pop,
+                  icon: const Icon(Icons.close),
+                ),
+              ),
             ),
             icon: const Icon(Icons.filter_list),
           ),
@@ -120,6 +138,18 @@ class HomeScreen extends StatelessWidget {
               TextButton(
                 onPressed: () => open(context, const ProfileScreen()),
                 child: const Text('Profile'),
+              ),
+              TextButton(
+                onPressed: () => open(context, const CodeScreen()),
+                child: const Text('Code'),
+              ),
+              TextButton(
+                onPressed: () => open(context, const SeatsScreen()),
+                child: const Text('Seats'),
+              ),
+              TextButton(
+                onPressed: () => open(context, const MealsScreen()),
+                child: const Text('Meals'),
               ),
               TextButton(
                 onPressed: () => throw StateError('No trip is selected'),

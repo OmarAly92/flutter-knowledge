@@ -1,66 +1,76 @@
-import { execFile } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
-const PLACE = { from: 'dart:io', source: '() => Platform.resolvedExecutable' };
-const SIMULATOR = /\/CoreSimulator\/Devices\/([\w-]+)\//;
 const COLUMNS = 40;
+const WIDEST = 11;
 const FINE = 5;
-const DIFFERENT = 24;
-const COVERED = 0.05;
+const DIFFERENT = 16;
+const COVERED = 0.02;
+const GLIMPSE = 24;
+const TOP = 0.08;
 const MOVES = 4;
 const ENOUGH = 0.25;
 const STILL_WITHIN = 8000;
+const SHOWN_WITHIN = 6000;
+const BETWEEN = 300;
+const SMALL = 0.25;
+const APART = 0.1;
 
-function done(command, args) {
-  return new Promise((ready, refuse) => {
-    execFile(command, args, { timeout: 20000 }, (error, stdout) => (error ? refuse(error) : ready(stdout)));
-  });
-}
+const columnsOf = (width) => Math.max(COLUMNS, Math.round(width / WIDEST));
 
-function light(red, green, blue) {
-  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-}
-
-function cells(width, height, at) {
-  const lines = Math.floor(height / FINE);
+function cellsOf({ width, height, at }) {
+  const light = ([red, green, blue]) => 0.2126 * red + 0.7152 * green + 0.0722 * blue;
   const average = (column, row) => {
     let sum = 0;
-    for (let place = 0; place < FINE * FINE; place += 1) sum += at(column * FINE + (place % FINE), row * FINE + Math.floor(place / FINE));
+    for (let place = 0; place < FINE * FINE; place += 1) {
+      const color = at(column * FINE + (place % FINE), row * FINE + Math.floor(place / FINE));
+      if (!color) return undefined;
+      sum += light(color);
+    }
     return sum / (FINE * FINE);
   };
-  return Array.from({ length: lines }, (_, row) => Array.from({ length: COLUMNS }, (__, column) => average(column, row)));
-}
-
-function readBitmap(file) {
-  const data = readFileSync(file);
-  const [start, width, lines, size] = [data.readUInt32LE(10), data.readInt32LE(18), data.readInt32LE(22), data.readUInt16LE(28) / 8];
-  const height = Math.abs(lines);
-  const line = Math.ceil((width * size) / 4) * 4;
-  return cells(width, height, (x, y) => {
-    const place = start + (lines < 0 ? y : height - 1 - y) * line + x * size;
-    return light(data[place + 2], data[place + 1], data[place]);
-  });
-}
-
-function readRaw(bytes) {
-  const data = Buffer.from(bytes, 'base64');
-  const width = COLUMNS * FINE;
-  return cells(width, data.length / 4 / width, (x, y) => light(data[(y * width + x) * 4], data[(y * width + x) * 4 + 1], data[(y * width + x) * 4 + 2]));
+  return Array.from({ length: Math.floor(height / FINE) }, (_, row) => Array.from({ length: Math.floor(width / FINE) }, (__, column) => average(column, row)));
 }
 
 function placesOf(cells, { width, height, top, keyboard = 0, natives = [] }) {
   const isOurs = (x, y) => y > top && y < height - keyboard && !natives.some(([left, above, wide, high]) => x >= left && x <= left + wide && y >= above && y <= above + high);
-  return cells.flatMap((line, row) => line.flatMap((_, column) => (isOurs(((column + 0.5) * width) / COLUMNS, ((row + 0.5) * height) / cells.length) ? [[row, column]] : [])));
+  return cells.flatMap((line, row) => line.flatMap((_, column) => (isOurs(((column + 0.5) * width) / line.length, ((row + 0.5) * height) / cells.length) ? [[row, column]] : [])));
 }
 
 function changed(one, other, places, most) {
   return places.filter(([row, column]) => Math.abs(one[row][column] - (other[row]?.[column] ?? one[row][column])) > most);
 }
 
-function isCovered(own, phone, places) {
-  return changed(own, phone, places, DIFFERENT).length > COVERED * places.length;
+function rangeAt(cells, row, column) {
+  const near = [-1, 0, 1].flatMap((down) => [-1, 0, 1].map((across) => cells[row + down]?.[column + across])).filter((light) => light !== undefined);
+  return { least: Math.min(...near) - DIFFERENT, most: Math.max(...near) + DIFFERENT };
+}
+
+function foreign(own, phone, places) {
+  const fits = (light, { least, most }) => light >= least && light <= most;
+  return places.filter(([row, column]) => phone[row]?.[column] !== undefined && !(fits(own[row][column], rangeAt(phone, row, column)) && fits(phone[row][column], rangeAt(own, row, column))));
+}
+
+function isBlank(cells) {
+  const lights = cells.slice(Math.ceil(cells.length * TOP)).flat().filter((light) => light !== undefined);
+  return Math.max(...lights) - Math.min(...lights) < DIFFERENT;
+}
+
+function isCovered(own, phone, places, isBrief) {
+  return foreign(own, phone, places).length > (isBrief ? GLIMPSE : COVERED * places.length);
+}
+
+function isSmall(over, height) {
+  const rows = [...new Set(over.map(([row]) => row))];
+  let first = rows[0];
+  return rows.every((row, index) => {
+    if (index > 0 && row - rows[index - 1] > APART * height) first = row;
+    return row - first < SMALL * height;
+  });
+}
+
+function found(shot, own, places) {
+  const over = foreign(own, shot.cells, places);
+  return { ...shot, over, isSmall: isSmall(over, own.length) };
 }
 
 export class PhoneScreen {
@@ -72,40 +82,56 @@ export class PhoneScreen {
     this.#app = app;
   }
 
-  async id() {
-    this.#app.place ??= this.#live.using(this.#app, { place: PLACE }, 'place()').catch(() => '');
-    return SIMULATOR.exec(await this.#app.place)?.[1];
-  }
-
   async picture({ width }) {
-    const device = await this.id();
-    return device && this.#shot(device, width).then(({ picture }) => picture, () => undefined);
+    const phone = await this.#live.phone(this.#app);
+    return phone && this.#shot(phone, width).then(({ picture }) => picture, () => undefined);
   }
 
-  async window(screen) {
-    const device = await this.id();
-    if (!device) return undefined;
+  async settled({ width }) {
+    const phone = await this.#live.phone(this.#app);
+    let shot = await this.#shot(phone, width);
+    for (const start = Date.now(); Date.now() - start < SHOWN_WITHIN; ) {
+      await sleep(BETWEEN);
+      const next = await this.#shot(phone, width);
+      const isStill = shot.cells.every((line, row) => line.every((one, column) => !(Math.abs(one - next.cells[row][column]) > MOVES)));
+      shot = next;
+      if (isStill && !isBlank(shot.cells)) break;
+    }
+    return shot;
+  }
+
+  async window(screen, { isBrief = false, isEarly = false } = {}) {
+    const phone = await this.#live.phone(this.#app);
+    if (!phone) return undefined;
     try {
-      return await this.#compare(device, screen);
+      const id = await phone.cover?.();
+      if (id) return { id };
+      if (isEarly && phone.cover) return null;
+      const over = await this.#compare(phone, screen, isBrief);
+      return over && { ...over, hasFocus: id === '' };
     } catch {
       return undefined;
     }
   }
 
-  async #compare(device, screen) {
-    const both = () => Promise.all([this.#shot(device, screen.width), this.#own(screen)]);
+  async #compare(phone, screen, isBrief) {
+    const both = () => Promise.all([this.#shot(phone, screen.width), this.#own(screen.width)]);
     let [shot, own] = await both();
     if (Math.abs(own.length - shot.cells.length) > 1) return undefined;
     const ours = placesOf(own, screen);
     let still = ours;
-    for (const start = Date.now(); isCovered(own, shot.cells, still); ) {
+    for (const start = Date.now(); isCovered(own, shot.cells, still, isBrief); ) {
       const [nextShot, nextOwn] = await both();
       const moving = new Set(changed(own, nextOwn, still, MOVES));
-      const isAtRest = changed(shot.cells, nextShot.cells, still.filter((place) => !moving.has(place)), MOVES).length === 0;
       still = still.filter((place) => !moving.has(place));
+      if (isBrief) {
+        const seen = [nextShot, shot].find(({ cells }) => isCovered(own, cells, still, isBrief));
+        return seen ? found(seen, own, still) : null;
+      }
+      const isAtRest = changed(shot.cells, nextShot.cells, still, MOVES).length === 0;
       [shot, own] = [nextShot, nextOwn];
       if (still.length < ENOUGH * ours.length) return undefined;
-      if ((isAtRest || Date.now() - start > STILL_WITHIN) && isCovered(own, shot.cells, still)) return { device, ...shot };
+      if ((isAtRest || Date.now() - start > STILL_WITHIN) && isCovered(own, shot.cells, still, isBrief)) return found(shot, own, still);
     }
     return null;
   }
@@ -114,22 +140,18 @@ export class PhoneScreen {
     return shown !== undefined && changed(cells, shown, placesOf(cells, { width, height, top }), MOVES).length === 0;
   }
 
-  async #own({ width }) {
-    return readRaw(await this.#live.picture(this.#app, (COLUMNS * FINE - 0.01) / width, 'rawRgba'));
+  isStillThere({ cells, over }, last) {
+    return last !== undefined && changed(cells, last, over, MOVES).length === 0;
   }
 
-  async #shot(device, width) {
-    const folder = mkdtempSync(join(tmpdir(), 'flutter-knowledge-screen-'));
-    const [full, shown, small] = ['full.png', 'shown.jpg', 'small.bmp'].map((name) => join(folder, name));
-    try {
-      await done('xcrun', ['simctl', 'io', device, 'screenshot', '--type=png', full]);
-      await Promise.all([
-        done('sips', ['--resampleWidth', `${Math.round(width)}`, '-s', 'format', 'jpeg', '-s', 'formatOptions', '80', full, '--out', shown]),
-        done('sips', ['--resampleWidth', `${COLUMNS * FINE}`, '-s', 'format', 'bmp', full, '--out', small]),
-      ]);
-      return { picture: { type: 'image', data: readFileSync(shown).toString('base64'), mimeType: 'image/jpeg' }, cells: readBitmap(small) };
-    } finally {
-      rmSync(folder, { recursive: true, force: true });
-    }
+  async #own(width) {
+    const columns = columnsOf(width);
+    const lights = Buffer.from(await this.#live.lights(this.#app, columns), 'base64');
+    return Array.from({ length: lights.length / columns }, (_, row) => [...lights.subarray(row * columns, (row + 1) * columns)]);
+  }
+
+  async #shot(phone, width) {
+    const { picture, pixels } = await phone.shot(width, columnsOf(width) * FINE);
+    return { picture, cells: cellsOf(pixels) };
   }
 }

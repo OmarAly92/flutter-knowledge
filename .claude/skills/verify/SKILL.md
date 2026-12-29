@@ -13,7 +13,7 @@ The test suites check the scripts. They can't show what an agent does with the t
 python3 scripts/focused_checks.py --base master
 ```
 
-A fresh clone needs Node 22+ and `python3 -m pip install 'PyYAML>=6,<7' 'Pillow>=10.1,<13' 'numpy>=1.26,<3' 'fonttools>=4.50,<5'`. The `layout_tree` and `html_to_theme` suites also need Chrome and `playwright`.
+A fresh clone needs Node 22+ and `python3 -m pip install 'PyYAML>=6,<7' 'Pillow>=10.1,<13' 'numpy>=1.26,<3' 'fonttools>=4.50,<5'`. The `layout_tree`, `html_to_theme` and `web_pages` suites also need Chrome and `playwright`.
 
 ## 2. Make a project to try it on
 

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Checkout</title>
+<style>
+  body { margin: 0; padding: 12px; font: 14px sans-serif; }
+  form > * { display: block; margin: 0 0 6px; }
+  .hidden { display: none; }
+  .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .gift, .gift * { cursor: pointer; }
+  .note { position: relative; height: 24px; }
+  .note div { position: absolute; inset: 0; background: white; }
+  iframe { width: 300px; height: 40px; border: 0; }
+  #more { height: 900px; }
+</style>
+</head>
+<body>
+<h1>Your order</h1>
+<p>Total: <b>EGP 120</b> for
+  two books</p>
+<p class="hidden">An offer that nobody sees</p>
+<div class="note"><span>Old price</span><div>Nothing to pay on delivery</div></div>
+<form id="order">
+  <label>Name <input name="name"></label>
+  <input name="card" placeholder="Card number" inputmode="numeric">
+  <input name="expiry" aria-label="Expiry" maxlength="5">
+  <input name="pin" type="password" placeholder="PIN" value="12">
+  <label for="city">City</label>
+  <select id="city" name="city"><option>Cairo</option><option>Luxor</option></select>
+  <input name="day" type="date" aria-label="Delivery">
+  <input name="coupon" placeholder="Coupon" disabled>
+  <label class="switch"><input type="checkbox" name="terms"><span>I accept the</span> <a href="#terms">terms</a></label>
+  <input type="radio" name="pay" id="cash" value="cash"><label for="cash">Cash</label>
+  <button type="submit">Pay now</button>
+</form>
+<div class="gift" id="gift"><span>Add a gift</span></div>
+<button id="close" aria-label="Close"><svg width="20" height="20"><rect width="20" height="20"></rect></svg></button>
+<img alt="Free delivery" width="20" height="20" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+<shop-badge></shop-badge>
+<iframe id="own" srcdoc="<button onclick='parent.told(`help`)'>Help</button>"></iframe>
+<iframe src="https://bank.example.invalid/check"></iframe>
+<p id="result">Nothing yet</p>
+<div id="more"></div>
+<button id="place">Place order</button>
+<script>
+  function told(text) { document.querySelector('#result').textContent = text; }
+  const watched = document.querySelector('[name=card]');
+  const { get, set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  let [known, typed] = ['', ''];
+  Object.defineProperty(watched, 'value', { get() { return get.call(this); }, set(value) { known = `${value}`; set.call(this, value); } });
+  watched.addEventListener('input', () => { if (get.call(watched) !== known) typed = known = get.call(watched); });
+  document.querySelector('#order').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const given = Object.fromEntries(new FormData(event.target));
+    told(['name', 'expiry', 'pin', 'city', 'day', 'terms', 'pay'].map((name) => given[name] ?? 'none').concat(typed).join(' '));
+  });
+  const heard = [];
+  for (const name of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) document.querySelector('#gift').addEventListener(name, () => { heard.push(name); told(heard.join(' ')); });
+  document.querySelector('#close').addEventListener('click', (event) => event.currentTarget.remove());
+  document.querySelector('#place').addEventListener('click', ({ currentTarget }) => { currentTarget.textContent = 'Placed'; });
+  customElements.define('shop-badge', class extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: 'open' }).innerHTML = '<button>Follow us</button>';
+      this.shadowRoot.querySelector('button').addEventListener('click', () => told('followed'));
+    }
+  });
+</script>
+</body>
+</html>

@@ -22,12 +22,13 @@ SUITES = {
         'compare', 'design_cache', 'verification_runner', 'stage_usage',
         'golden_handoff', 'html_to_theme', 'layout_tree', 'benchmark_grade', 'core_references',
         'stop_hook', 'generated_guard', 'package_guard', 'running_app', 'weak_tests',
-        'plugin_feedback', 'project_folder',
+        'plugin_feedback', 'project_folder', 'web_pages',
     )
 }
 SUITES['calibration'] = SKILLS + 'visual-verification/tests/test_calibration.py'
 INIT = {'flutter_init', 'flutter_init_bootstrap', 'flutter_core', 'flutter_review'}
 HOOKS_AND_SERVER = {'stop_hook', 'generated_guard', 'package_guard', 'running_app', 'plugin_feedback', 'project_folder'}
+BROWSER = {'layout_tree', 'html_to_theme', 'web_pages'}
 VISUAL = {'compare', 'design_cache', 'verification_runner', 'calibration', 'golden_handoff'}
 GROUPS = {
     'flutter-init': INIT,
@@ -121,10 +122,14 @@ def select(paths):
             if path.startswith(('plugins/flutter-knowledge/hooks/', 'plugins/flutter-knowledge/mcp/',
                                 'plugins/flutter-knowledge/.claude-plugin/', 'plugins/flutter-knowledge/.codex-plugin/')):
                 selected.update(HOOKS_AND_SERVER)
+            if name == 'app-web.mjs':
+                selected.add('web_pages')
         elif path in {'benchmark/skill_selection.py', 'benchmark/selection_cases.json'}:
             selected.add('skill_selection')
         elif path.startswith('tests/fixtures/layout-tree/'):
             selected.add('layout_tree')
+        elif path.startswith('tests/fixtures/web-pages/'):
+            selected.add('web_pages')
         elif path.startswith('tests/fixtures/html-to-theme/'):
             selected.add('html_to_theme')
         elif path.startswith(SKILLS):
@@ -177,7 +182,7 @@ def select(paths):
         'suites': suites,
         'commands': [suite_command(SUITES[name]) for name in suites],
         'relevant': bool(suites),
-        'browser': bool(selected & {'layout_tree', 'html_to_theme'}),
+        'browser': bool(selected & BROWSER),
         'fallback': sorted(fallback),
         'required_manual_checks': sorted(manual),
         'not_run': ['Live harness clients', 'Native apps', 'Flutter/Dart recipe analysis and tests',

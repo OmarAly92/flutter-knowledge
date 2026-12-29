@@ -18,6 +18,7 @@ from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / 'tests/fixtures/running-app'
 MCP = ROOT / 'plugins/flutter-knowledge/mcp'
 SERVER = MCP / 'server.mjs'
 STATE_HOOK = ROOT / 'plugins/flutter-knowledge/hooks/app-state.mjs'
@@ -43,6 +44,8 @@ class Backend(BaseHTTPRequestHandler):
             return self.answer(200, {'data': [{'id': 1}, {'id': 2}, {'id': 3}]})
         if self.path.startswith('/mine'):
             return self.answer(200, {'data': [{'id': 1, 'stops': [1, 2]}, {'id': 2, 'stops': []}], 'page': 1})
+        if self.path == '/gone':
+            return self.answer(404, {'message': 'No such picture'})
         time.sleep(1.5)
         self.answer(200, {'data': [{'id': number, 'note': None if number > 2 else 'x'} for number in range(5)]})
 
@@ -79,12 +82,14 @@ class Check:
         self.failed = 0
         self.count = 0
 
-    def __call__(self, title, name, *expected, absent=(), **arguments):
+    def __call__(self, title, name, *expected, absent=(), within=None, **arguments):
         start = time.monotonic()
         answer = self.tools.ask(name, **arguments)
+        took = time.monotonic() - start
         text = '\n'.join(part for part in answer if isinstance(part, str))
         problems = [f'missing: {part}' for part in expected if part not in text] + [f'should not be there: {part}' for part in absent if part in text]
-        self.that(f'{title} ({time.monotonic() - start:.1f}s)', not problems, '\n'.join([*problems, text]))
+        problems += [f'took longer than {within} seconds'] if within and took > within else []
+        self.that(f'{title} ({took:.1f}s)', not problems, '\n'.join([*problems, text]))
         return answer
 
     def that(self, title, holds, details=''):
@@ -124,19 +129,19 @@ def drive(check, project):
         return check(title, 'drive_app', *expect, absent=absent, steps=list(taken), **options)
 
     steps('starts with the title', expect=('On the screen now:\n- "Trips"\n',))
-    steps('reads the screen', expect=('- "Trips"', '- icon "Filter", button', '- icon at ', '- "Off", button, disabled', '- "Trip 1"', '- "Archive", button', '- It scrolls further down.'))
+    steps('reads the screen', expect=('- "Trips"', '- icon "Filter", button', '- icon "star", tappable', '- "Off", button, disabled', '- "Trip 1", "Archive", each a button', '- It scrolls further down: `read` returns all of it.'))
     steps('does not take a part of a word', 'tap Arch', expect=('Step 1, `tap Arch`: nothing on the screen has that text, and scrolling did not bring it up.',))
     steps('taps the second match', 'tap Archive #2', expect=('"Trip 2 archived"',), absent=('"Trip 1 archived"',))
     steps('scrolls to a row that is not built yet', 'scroll to Trip 47', 'hold Trip 47', expect=('"Trip 47 held"',))
     steps('scrolls by itself to what it holds', 'hold Trip 21', expect=('"Trip 21 held"',))
     steps('goes back up', 'scroll to Trip 1', expect=('"Trip 1"',))
     steps('swipes a row away', 'swipe left Trip 3', expect=('"Removed 3"',))
-    steps('opens a sheet and closes it', 'tap Filter', expect=('On the screen now:\n- "Only mine"\n- A sheet, dialog or menu is open over the rest.\n',), absent=('Hidden behind',))
+    steps('opens a sheet and closes it', 'tap Filter', expect=('On the screen now:\n- "Only mine"\n- icon "close", button\n- A sheet, dialog or menu is open over the rest.\n',), absent=('Hidden behind',))
     steps('goes back from a sheet', 'back', absent=('Only mine',))
-    screen = steps('says that there is nothing to go back from', 'back', 'tap Dead', expect=('`back` did nothing: this is the first screen.',))
-    place = next(line.removeprefix('- icon at ') for line in screen[0].splitlines() if line.startswith('- icon at '))
-    steps('taps a place', f'tap {place}', expect=('"Plain icon"',))
-    steps('says when nothing changed', 'back', 'tap Dead', expect=('- "Dead", button',))
+    steps('says that there is nothing to go back from', 'back', 'tap Dead', expect=('`back` did nothing: this is the first screen.',))
+    steps('taps a place', 'tap 788,28', expect=('"Plain icon"',))
+    steps('taps an icon by its name', 'back', 'tap star', expect=('"Plain icon"',))
+    steps('goes on after a dialog', 'back', 'tap Dead', expect=('"Throw", "Dead", each a button',))
     steps('notices a button that does nothing', 'tap Dead', expect=('The screen looks the same as before the steps:',))
     steps('counts rebuilds', 'tap Count 0', 'tap Count 1', rebuilds=True, expect=('"Count 2"', 'Widgets rebuilt meanwhile:', '- Text, 2 times (lib/counter.dart:17)'), absent=('HomeScreen',))
     steps('reports an exception with its line', 'tap Throw', expect=('It now reports:', 'No trip is selected (lib/main.dart:'))
@@ -151,6 +156,13 @@ def drive(check, project):
     steps('turns a switch', 'tap Notify me', expect=('- switch "Notify me", on',), absent=('- "Notify me"',))
     steps('explains an unknown step', 'press Save', expect=('it is not a step this tool knows', '`tap <text>`'))
     profile(steps)
+    code(steps)
+    seats(steps)
+    meals(steps)
+    routes(steps)
+    unlaid(project, steps)
+    talk(steps)
+    stats(steps)
     steps('waits for an answer', 'back', 'tap Requests', 'tap Load', expect=('"Status 200', 'Requests sent meanwhile:', '/trips?page=1&api_key=(hidden) 200,'), absent=('query-secret',))
     steps('does not wait for a spinner for ever', 'back', 'tap Spinner', expect=('"Please wait"',))
     steps('sends the sign-in', 'back', 'tap Requests', 'tap Sign in', expect=('/login 422,',))
@@ -195,7 +207,7 @@ def first_change(check, project, steps):
     book = '`POST /mine/*/book`'
     steps('shows the states of a change before the app has a client', 'states POST /mine/*/book: tap Mine then tap Book', 'tap Again', expect=(
         f'{book}, offline:\n- icon "Back", button\n- "My trips"\n- "2 trips"\n- "Not booked"\n', '- "connectionError"\n', f'{book}, loading', '"Booking"', f'{book}, failed with a 500', '"badResponse"',
-        '/mine/7/book: loading, 500 without a body\n', '/mine?page=1 200,'))
+        '/mine/7/book: loading, 500 without a body, each time sent {"seats":2}\n', '/mine?page=1 200,'))
     check.that('sends none of it to the server', Backend.changed == sent, Backend.changed)
     steps('leaves that screen', 'back', expect=('- "Trips"\n',))
 
@@ -224,6 +236,127 @@ def profile(steps):
     steps('goes back to where the form began', 'back', expect=('- field #3, has "Mona"',))
     steps('taps a bar that the phone draws', 'tap Account', expect=('The phone draws "Account", not Flutter, so this called what its widget does for a tap.', '- native "Home"\n- native "Account", selected\n', '- error widget "Bad state: No picture was chosen"', 'No picture was chosen (lib/profile.dart:'))
     steps('says that only once', 'tap Home', expect=('- native "Home", selected\n',), absent=('The phone draws', 'error widget'))
+
+
+def code(steps):
+    steps('lists a field that the app keeps invisible under what it draws', 'back', 'tap Code', expect=('- field "Invite code", empty, invisible\n',), absent=('field "Gate code"', 'Not there yet'))
+    steps('fills it by its label', 'enter Invite code: AB12', expect=('- "A", "B", "1", "2", tappable\n- field "Invite code", has "AB12", invisible, focused\n',))
+    steps('finds one that lies under the drawing when it has the focus', 'tap Gate code', 'enter Gate code: 77', expect=('field "Gate code", has "77", invisible, focused\n',))
+    steps('names a field once and takes its label as well', 'enter Email: mona@example.com', 'look', expect=('- field "you@example.com", has "mona@example.com", focused\n',), absent=('label "Email"',))
+    steps('names a picture that takes taps by its file, and a slider by the text before it', 'back', 'tap Code', 'tap bell', expect=('- "Rung"\n- picture "bell.png", tappable\n- box at 400,', '- slider after "Price", 40 of 0 to 200, set by `drag Price to <value>`\n'), absent=('Not there yet',))
+    steps('tells what takes a tap without being a button, and lists a row by its text alone', 'tap Printer', expect=('- "Printing"\n', '\n- "Printer", tappable\n- "Price"\n'), absent=('icon at', '"Printing", tappable'))
+    steps('names the handle of a slide button after its text', 'look', expect=('- slide handle "Slide to pay", moved by `swipe right Slide to pay`\n- "Slide to pay"\n',))
+    steps('slides it to its end, where it takes a tap', 'swipe right Slide to pay', expect=('- "Paid"\n', 'moved by `swipe left Slide to pay`\n- "Slide to pay", tappable\n'))
+    steps('slides it back from a point', 'tap Printer', 'swipe left 772,464', expect=('- "Printing"\n', 'moved by `swipe right Slide to pay`\n'))
+    steps('takes a control and its label for one thing', 'tap Sign in', expect=('- "Member"',), absent=('things match',))
+
+
+def seats(steps):
+    start = time.monotonic()
+    steps('tells what is chosen when only its color shows it', 'back', 'tap Seats', expect=('- "Seat A1"\n- "A1" in #1D1B20 on #009688, "A2", "A3", "A4", each tappable\n',), absent=('- "Map", "List", "Map"',))
+    print(f'    an endless animation is on that screen: {time.monotonic() - start:.1f}s')
+    steps('tells that a tap changed only a color', 'look', 'tap A3', 'look', expect=('- "Seat A3"\n', '"A3" in #1D1B20 on #009688'))
+    steps('lists a bar once that is drawn in two layers', 'tap Map', expect=('- "Map opened"\n', '- "Map", "List", each tappable'))
+    steps('presses a button where nothing covers it', 'tap Book it', expect=('- "Booked"\n',))
+    steps('tells a message that is gone before the look', 'tap Hold a seat', 'look', expect=('- Shown for a moment: "Held for you"\n',))
+    steps('keeps what lies behind an open menu apart', 'tap Economy', expect=('- "Economy"', '"Business"', '"First"'), absent=('- "Under the menu", button',))
+    steps('chooses in the menu', 'tap First', expect=('"First"',), absent=('"Business"',))
+    steps('names what lies outside its parent', 'tap News', expect=('- "Read on", button', '- "Not now", button, out of reach outside its parent'))
+    steps('says why it can not be tapped', 'tap Not now', expect=('Step 1, `tap Not now`: it lies outside of its parent, as after an overflow, so no touch reaches it.',))
+    steps('takes the one that can', 'tap Read on', absent=('"New timetable"',))
+
+
+def meals(steps):
+    steps('opens a page with lists inside', 'back', 'tap Meals', expect=('- "Food"\n- It scrolls further down',))
+    steps('scrolls to what the page shows below the edge of the screen', 'tap Breakfast', 'look', expect=('- "Breakfast", "Snack", each a button\n- "Chosen: Breakfast"\n',))
+    steps('scrolls a page and a list inside it to one thing', 'tap Lunch', 'look', expect=('- "Chosen: Lunch"\n',), absent=('did not run',))
+    steps('finds what a list has not built yet', 'tap Dinner', 'look', expect=('- "Chosen: Dinner"\n',), absent=('did not run',))
+    steps('leaves it where it is when the next thing is on the screen too', 'tap Dinner', 'look', expect=('The screen looks the same as before the steps:',))
+    steps('moves only the row when the page need not move', 'scroll to Made by hand', 'tap Late', 'look', expect=('- "Notes"\n', '- "Noon", "Late, chosen", each a button\n'))
+    steps('moves the page and the row when neither shows it', 'scroll to Chosen: Dinner', 'tap Early', 'look', expect=('- "Early, chosen", "Noon", each a button\n',))
+    steps('follows it when the list inside it moves it off the page', 'scroll to Twelve', 'scroll to Hours', 'tap Two', 'look', expect=('- "Two, chosen", button\n- "Four", button\n',))
+    steps('scrolls a page with a folding header to its end', 'scroll to The end', expect=('- "The end"\n- It scrolls further up',), absent=('"Food"',))
+    steps('scrolls back in both ways', 'tap Snack', 'look', expect=('- "Chosen: Snack"\n',))
+    steps('leaves the page where it was when a name is nowhere', 'tap Supper', expect=('nothing on the screen has that text, and scrolling did not bring it up.', '- "Chosen: Snack"\n'))
+    steps('lists a box that is only drawn, by the text beside it', expect=('- "Tiny"\n- progress bar, NaN\n- "Oats"\n- box beside "Oats", tappable\n- "Eggs"\n- box beside "Eggs", tappable\n',))
+    steps('taps such a box as a checkbox', 'tap checkbox beside "Eggs"', expect=('- "Eggs"\n- "Eaten", tappable\n', '- box beside "Oats", tappable\n'), absent=('"Tiny"',))
+    steps('lists a field whose text has no room', 'scroll to grams', expect=('- field "40", empty, no room for its text\n- "grams"',))
+    steps('types into it all the same', 'enter 40: 55', expect=('- field "40", has "55", no room for its text, focused\n',))
+    steps('goes back up to the header', 'scroll to Food', expect=('- "Food"\n',))
+    steps('reads on when a field with the focus is pushed off the page', 'enter More: Less salt', 'tap Water', 'look', expect=('- "Chosen: Water"\n- "Sent: nothing"\n- It scrolls',), absent=('"Oats"', 'field "More"'))
+    steps('scrolls to what was pushed off', 'tap checkbox beside "Rice"', expect=('- "Rice"\n- "Eaten", tappable\n',))
+    steps('submits that field also when the page does not show it', 'scroll to Chosen: Water', 'submit', expect=('- "Sent: Less salt"\n',))
+    steps('reads on when what had the focus is gone', 'tap Lunch', 'tap Take the focus', 'tap Snack', 'look', expect=('- "Chosen: Snack"\n',))
+    steps('finds no field to submit then', 'submit', expect=('Step 1, `submit`: no field has the focus.\n', '- "Chosen: Snack"\n'))
+
+
+def routes(steps):
+    steps('opens a screen by the name of its route, with what it needs', "open meal-screen MealChoice('Soup')", 'look', expect=('- "Meal: Soup"\n',))
+    steps('says what a route asks for', 'back', 'open meal-screen', expect=('Step 2, `open meal-screen`: `meal-screen` seems to need a `MealChoice` as its argument. Write it behind the name in Dart: `open meal-screen MealChoice(…)`.',))
+    steps('says what the screen of a route asks for', 'open late-meal-screen', 'look', expect=("`late-meal-screen` seems to need a `String` as its argument. Write it behind the name in Dart: `open late-meal-screen 'abc'`.\n", '- error widget "type'))
+    steps('names the routes close to one that is not there', 'back', 'open meal', expect=('the app has no route `meal`. Close to it: `meal-screen`, `late-meal-screen`.',))
+    steps('goes back to the first screen instead of opening it twice', "open meal-screen MealChoice('Soup')", 'tap Meal: Soup', 'open home-screen', 'look', expect=('`home-screen` is the first screen and was open already, so this closed what lay over it. `reopen` opens it anew.\n', '- "Trips"\n'), absent=('Meal: Soup',))
+    steps('says what is wrong with an argument', 'open meal-screen MealChoices(1)', expect=("`MealChoices(1)` can't be made where the app makes its screens: Method not found: 'MealChoices'.",))
+    steps('opens the app again in the language that somebody chose', 'back', 'open words-screen', 'tap Nobody is here', 'reopen', 'open words-screen', 'look', expect=('- "لا أحد هنا", button\n',))
+    steps('changes it back', 'tap لا أحد هنا', 'reopen', 'open words-screen', 'look', 'back', expect=('- "Nobody is here", button\n', '- "Trips"\n'))
+
+
+def talk(steps):
+    steps('lists what an app paints itself, and does not wait for a reply that nobody reads', 'open talk-screen', 'look', within=5, expect=(
+        '- "Talk , opened 0"\n- label "Message 13, sent"\n', '- label "Message 3, sent"\n- label "Message 2, sent"\n- label "Message 1, sent"\n- label "Message 0, sent"\n- It scrolls further up: `read` returns all of it.\n', '/gone 404\n'))
+    steps('opens no link that a message starts by itself when it is looked at', 'wait 1 second', 'look', expect=('- "Talk , opened 0"\n',))
+    steps('finds older messages above', 'scroll to Message 40', 'hold Message 40', 'look', within=5, expect=('- "Talk about 40, opened 1"\n', '- label "Message 40, sent"\n- label "Message 39, sent"\n', '- It scrolls further up and down: `read` returns all of it.\n'))
+    steps('reads the messages on both sides', 'read', expect=(
+        '- Further up:\n- label "Message 59, sent"\n', '- label "Message 46, sent"\n- In view:\n- icon "Back", button\n- "Talk about 40, opened 1"\n', '- Further down:\n- label "Message 31, sent"\n', '- label "Message 0, sent"\nNo new'))
+    steps('goes back to the newest message', 'scroll down', 'scroll to Message 0', 'scroll down', 'back', expect=('`scroll down` did nothing: it is already at the end.\n', '- "Trips"\n'))
+
+
+def stats(steps):
+    steps('reads on when a widget only has the name of one of Flutter', 'open range-screen', 'look', 'back', expect=(
+        '- "From 3 to 7"\n- Not all of it could be read, so look at it once with `picture`.\n', '- "Trips"\n'))
+    steps('knows the clock of Flutter from a drawing with its name', 'open stats-screen', 'look', 'back', expect=('- "Stats"\n- "40%"\n- "This week"\n- "Total 7"\n',), absent=('Not all of it',))
+    steps('names its states when no request brings them', 'states /totals: open stats-screen', expect=(
+        '`emit <state>` shows a state without a request. `StatsCubit` has `GetStatsFailureState(String message)`, `GetStatsLoadingState()`, `GetStatsSuccessState()`.',))
+    steps('says which states there are', 'emit GetStatsLostState()', expect=(
+        "`GetStatsLostState()` is no state that a cubit on the screen takes: Method not found: 'GetStatsLostState'. `StatsCubit` has `GetStatsFailureState(String message)`, `GetStatsLoadingState()`, `GetStatsSuccessState()`.",))
+    steps('says which field a cubit does not have', 'emit GetStatsLoadingState() with sum = 3', expect=("`sum = 3` can't be set on `StatsCubit`: Class 'StatsCubit' has no instance setter 'sum='.",))
+    steps('says what a screen may go by that stays the same', 'emit const GetStatsLoadingState()', expect=(
+        'The screen stayed the same after `emit const GetStatsLoadingState()`, so it may go by what `StatsCubit` holds: `week`, `stats`. Set that first, as in `emit const GetStatsLoadingState() with stats = null`.\n',))
+    steps('shows a state of a cubit that no request brings', "emit GetStatsFailureState('No network')", 'look', 'emit const GetStatsLoadingState() with stats = null', 'look', 'emit StatsCubit: const GetStatsLoadingState() with stats = Stats(9)', 'look',
+          'emit const GetStatsLoadingState()', 'back', expect=('- "No network"\n', '- "Counting"\n', '- "Total 9"\n', '`StatsCubit` was in that state already, so this changed nothing.\n'))
+    steps('names the states that several cubits share', 'open rides-screen', 'emit', expect=('`RidesCubit` has `GetItemsFailureState(Reason reason)`, `GetItemsLoadingState(int page)`, `GetItemsSuccessState()`.',))
+    steps('says what a state is made of', 'emit GetItemsLoadingState()', expect=(
+        '`GetItemsLoadingState()` does not compile: Too few positional arguments: 1 required, 0 given. It is made with `GetItemsLoadingState(int page)`.',))
+    steps('shows a state that several cubits share', "emit GetItemsFailureState(Reason('No network'))", 'look', 'emit GetItemsLoadingState(1) with items = null', 'look', 'back', expect=('- "No network"\n', '- "Loading page 1"\n', '- "Trips"\n'))
+
+
+def unlaid(project, steps):
+    source = project / 'lib/router.dart'
+    before = source.read_text()
+    line = before.split('              ListView(')[0].count('\n') + 1
+    part = 'part of the screen, not drawn because its layout failed\n'
+    reason = f'- Vertical viewport was given unbounded height. (lib/router.dart:{line}:15)'
+    steps('says which layout fails on a small phone only', 'open lists-screen', 'fit', 'look', expect=(
+        f'On a 320x568 phone with text at 1.3, as before except:\n- new: {part}- gone: "Row", button\nIt now reports:\n{reason}\nWith text at 2: nothing else is cut off or split.\nIt reports the same errors again.\n'
+        'In `ar`, as before except:\n- new: icon "رجوع", button\n- gone: icon "Back", button\nIn `ar` on a 320x568 phone',
+        'Now: the screen looks the same as before.'))
+    source.write_text(before.replace('MediaQuery.sizeOf(context).width > 330', 'false'))
+    steps('says which part a failed layout leaves out, and why', 'look', expect=(reason, f'- "Tapped 0", button\n- {part}- "Below"\n'))
+    steps('does not wait for a frame that never comes', 'look', within=3, expect=(part,))
+    steps('goes on in such an app', 'tap Tapped 0', 'enter Name: Mona', expect=(f'- "Tapped 1", button\n- {part}', 'Step 2, `enter Name: Mona`: no field on the screen has that name'))
+    source.write_text(before)
+    whole = '- "Tapped 1", button\n- "Row", button\n- "Below"\n'
+    steps('reads all of it once the code is right', 'look', expect=('Hot reloaded the app. No runtime errors.\n', whole))
+    source.write_text(before.replace('MediaQuery.sizeOf(context).width > 330', 'false'))
+    steps('opens such a screen', 'back', 'open lists-screen', 'fit 2', 'look', expect=(reason, part))
+    source.write_text(before)
+    steps('goes on from there too', 'look', expect=(whole.replace('1', '0'),))
+    steps('goes back from there', 'back', expect=('- "Trips"\n',))
+    source.write_text(before.replace('MediaQuery.sizeOf(context).width > 330', 'false'))
+    steps('opens such a screen without another size', 'open lists-screen', 'look', expect=(reason, part))
+    source.write_text(before)
+    steps('draws it with the right code', 'look', 'back', expect=(whole.replace('1', '0'), '- "Trips"\n'))
+    steps('reads such a screen also while something turns on it', 'open laps-screen', 'look', 'back', within=5, expect=('- progress indicator at 400,300\n', part.replace('failed', 'failed, 2 times'), '- "Trips"\n'))
 
 
 def new_assets(check, project, source, steps):
@@ -324,7 +457,7 @@ def match(steps):
 
 def states(check, steps):
     def shown(status, booking='Not booked', *messages):
-        return '\n'.join([f'\n- icon "Back", button\n- "My trips"\n- {status}\n- "{booking}"\n- "Again", button\n- "Book", button', *(f'- "{message}"' for message in messages)])
+        return '\n'.join([f'\n- icon "Back", button\n- "My trips"\n- {status}\n- "{booking}"\n- "Again", button\n- "Book", button\n- "Resend", button', *(f'- "{message}"' for message in messages)])
 
     def follow(parts):
         titles = [title for title, _ in parts]
@@ -339,25 +472,29 @@ def states(check, steps):
                    expect=[*follow(parts), '/mine?page=1: loading, its list emptied, 500 without a body, offline\n', '/mine?page=1 200,'])
     kinds = [type(part) for part in answer]
     check.that('puts its own picture after each state', kinds == [str, bytes] * len(parts) + [str] and len(set(answer)) == len(answer), kinds)
-    steps('opens it once more for each state', 'back', expect=('- "Trips"\n', '"Mine", button'))
+    steps('opens it once more for each state', 'back', expect=('- "Trips"\n', '"Mine", "Stops"'))
     steps('starts the app again for each state', 'states /mine: reopen then tap Mine', expect=follow(parts))
-    steps('shows the states of a change', 'states POST /mine/*/book: tap Book', expect=(f'`POST /mine/*/book`, loading:{shown(parts[-1][1], "Booking")}', f'`POST /mine/*/book`, failed with a 500:{shown(parts[-1][1], "Not booked", "badResponse")}', '- new: "connectionError"\n- gone: "badResponse"', '/mine/7/book: loading, 500 without a body, offline\n'))
+    steps('shows the states of a change', 'states POST /mine/*/book: tap Book', expect=(f'`POST /mine/*/book`, loading:{shown(parts[-1][1], "Booking")}', f'`POST /mine/*/book`, failed with a 500:{shown(parts[-1][1], "Not booked", "badResponse")}', '- new: "connectionError"\n- gone: "badResponse"', '/mine/7/book: loading, 500 without a body, offline, each time sent {"seats":2}\n'))
     steps('says when the screen keeps what it loaded', 'states /mine: tap My trips', expect=('Step 1, `states /mine: tap My trips`: the app sent no request that matches `/mine` after `tap My trips`.', 'Try `states /mine: reopen then tap My trips`, with the steps that lead here after `reopen`.'))
     steps('starts afresh', 'back', 'tap Mine', expect=(shown(parts[-1][1]),))
     parts = [('After `fake /mine: loading`, `tap Again`', loading), ('After `fake /mine: empty`', empty), ('After `fake /mine: 500 {"message": "Down"}`, `tap Again`', '"Failed: Down"')]
     steps('answers with one reply after the other', 'fake /mine: loading', 'tap Again', 'fake /mine: empty', 'fake /mine: 500 {"message": "Down"}', 'tap Again', expect=follow(parts))
     steps('lets the server answer again', 'tap Again', expect=(shown('"2 trips"'), '/mine?page=1 200,'), absent=('Answered with made-up replies',))
     steps('finds the request by method, path and query', 'fake GET /mine/{id}/book: 500', 'fake /mine?page=2: 500', 'fake POST mine/*/book: 422 {"message": "Full $1"}', 'tap Book',
-          expect=(shown('"2 trips"', 'Not booked', 'Full $1'), '`fake GET /mine/{id}/book: 500` answered nothing: ', '`fake /mine?page=2: 500` answered nothing: ', '/mine/7/book: 422\n'))
+          expect=(shown('"2 trips"', 'Not booked', 'Full $1'), '`fake GET /mine/{id}/book: 500` answered nothing: ', '`fake /mine?page=2: 500` answered nothing: ', '/mine/7/book: 422, sent {"seats":2}\n'))
     steps('clears the message of an earlier reply', 'fake POST /book: 409 {"message": "Closed"}', 'tap Book', expect=(shown('"2 trips"', 'Not booked', 'Closed'),), absent=('Full $1',))
     steps('reports an exception that follows a reply', 'fake /mine: 200 {"data": {"id": 1}}', 'tap Again', expect=('It now reports:', 'is not a subtype of type', '(lib/mine.dart:'))
     steps('gives a repeated request back to the server', 'fake /mine?page=1: 500', *['tap Again'] * 6, expect=(f'''{shown('"2 trips"')}\nAnswered''', '/mine?page=1: 500 without a body (5 times), left to the server after 5 answers\n', '/mine?page=1 200,'))
     steps('never sends a change it held back', 'fake /book: loading', 'tap Book', expect=(shown('"2 trips"', 'Booking'), '/mine/7/book: loading'))
     steps('fails that change', expect=('- "Not booked"\n',), absent=('"Booking"',))
+    steps('keeps it back when the app repeats it', 'tap Resend', expect=('"connectionError"', '/mine/7/book: offline again, since the app repeated the request that got it, sent {"seats":2}\n'))
+    steps('gives a repeat the reply of the call before', 'fake POST /book: 503 {"message": "Busy"}', 'tap Resend', expect=('"Busy"', '/mine/7/book: 503, sent {"seats":2}\n'))
+    steps('names it each time', 'tap Resend', 'tap Resend', expect=('"Busy"', '/mine/7/book: 503 again, since the app repeated the request that got it (2 times), each time sent {"seats":2}\n'))
+    steps('gives a repeat a new reply', 'fake POST /book: {}', 'tap Resend', expect=('"Booked"', '/mine/7/book: 200, sent {"seats":2}\n'), absent=('"Busy"', 'again, since'))
     check.that('sends no booking to the server', Backend.changed == ['/login'], Backend.changed)
     steps('sends the change itself after its states', 'states POST /mine/*/book: tap Book', 'tap Book', expect=('After `tap Book`', '- new: "Wrong phone"', '/mine/7/book 422,'))
     check.that('sends that one booking', Backend.changed == ['/login', '/mine/7/book'], Backend.changed)
-    steps('answers as before the states once they are shown', 'fake POST: {}', 'states POST /: tap Book', 'tap Book', expect=('After `tap Book`', '"Booked"', '/mine/7/book: loading, 500 without a body, offline, 200\n'))
+    steps('answers as before the states once they are shown', 'fake POST: {}', 'states POST /: tap Book', 'tap Book', expect=('After `tap Book`', '"Booked"', '/mine/7/book: loading, 500 without a body, offline, 200, each time sent {"seats":2}\n'))
     check.that('holds every change back without a path', Backend.changed == ['/login', '/mine/7/book'], Backend.changed)
 
 
@@ -390,13 +527,16 @@ def running(project):
 
 def launch(check, project, env):
     source, main = project / 'lib/counter.dart', project / 'lib/main.dart'
-    check('starts the app itself and goes on meanwhile', 'drive_app', 'Starting the app on Flutter test device with `--dart-define SERVER`',
-          steps=[f"run -d flutter-tester --dart-define SERVER={env['BACKEND']}"])
+    shutil.copy(APP / 'lib/main.dart', main)
+    check('starts the app itself and goes on meanwhile', 'drive_app', 'Starting the app on Flutter test device with `--dart-define SERVER --dart-define SHARES`',
+          steps=[f"run -d flutter-tester --dart-define SERVER={env['BACKEND']} --dart-define SHARES=true"])
     check('says that the app is starting', 'get_runtime_errors', 'The app is still starting on Flutter test device')
     time.sleep(READS_SOURCES)
     source.write_text(re.sub(r"'\w+ \$count'", "'Early $count'", source.read_text()))
-    check('waits for it and brings in what changed after Flutter had read the sources', 'drive_app', 'Started the app on Flutter test device with `--dart-define SERVER`.\nHot restarted the app.', '- "Trips"', '"Early 0"', steps=['look'])
+    check('waits for it and brings in what changed after Flutter had read the sources', 'drive_app', 'Started the app on Flutter test device with `--dart-define SERVER --dart-define SHARES`.\nHot restarted the app.', '- "Trips"', '"Early 0"', steps=['look'])
     check('uses the one it started', 'drive_app', '"Early 1"', absent=('Started the app',), steps=['tap Early 0'])
+    check('restarts an app that would get its closed state owner back', 'drive_app', '`reopen` restarted the app, because opening this app again closes `VisitsCubit`', '"Early 0"', steps=['reopen', 'look'])
+    check('goes on in it', 'drive_app', '"Early 1"', absent=('restarted',), steps=['tap Early 0'])
     code = main.read_text()
     main.write_text(code.replace('  WidgetsFlutterBinding.ensureInitialized();', "  WidgetsFlutterBinding.ensureInitialized();\n  Future<void>.delayed(const Duration(milliseconds: 500), () => throw StateError('No key was found'));"))
     check('names the reason when the app closes', 'drive_app', 'The app closed by itself. `drive_app` starts it again.', 'Exception: Bad state: No key was found', steps=['look'])
@@ -408,7 +548,8 @@ def launch(check, project, env):
     check.that('closes the app with the session', not left, left)
     check.tools = Tools(project, env)
     main.write_text(code.replace('  WidgetsFlutterBinding.ensureInitialized();', '  WidgetsFlutterBinding.ensureInitialized()'))
-    check('names the error of a build', 'drive_app', 'The app could not be started on Flutter test device', "lib/main.dart:23:43: Error: Expected ';' after this.", steps=['run -d flutter-tester', 'look'])
+    line = code[:code.index('ensureInitialized();')].count('\n') + 1
+    check('names the error of a build', 'drive_app', 'The app could not be started on Flutter test device', f"lib/main.dart:{line}:43: Error: Expected ';' after this.", steps=['run -d flutter-tester', 'look'])
     main.write_text(code)
 
 
@@ -424,7 +565,7 @@ def main():
     threading.Thread(target=backend.serve_forever, daemon=True).start()
     with tempfile.TemporaryDirectory(prefix='running-app-') as folder:
         project = Path(folder).resolve() / 'running_app'
-        shutil.copytree(ROOT / 'tests/fixtures/running-app', project)
+        shutil.copytree(APP, project)
         env = {**os.environ, 'BACKEND': f'http://127.0.0.1:{backend.server_port}', 'CLAUDE_PROJECT_DIR': str(project)}
         subprocess.run(['flutter', 'pub', 'get', *([] if options.fetch else ['--offline'])], cwd=project, env=env, check=True, stdout=subprocess.DEVNULL)
         os.environ['CHECKED_PROJECT'] = str(project)

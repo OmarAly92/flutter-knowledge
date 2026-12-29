@@ -701,6 +701,7 @@ Run the focused checks for the surfaces actually changed:
 | Core reference implementations, theme fragments or pinned fixtures | `python3 tests/test_core_references.py` for packaging/reporting, then `python3 tests/check_core_references.py` (or `--only cache`, `--only logger`, `--only theme`) with Flutter/Dart; offline by default, `--fetch` permits fixture dependencies |
 | State-package recipes or their dependency versions | `python3 tests/check_state_references.py` with the resolved APIs; inspect its flags before selecting backends |
 | HTML extraction, foundations or assets | `python3 tests/test_layout_tree.py` and `python3 tests/test_html_to_theme.py` |
+| The tools of the MCP server | `python3 tests/test_running_app.py` and, for web pages inside the app, `python3 tests/test_web_pages.py`; then `python3 tests/check_running_app.py` with Flutter |
 | Reference reuse, comparison or regression handoff | `python3 tests/test_design_cache.py`, `python3 tests/test_compare.py` and `python3 tests/test_golden_handoff.py` |
 
 Harness checks execute real hook/extension files with temporary projects and

@@ -1,5 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { loopsAmong } from './app-loops.mjs';
 import { EXACT_LOOK, LOOK, PARTS, readScreen } from './app-screen.mjs';
+import { WebPages } from './app-web.mjs';
 import { Refusal } from './refusal.mjs';
 
 const PACE = 40;
@@ -10,6 +12,23 @@ const SOON = 1000;
 const QUIET = 150;
 const MOST_QUIET = 600;
 const AFTER_REPLY = 400;
+const LASTS = 250;
+const ASK_AGAIN = 500;
+const SAME_LINE = 4;
+
+const wordsOf = ({ text }) => text.replace(/\d+/g, '#');
+const isTold = ({ kind, text, place }) => (kind === 'text' || kind === 'label') && text !== '' && place === '';
+
+function notAmong(items, others) {
+  const words = new Set(others.map(wordsOf));
+  return items.filter((item) => !words.has(wordsOf(item)));
+}
+
+function goneFrom(before, now) {
+  const [gone, fresh] = [notAmong(before.filter(isTold), now), notAmong(now, before)];
+  if (gone.length > before.length / 2) return [];
+  return gone.filter((item) => !fresh.some(({ y }) => Math.abs(y - item.y) <= SAME_LINE));
+}
 
 export class AppRest {
   #live;
@@ -22,27 +41,48 @@ export class AppRest {
   #since = 0;
   #answer = 0;
   #replied = false;
+  #lasting = new Map();
+  #last = [];
+  #before = new Set();
+  calls = new Set();
+  pages;
 
   constructor(live, app, requests) {
     this.#live = live;
     this.#app = app;
     this.#requests = requests;
+    this.pages = new WebPages(live, app);
     app.known ??= { endless: new Set(), asked: new Map(), loading: 0, restless: false };
   }
 
   begin() {
     this.#begun = Date.now();
     this.#taken = 0;
+    this.#before = new Set(this.#last.map(wordsOf));
+    this.calls.clear();
   }
 
   async look() {
     const start = Date.now();
     const [screen, pending] = await Promise.all([this.#read(), this.#requests.pending()]);
     this.#answer = Date.now() - start;
-    const waiting = pending.filter((id) => !this.#slow.has(id));
+    await this.#learnLoops(screen, start);
+    this.#last = screen.items;
+    screen.called.forEach((call) => this.calls.add(call));
+    const waiting = [...pending, ...screen.coming].filter((id) => !this.#slow.has(id));
     if (screen.drawn) this.#date(screen, start, waiting.length > 0);
     const soon = this.#taken + SOON - screen.at;
     return { ...screen, waiting, holds: waiting.length > 0 || this.#isAtIt(screen), expects: this.#expects(screen), soon: screen.due.some((rest) => rest < soon) };
+  }
+
+  async #learnLoops({ moving, loads, items }, now) {
+    const { endless } = this.#app.known;
+    const fresh = moving.filter((tick) => !endless.has(tick));
+    this.#lasting = new Map(fresh.map((tick) => [tick, this.#lasting.get(tick) ?? now + LASTS]));
+    const lasting = fresh.filter((tick) => this.#lasting.get(tick) <= now);
+    if (lasting.length === 0 || loads || items.some(({ kind }) => kind === 'progress indicator')) return;
+    lasting.forEach((tick) => this.#lasting.set(tick, now + ASK_AGAIN));
+    (await loopsAmong(lasting, this.#live, this.#app).catch(() => [])).forEach((tick) => endless.add(tick));
   }
 
   #date(screen, start, waits) {
@@ -58,7 +98,9 @@ export class AppRest {
 
   async calm(quiet = false) {
     const start = Date.now();
+    let passing = [];
     let free = start;
+    let hadTimer = false;
     for (;;) {
       await sleep(PACE);
       const screen = await this.look();
@@ -66,10 +108,13 @@ export class AppRest {
       const same = screen.at - this.#since;
       if (screen.waiting.length > 0) free = now;
       if (screen.drawn && screen.waiting.length === 0) {
-        const isQuiet = !quiet || (!screen.soon && same >= this.#pause(screen) && screen.loading <= this.#app.known.loading);
-        if (!screen.holds && isQuiet) return screen;
-        if ((same > SAME_FOR && !screen.soon) || now - free > CALM_WAIT) return this.#accept(screen);
+        const isQuiet = !quiet || (!screen.soon && !hadTimer && same >= this.#pause(screen) && screen.loading <= this.#app.known.loading);
+        if (!screen.holds && isQuiet) return this.#withBrief(screen, passing);
+        if (screen.soon && !this.#isMoving(screen)) passing = screen.items;
+        const comesIn = screen.turns && screen.holds;
+        if ((same > SAME_FOR && !screen.soon && !comesIn) || now - free > (comesIn ? REQUEST_WAIT : CALM_WAIT)) return this.#withBrief(this.#accept(screen), passing);
       }
+      hadTimer = screen.soon;
       if (!screen.drawn && now - start > CALM_WAIT) throw new Refusal('the app draws nothing any more, so an error has stopped it. `hot_restart` starts it again.');
       if (now - start > REQUEST_WAIT) {
         screen.waiting.forEach((id) => this.#slow.add(id));
@@ -78,9 +123,17 @@ export class AppRest {
     }
   }
 
+  #withBrief(screen, passing) {
+    const brief = goneFrom(passing, screen.items).filter((item) => !this.#before.has(wordsOf(item)));
+    return brief.length > 0 ? { ...screen, brief: brief.map(({ text }) => text) } : screen;
+  }
+
   async #read() {
     this.#app.look ??= await this.#kindOfLook();
-    return readScreen(await this.#live.repeat(this.#app, ...this.#app.look));
+    const screen = readScreen(await this.#live.repeat(this.#app, ...this.#app.look), (glyph) => this.#live.iconName(glyph));
+    const { held = [] } = this.#app.known;
+    const isHeld = (call) => held.some((channel) => call.startsWith(channel));
+    return this.pages.into({ ...screen, asked: screen.asked.filter((call) => !isHeld(call)), held: screen.asked.filter(isHeld) });
   }
 
   async #kindOfLook() {
@@ -103,11 +156,14 @@ export class AppRest {
     return asked.some((call) => now - (this.#app.known.asked.get(call) ?? now) < REQUEST_WAIT);
   }
 
-  #isAtIt({ drawn, exact, busy, moving, asked }) {
-    const { endless, asked: told, restless } = this.#app.known;
-    if (!drawn || (busy && !restless)) return true;
-    if (!exact) return false;
-    return moving.some((tick) => !endless.has(tick)) || asked.some((call) => !told.has(call));
+  #isMoving({ exact, busy, moving }) {
+    const { endless, restless } = this.#app.known;
+    return (busy && !restless) || (exact && moving.some((tick) => !endless.has(tick)));
+  }
+
+  #isAtIt(screen) {
+    const { drawn, exact, asked } = screen;
+    return !drawn || this.#isMoving(screen) || (exact && asked.some((call) => !this.#app.known.asked.has(call)));
   }
 
   #pause({ exact }) {

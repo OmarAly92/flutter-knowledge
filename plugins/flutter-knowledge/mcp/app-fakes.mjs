@@ -1,14 +1,20 @@
+import { readFileSync } from 'node:fs';
 import { STATUS_CODES } from 'node:http';
 import { dioClients, registered } from './app-dio.mjs';
-import { address } from './app-requests.mjs';
+import { fileIn } from './app-photos.mjs';
+import { address, shownBody, urlOf } from './app-requests.mjs';
 import { dart } from './live-app.mjs';
 import { Refusal } from './refusal.mjs';
 
 const MAX_ANSWERS = 5;
 const STEP = /^fake\s+(?:(get|post|put|patch|delete|head)(?:\s+|(?=:)))?(\S*?):(?:\s+(.*))?$/is;
 const ONE_PART = /^(?:\*|:\w+|\{\w+\})$/;
+const FROM_FILE = /^(?:([2-5]\d\d)\s+)?([^\s[{].*\.json["'`]?)$/is;
+const LONG = 400;
+const MOST_SENT = 20000;
+const MOST_KEPT = 40;
 const FORM =
-  '`fake /trips: <reply>`, with `loading`, `empty`, `offline`, a status such as `500`, or a status and a body such as `422 {"message": "Full"}` as the reply';
+  '`fake /trips: <reply>`, with `loading`, `empty`, `offline`, a status such as `500`, or a status and a body such as `422 {"message": "Full"}` as the reply. The path of a `.json` file stands for its body, and `again` for the last reply to that request';
 
 const INSTALL = (clients) => `() {
   final fakes = <String, Map<String, dynamic>>{};
@@ -18,8 +24,25 @@ const INSTALL = (clients) => `() {
   final undo = <void Function()>[];
   var limit = Timer(Duration.zero, () {});
 
+  bool changes(RequestOptions options) => !const ['GET', 'HEAD'].contains(options.method.toUpperCase());
+
+  String sentIn(RequestOptions options) {
+    final dynamic data = options.data;
+    if (data == null || !changes(options)) return '';
+    final dynamic given = '\${data.runtimeType}' != 'FormData' ? data : {
+      for (final field in data.fields) '\${field.key}': field.value,
+      for (final file in data.files) '\${file.key}': '(file \${file.value.filename})',
+    };
+    try {
+      return given is String ? given : jsonEncode(given);
+    } catch (_) {
+      return '\$given';
+    }
+  }
+
   void tell(Map<String, dynamic> fake, RequestOptions options, [int lists = 0]) {
-    told.add(jsonEncode([fake['id'], options.method, '\${options.uri}', lists]));
+    final sent = sentIn(options);
+    told.add(jsonEncode([fake['id'], options.method, '\${options.uri}', lists, sent.length > ${MOST_SENT} ? sent.substring(0, ${MOST_SENT}) : sent, fake['shown']]));
   }
 
   Map<String, dynamic>? fakeFor(RequestOptions options) {
@@ -45,12 +68,18 @@ const INSTALL = (clients) => `() {
     handler.reject(DioException.connectionError(requestOptions: options, reason: 'Failed host lookup', error: offline), true);
   }
 
+  void remember(RequestOptions options, Map<String, dynamic> fake) {
+    if (changes(options)) options.extra = {...options.extra, 'madeUp': {...fake, 'id': null}};
+  }
+
   void pass(RequestOptions options, RequestInterceptorHandler handler) {
-    options.method == 'GET' ? handler.next(options) : refuse(options, handler);
+    if (!changes(options)) return handler.next(options);
+    remember(options, <String, dynamic>{'kind': 'offline', 'shown': 'offline'});
+    refuse(options, handler);
   }
 
   Future<void> answer(Dio dio, RequestOptions options, RequestInterceptorHandler handler, [bool waited = false]) async {
-    final fake = fakeFor(options);
+    final Map<String, dynamic>? fake = fakeFor(options) ?? options.extra['madeUp'];
     if (fake == null && waited) return pass(options, handler);
     if (fake == null || fake['kind'] == 'empty') return handler.next(options);
     if (fake['kind'] == 'loading') {
@@ -64,6 +93,7 @@ const INSTALL = (clients) => `() {
     if (times == ${MAX_ANSWERS + 1}) tell(fake, options, -1);
     if (times > ${MAX_ANSWERS}) return pass(options, handler);
     tell(fake, options);
+    remember(options, fake);
     if (fake['kind'] == 'offline') return refuse(options, handler);
     final status = fake['status'] as int;
     final reply = ResponseBody.fromString(
@@ -99,10 +129,15 @@ const INSTALL = (clients) => `() {
   void stop() {
     limit.cancel();
     fakes.clear();
+    answers.clear();
+    told.clear();
+    release();
+  }
+
+  void end() {
     for (final remove in undo) {
       remove();
     }
-    release();
   }
 
   void set(String request, String fake) {
@@ -124,7 +159,7 @@ const INSTALL = (clients) => `() {
     dio.interceptors.add(last);
     undo.add(() => dio.interceptors.removeWhere((item) => identical(item, first) || identical(item, last)));
   }
-  return <String, Object>{'set': set, 'stop': stop, 'told': told};
+  return <String, Object>{'set': set, 'stop': stop, 'end': end, 'told': told};
 }()`;
 
 const REFUSE = ({ path, query }) => `() {
@@ -171,6 +206,11 @@ function readTarget(target, method) {
   return { path: `${pattern.map((part) => `/${part}`).join('')}${rest}/?$`, query: Object.fromEntries(wanted) };
 }
 
+function fromFile(root, reply) {
+  const [, status = '', name] = FROM_FILE.exec(reply) ?? [];
+  return name ? `${status} ${readFileSync(fileIn(root, name, FORM), 'utf8')}`.trim() : reply;
+}
+
 function readReply(reply) {
   const word = reply.toLowerCase();
   if (['loading', 'empty', 'offline'].includes(word)) return { kind: word };
@@ -192,7 +232,7 @@ function described({ kind, status, body }, method, lists) {
 }
 
 function missed({ kind, method, path, known }, sent) {
-  const found = sent.find((request) => !known.includes(request.id) && (!method || method === request.method) && new RegExp(path).test(new URL(request.uri).pathname));
+  const found = sent.find((request) => !known.includes(request.id) && (!method || method === request.method) && new RegExp(path).test(urlOf(request.uri).pathname));
   if (!found) return '';
   const served = found.response?.statusCode < 400;
   return kind === 'empty' && !served ? 'the server sent no list to empty.' : 'the app sent that request with a client it made later, or without `dio`, and no fake can answer that.';
@@ -200,6 +240,13 @@ function missed({ kind, method, path, known }, sent) {
 
 function counted(replies) {
   return [...new Set(replies)].map((reply) => [reply, replies.filter((other) => other === reply).length]).map(([reply, times]) => (times > 1 ? `${reply} (${times} times)` : reply));
+}
+
+function answered(replies) {
+  const [first, ...others] = replies.map(({ sent }) => sent);
+  const isSame = first && others.length > 0 && others.every((sent) => sent === first);
+  const told = counted(replies.map(({ reply, sent }) => `${reply}${sent && !isSame ? `, sent ${sent}` : ''}`)).join(', ');
+  return isSame ? `${told}, each time sent ${first}` : told;
 }
 
 export function isFake(step) {
@@ -213,16 +260,19 @@ export function followsUp(step, taken) {
 export class AppFakes {
   #live;
   #app;
+  #root;
   #state;
   #refusing;
   #library;
   #adapter;
   #fakes = [];
+  #before = [];
   #set = new Map();
 
-  constructor(live, app) {
+  constructor(live, app, root) {
     this.#live = live;
     this.#app = app;
+    this.#root = root;
   }
 
   async start() {
@@ -231,13 +281,20 @@ export class AppFakes {
   }
 
   async set(step, known) {
-    const { method, target, reply } = parse(step);
+    const { method, target, reply: given } = parse(step);
     if (!target) throw new Refusal(`write it as ${FORM}.`);
-    const fake = { id: this.#fakes.length, step, known, method, ...readTarget(target, method), ...readReply(reply) };
+    const request = `${method} ${target}`;
+    const last = (this.#app.known.replies ??= new Map()).get(request);
+    if (/^again$/i.test(given) && !last) throw new Refusal(`\`${request.trim()}\` got no made-up reply before, so there is none to give again.`);
+    const reply = /^again$/i.test(given) ? last : fromFile(this.#root, given);
+    const answer = readReply(reply);
+    const fake = { id: this.#fakes.length, step, known, method, ...readTarget(target, method), ...answer, shown: described(answer) };
     if (!(await this.start())) throw new Refusal('the app has made no `dio` client yet. Open a screen that sends a request first, or use `states`, which needs none.');
-    await this.#put(`${method} ${target}`, fake);
+    await this.#put(request, fake);
     await this.#refuseNoMore();
     this.#fakes.push(fake);
+    this.#app.known.replies.set(request, reply);
+    return given === last && given.length > LONG ? `\`fake ${request.trim()}: again\` is enough to give the last reply once more.` : undefined;
   }
 
   async refuse(step) {
@@ -268,22 +325,36 @@ export class AppFakes {
   }
 
   async report(sent) {
-    const told = this.#state ? await this.#told() : [];
+    const told = this.#state ? [...this.#before, ...(await this.#told())] : await this.#toldLater('stop');
+    const { known } = this.#app;
     const replies = new Map();
-    for (const [id, method, uri, lists] of told) {
+    for (const [id, method, uri, lists, sent, shown] of told) {
       const request = `${method} ${address(uri)}`;
-      replies.set(request, [...(replies.get(request) ?? []), described(this.#fakes[id], method, lists)]);
+      const reply = id === null && lists === 0 ? `${shown} again, since the app repeated the request that got it` : described(this.#fakes[id] ?? {}, method, lists);
+      replies.set(request, [...(replies.get(request) ?? []), { reply, sent: sent && shownBody(sent, true) }]);
+      known.madeUp = [...(known.madeUp ?? []), `${request}: ${reply}${sent ? `\nSent: ${shownBody(sent)}` : ''}`].slice(-MOST_KEPT);
     }
     return {
-      answered: [...replies].map(([request, found]) => `${request}: ${counted(found).join(', ')}`),
+      answered: [...replies].map(([request, found]) => `${request}: ${answered(found)}`),
       unused: this.#fakes.filter(({ id }) => !told.some(([used]) => used === id)).map((fake) => ({ step: fake.step, reason: missed(fake, sent) || 'no matching request followed it.' })),
     };
   }
 
+  forget() {
+    const wasOn = this.#state !== undefined || this.#refusing !== undefined;
+    this.#state = undefined;
+    this.#refusing = undefined;
+    return wasOn;
+  }
+
   async stop() {
     await this.#refuseNoMore().catch(() => {});
+    const { known = {} } = this.#app;
     const end = () => this.#do(`state['stop'](); return ''`);
-    if (this.#state) await end().catch(() => this.#live.find().then(end)).catch(() => {});
+    if (this.#state) {
+      await end().catch(() => this.#live.find().then(end)).catch(() => {});
+      known.stopped = this.#place();
+    }
     this.#state = undefined;
   }
 
@@ -295,6 +366,12 @@ export class AppFakes {
 
   async #told() {
     return JSON.parse(await this.#live.repeat(this.#app, `() { return '[\${state['told'].join(',')}]'; }()`, this.#place()));
+  }
+
+  async #toldLater(then) {
+    const { stopped } = this.#app.known ?? {};
+    const read = `() { final told = '[\${state['told'].join(',')}]'; state['${then}'](); return told; }()`;
+    return stopped ? JSON.parse(await this.#live.repeat(this.#app, read, stopped).catch(() => '[]')) : [];
   }
 
   async #put(request, fake) {
@@ -312,7 +389,7 @@ export class AppFakes {
 
   async #install() {
     const found = await dioClients(this.#live, this.#app);
-    if (!found) throw new Refusal('only requests sent with `dio` can be answered this way, and this app does not use it.');
+    if (!found) throw new Refusal('only requests sent with `dio` can be answered this way, and this app does not use it. `emit <state>` shows a state of a cubit instead.');
     const { library } = found;
     this.#library = library('dio_mixin.dart');
     this.#adapter = library('adapters/io_adapter.dart');
@@ -320,6 +397,8 @@ export class AppFakes {
     if (Object.keys(clients).length === 0) return undefined;
     const offline = await this.#live.run(this.#app, `const SocketException('Failed host lookup')`, { library: this.#adapter });
     const scope = { ...clients, offline: offline.id };
-    return (await this.#live.run(this.#app, INSTALL(Object.keys(clients).join(', ')), { library: this.#library, scope })).id;
+    const { id } = await this.#live.run(this.#app, INSTALL(Object.keys(clients).join(', ')), { library: this.#library, scope });
+    this.#before = await this.#toldLater('end');
+    return id;
   }
 }

@@ -6,12 +6,14 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { AppErrors } from './app-errors.mjs';
 import { AppFakes } from './app-fakes.mjs';
+import { closed } from './app-launch.mjs';
 import { AppRebuilds } from './app-rebuilds.mjs';
 import { AppRequests } from './app-requests.mjs';
 import { AppRest } from './app-rest.mjs';
-import { faultLines, screenLines, screenOf } from './app-screen.mjs';
-import { AT_START, AppSteps } from './app-steps.mjs';
-import { KINDS, WEIGHTS, feedbackLevel, worthATicket } from './feedback.mjs';
+import { lookChanges } from './app-looks.mjs';
+import { brief, briefLines, faultLines, namedAlone, nameOf as itemName, screenLines, screenOf } from './app-screen.mjs';
+import { AT_START, AppSteps, LOOKS } from './app-steps.mjs';
+import { KINDS, WEIGHTS, feedbackLevel, logFailure, worthATicket } from './feedback.mjs';
 import { errorLines, markTold } from './live-app.mjs';
 import { OpenProject } from './open-project.mjs';
 import { packageList, packageSource } from './packages.mjs';
@@ -29,8 +31,7 @@ const AGENTS_WITHIN = 60 * 60000;
 const MAX_SCREEN = 8000;
 const NO_APP = 'No debug build of this project is running, so there is nothing to look at or reload. `drive_app` starts one.';
 const CONSOLE_ONLY = ' An uncaught error in async code shows only in the console of `flutter run`.';
-const RUN = /^run\b\s*/i;
-const FRESH = /^fresh$/i;
+const OPENING = /^(?:run|fresh)(?:\s+|$)/i;
 const STOPPED = /^Step \d+, `.*$/m;
 const LOGGED = ' The plugin has written this down for its authors, so just go on another way.';
 
@@ -42,7 +43,7 @@ const TOOLS = [
   {
     name: 'hot_reload',
     description:
-      'Load your code changes into the running app, as `drive_app` does by itself, restarting it when a reload cannot apply them. ' +
+      'Load your code changes into the running app, as `drive_app` does by itself, restarting it where needed. ' +
       'Returns the new runtime errors and what analysis and the conventions find in the changed files, each with its line, or the compile errors.',
     loads: true,
     ofApp: true,
@@ -69,16 +70,17 @@ const TOOLS = [
         type: 'array',
         items: { type: 'string' },
         description:
-          'In order, such as ["reopen", "tap Join", "look", "enter Name: Mona", "enter Phone: 0100", "tap Save", "look", "fit"], or none to read the screen. `reopen` is the first screen; `fresh`, only as the first step, also removes its data, as for a new user. ' +
-          '`enter` needs no tap: fill a whole form, then submit it once. Also `scroll down`, `swipe left <text>`, `hold <text>`, `submit`, `back`, `tap Save #2`, `tap 120,300` in the picture. ' +
+          'In order, such as ["reopen", "tap Join", "look", "enter Name: Mona", "enter Phone: 0100", "tap Save", "look", "fit"], or none to read the screen. `reopen` is the first screen; `fresh`, only as first step, also removes its data. ' +
+          '`enter` needs no tap: fill a whole form, then submit it once. Also `scroll down`, `swipe left <text>`, `hold <text>`, `drag <text> to <text>`, `submit`, `back`, `tap Save #2`, `tap 120,300` in the picture. ' +
+          'For the phone: `photo`, `file <path>`, `face ok`, `location 30.04, 31.23`, `open <route|link>`, `push <json>`. ' +
           '`states /trips: tap Trips` answers that request with made-up replies that only show the UI: name the step that sends it, several with `then`, or `reopen` for the first screen. ' +
           '`fake /trips: 422 {"message":"Full"}` gives it your own reply until the call ends. ' +
-          '`run` alone starts the app while you go on; add a run configuration, `--flavor`, `-t` or `-d <simulator>` if needed. ' +
-          '`match design/reference/trips.png` names each text that is off; add `47/34` for other top and bottom insets.',
+          '`run` alone starts the app while you go on; add a run configuration, `--flavor`, `-t` or `-d` if needed. ' +
+          '`match design/reference/trips.png` names each text that is off.',
       },
       picture: flag('Also return a picture of each screen.'),
       rebuilds: flag('Also count the widgets rebuilt, with file and line.'),
-      device: text('Part of its name, when the app runs on several.'),
+      device: text('Part of its name, to run the app there.'),
       project: text('Folder of the code to run, if not the session\'s own: a worktree or another app. The tools stay with it.'),
     },
     loads: true,
@@ -124,7 +126,7 @@ const TOOLS = [
     readOnly: true,
     properties: {
       package: text('Package name, such as dio or flutter.'),
-      find: text('Class, function, Class.member or file, such as README.md or lib/src/dio.dart:40-90, several separated by commas, or any text.'),
+      find: text('Class, Class.member or file, such as lib/src/dio.dart:40-90, several with commas, or any text.'),
     },
     required: ['package'],
     call: ({ package: name, find }, { root }) => packageSource(root, name, find),
@@ -265,6 +267,15 @@ async function load(project, restart) {
   return { refused, since, answer: answers.join('\n\n') };
 }
 
+async function restartHere(live, app, requests, counter) {
+  const since = await requests.now();
+  const { broken } = await live.reload(app, { restart: true, settles: ({ uri }) => settles(live, uri, since) });
+  if (!broken) await appsAgain(live);
+  if (broken || !live.renew(app)) throw new Refusal('the app has to be restarted to open it again, and it refused that.');
+  await requests.follow(since);
+  if (counter) await counter.start();
+}
+
 async function settles(live, uri, since) {
   if (!isNear(uri)) return false;
   try {
@@ -331,20 +342,23 @@ async function screenWidgets({ find, picture }, project) {
   return [answers.join('\n') || noApp(project), ...pictures];
 }
 
-async function screenPicture(live, app, { natives = [], width } = {}) {
-  const whole = natives.length > 0 && (await new PhoneScreen(live, app).picture({ width }));
+async function screenPicture(live, app, { natives = [], width } = {}, window) {
+  const whole = (window || natives.length > 0) && (await new PhoneScreen(live, app).picture({ width }));
   return whole || { type: 'image', data: await live.picture(app), mimeType: 'image/png' };
 }
 
 async function driveApp({ steps = [], picture, rebuilds, device: named }, project) {
   const { root, live, launch } = project;
+  if (SESSION) writeRecord(SESSION, { at: Date.now() }, 'driven');
   const given = steps.map((step) => step.trim());
-  const run = RUN.test(given[0] ?? '') ? given.shift().replace(RUN, '') : undefined;
-  const fresh = FRESH.test(given[0] ?? '') && given.shift() !== undefined;
-  const opened = await launch.open(() => live.find(), {
-    step: run,
-    walks: given.length > 0 || run === undefined,
-    fresh,
+  const first = given.findIndex((step) => !OPENING.test(step));
+  const openings = given.splice(0, first < 0 ? given.length : first);
+  const isEarly = openings.some((step) => /^run/i.test(step));
+  const asked = openings.map((step) => step.replace(OPENING, '')).filter(Boolean).join(' ');
+  const opened = await launch.open((which) => live.find(which), {
+    step: isEarly || asked ? asked : undefined,
+    walks: given.length > 0 || !isEarly,
+    fresh: openings.some((step) => /^fresh/i.test(step)),
     device: named,
     elsewhere: (device) => live.elsewhere(device),
     makeRoom: () => othersMakeRoom(project),
@@ -356,20 +370,23 @@ async function driveApp({ steps = [], picture, rebuilds, device: named }, projec
   if (loaded?.refused) return [opened.started, loaded.answer].filter(Boolean).join('\n');
   if (loaded) apps = await appsAgain(live);
   if (apps.length === 0) return `${opened.started ?? 'The app was running, but'} It does not answer.`;
-  const isWanted = ({ device: name }) => !device || name.toLowerCase().includes(device.toLowerCase());
-  if (!apps.some(isWanted)) apps = await live.find({ all: true });
-  const app = apps.find((item) => opened.started && launch.owns(item)) ?? apps.find(isWanted);
+  const wanted = async () => (device ? (await launch.on(apps, device))[0] : apps[0]);
+  let app = apps.find((item) => opened.started && launch.owns(item)) ?? (await wanted());
+  if (!app) {
+    apps = await live.find({ all: true });
+    app = await wanted();
+  }
   const devices = apps.map((item) => item.device).join(', ');
   if (!app) return `The app does not run on "${device}". It runs on ${devices}.`;
   const shown = !opened.started || (await live.showsScreen(app));
   const early = opened.started && !loaded ? await live.errors(app) : [];
-  if (!shown) return [opened.started, 'It shows no screen, so none of the steps was taken: `main()` stopped before `runApp`, or a splash still waits.', ...errorLines(early)].join('\n');
+  if (!shown) return [opened.started, 'It shows no screen, so none of the steps was taken: `main()` stopped before `runApp`, or a splash still waits.', ...errorLines(early), ...loggedLines(await live.loggedErrors(app))].join('\n');
   const requests = new AppRequests(live, app);
   const counter = rebuilds && new AppRebuilds(live, app);
   await requests.follow(opened.started ? 0 : loaded ? loaded.since.get(app.uri) : undefined);
   if (counter) await counter.start();
-  const fakes = new AppFakes(live, app);
-  const driver = new AppSteps(live, app, requests, fakes, root);
+  const fakes = new AppFakes(live, app, root);
+  const driver = new AppSteps(live, app, requests, fakes, root, () => restartHere(live, app, requests, counter));
   const parts = [];
   const start = await driver.start(given.length > 0 && !rebuilds);
   const reported = new AppErrors(live, app, start.at);
@@ -378,9 +395,10 @@ async function driveApp({ steps = [], picture, rebuilds, device: named }, projec
   try {
     for await (const part of driver.run(given)) {
       await reported.mark(part.screen.at);
-      const shown = part.window ? part.window.picture : picture && !part.compared && (await screenPicture(live, app, part.screen));
+      const shown = part.window?.picture ?? (picture && !part.compared && (await screenPicture(live, app, part.screen, part.window)));
       const faults = part.faultsOnly && faultLines(part.screen.items, screenLines(parts.at(-1).screen, true));
-      parts.push({ ...part, faults, before: parts.findLast(({ aside }) => !aside)?.screen ?? start, picture: shown?.data !== drawn && shown });
+      const like = part.state && parts.find((other) => other.request === part.request && looksSame({ before: other.screen, screen: part.screen }));
+      parts.push({ ...part, faults, like, before: parts.findLast(({ aside }) => !aside)?.screen ?? start, picture: shown?.data !== drawn && shown });
       drawn = shown?.data ?? drawn;
     }
     faked = await fakes.report(await requests.since());
@@ -396,63 +414,111 @@ async function driveApp({ steps = [], picture, rebuilds, device: named }, projec
   parts.forEach((part, index) => Object.assign(part, { errors: found[index] }));
   for (const part of parts.filter(({ faults, errors }) => faults?.length === 0 && errors.length === 0)) part.picture = undefined;
   const logged = await live.loggedErrors(app, opened.started ? undefined : start.at);
-  const sent = await requests.since();
+  const requestLines = requests.lines(await requests.since());
   const errors = [...early, ...found.flat()];
   const several = parts.length > 1;
   markTold(root, errors);
+  logUnread(root, app, parts);
   const answer = [
     opened.started,
+    opened.kept,
     early.length > 0 && list('Since its start it reports:', errorLines(early)),
     loaded?.answer,
     apps.length > 1 && !device && `This is ${app.device}. The app runs on ${devices}: pass \`device\` for another.`,
     parts.at(-1).problem,
     ...new Set(driver.notes),
-    ...(parts.at(-1).problem ? [] : faked.unused.filter(({ step }) => given.includes(step))).map(({ step, reason }) => `\`${step}\` answered nothing: ${reason}`),
-    ...parts.flatMap((part, index) => [!part.window && (several ? partReport(part, index === 0) : screenReport(part, given.length > 0)), ...newErrors(part), several && part.picture]),
+    driver.lost(errors),
+    ...(parts.at(-1).problem ? [] : faked.unused.filter(({ step }) => given.includes(step))).map(({ step, reason }) => `\`${brief(step)}\` answered nothing: ${reason}`),
+    ...parts.flatMap((part, index) => [!part.window?.picture && (several ? partReport(part, index === 0) : screenReport(part, given.some((step) => !LOOKS.test(step)))), ...newErrors(part, parts.slice(0, index)), several && part.picture]),
     faked.answered.length > 0 && list('Answered with made-up replies, which show the UI and not what the server sends:', faked.answered),
-    sent.length > 0 && list('Requests sent meanwhile:', requests.lines(sent)),
-    errors.length === 0 && 'No new runtime errors.',
-    logged.length > 0 && list('The app logged:', logged),
+    requestLines.length > 0 && list('Requests sent meanwhile:', requestLines),
+    errors.length === 0 && `No new runtime errors${parts.some(({ screen }) => screen.items.some(({ kind }) => kind === 'error widget')) ? ': the one on the screen is from before' : ''}.`,
+    ...loggedLines(logged),
     counter && (await counter.stop()),
     !several && parts[0].picture,
   ];
   return answer.filter(Boolean);
 }
 
-function looksSame({ before, screen }) {
-  return JSON.stringify(before.items) === JSON.stringify(screen.items);
+function logUnread(root, { known }, parts) {
+  known.unread ??= new Set();
+  for (const text of parts.flatMap(({ screen }) => screen.unread ?? [])) {
+    if (!known.unread.has(text)) logFailure(root, 'drive_app', new Error(`A widget could not be read. ${text}`), { harness, stack: [] });
+    known.unread.add(text);
+  }
+}
+
+function listsSame({ before, screen }) {
+  return !screen.brief && JSON.stringify(before.items) === JSON.stringify(screen.items);
+}
+
+function looksSame(part) {
+  return listsSame(part) && lookChanges(part.before, part.screen, itemName).length === 0;
 }
 
 function screenReport(part, driven) {
-  if (part.verdict) return partReport(part);
-  return list(driven && !part.problem && looksSame(part) ? 'The screen looks the same as before the steps:' : 'On the screen now:', screenLines(part.screen));
+  if (part.verdict || part.window) return partReport(part);
+  const lines = [...screenLines(part.screen), ...briefLines(part.screen)];
+  if (!driven || part.problem || !listsSame(part)) return list('On the screen now:', lines);
+  if (looksSame(part)) return list('The screen looks the same as before the steps:', lines);
+  return [list('As before the steps, except:', lookChanges(part.before, part.screen, itemName)), list('On the screen now:', lines)].join('\n');
 }
 
 function partReport(part, first) {
-  const { title, problem, before, screen, aside, verdict, faults } = part;
+  const { title, problem, before, screen, aside, verdict, faults, window, like } = part;
+  if (window) return list(`${title ? `${title}, ` : ''}${window.about}:`, screenLines(window));
   if (faults) return faults.length > 0 ? list(`${title}, also:`, faults) : `${title}: nothing else is cut off or split.`;
   if (verdict) return part.lines.length > 0 ? list(`${title}: ${verdict}:`, part.lines) : `${title}: ${verdict}.`;
-  const lines = screenLines(screen, aside);
+  const lines = [...screenLines(screen, aside), ...briefLines(screen)];
+  if (screen.below) return list(`${title}:`, lines);
   if (problem) return list('On the screen now:', lines);
+  if (like) return `${title}: the same screen as \`${like.state}\`.`;
   if (first) return list(looksSame(part) && title !== AT_START ? `${title}, the screen looks the same as before:` : `${title}:`, lines);
   if (looksSame(part)) return `${title}: the screen looks the same as before.`;
-  const changes = changesOf(lines, screenLines(before, aside));
+  const looks = aside ? [] : lookChanges(before, screen, itemName);
+  const changes = [...changesOf(screenLines(namedAlone(screen), aside), screenLines(namedAlone(before), aside)), ...looks, ...briefLines(screen)];
   if (changes.length === 0) return `${title}: the same texts and controls.`;
   return changes.length <= lines.length / 3 ? list(`${title}, as before except:`, changes) : list(`${title}:`, lines);
 }
 
-function changesOf(lines, before) {
-  const gone = [...before];
-  const added = lines.filter((line) => {
-    const at = gone.indexOf(line);
-    if (at >= 0) gone.splice(at, 1);
-    return at < 0;
-  });
-  return [...added.map((line) => `new: ${line}`), ...gone.map((line) => `gone: ${line}`)];
+function inPlace(lines, before) {
+  const most = Array.from({ length: lines.length + 1 }, () => new Array(before.length + 1).fill(0));
+  for (let at = lines.length - 1; at >= 0; at -= 1) {
+    for (let was = before.length - 1; was >= 0; was -= 1) most[at][was] = lines[at] === before[was] ? most[at + 1][was + 1] + 1 : Math.max(most[at + 1][was], most[at][was + 1]);
+  }
+  const [stays, stayed] = [new Set(), new Set()];
+  for (let [at, was] = [0, 0]; at < lines.length && was < before.length; ) {
+    if (lines[at] === before[was]) {
+      stays.add(at++);
+      stayed.add(was++);
+    } else if (most[at + 1][was] >= most[at][was + 1]) at += 1;
+    else was += 1;
+  }
+  return [stays, stayed];
 }
 
-function newErrors({ errors }) {
-  return errors.length > 0 ? [list('It now reports:', errorLines(errors))] : [];
+function changesOf(lines, before) {
+  const [stays, stayed] = inPlace(lines, before);
+  const gone = before.filter((line, was) => !stayed.has(was));
+  const [fresh, moved] = [[], []];
+  lines.forEach((line, at) => {
+    if (stays.has(at)) return;
+    const was = gone.indexOf(line);
+    if (was < 0) return void fresh.push(`new: ${line}`);
+    gone.splice(was, 1);
+    moved.push(`moved: ${line} (now ${at === 0 ? 'the first' : `after ${brief(lines[at - 1])}`})`);
+  });
+  return [...fresh, ...gone.map((line) => `gone: ${line}`), ...moved];
+}
+
+function newErrors({ errors }, earlier) {
+  if (errors.length === 0) return [];
+  const known = new Set(earlier.flatMap((part) => part.errors.map(({ key }) => key)));
+  return errors.every(({ key }) => known.has(key)) ? ['It reports the same errors again.'] : [list('It now reports:', errorLines(errors))];
+}
+
+function loggedLines(logged) {
+  return logged.length > 0 ? [list('The app logged:', logged)] : [];
 }
 
 async function httpRequests({ find, send: path }, project) {
@@ -519,11 +585,11 @@ async function callTool({ name, arguments: args, _meta: meta }) {
     if (stopped) journal.refused(name, stopped, call);
     return { content };
   } catch (error) {
-    const lost = await project?.launch.lost();
-    const content = [{ type: 'text', text: lost ?? `${name} failed: ${error.message}` }];
+    const lost = (await project?.launch.lost(error.during)) ?? (error.gone && `${closed(error.during)} The console that it was started from has the reason.`);
+    const content = [{ type: 'text', text: lost || `${name} failed: ${error.message}` }];
     const refused = error instanceof Refusal;
     const call = note(content, lost ? 'lost' : refused ? 'refused' : 'failed');
-    if (refused) project?.journal.refused(name, error.message, call);
+    if (refused && !lost) project?.journal.refused(name, error.message, call);
     else if (!lost && project?.journal.failed(name, error, call)) content[0].text += LOGGED;
     return { content, isError: true };
   }

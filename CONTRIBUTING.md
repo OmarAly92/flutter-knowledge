@@ -176,6 +176,10 @@ ignores.
   that has nothing to do with the app, so it must stay fast and say only what is new. It
   asks the app it knows directly (`mcp/near-app.mjs`, about 0.2 seconds) and looks for one
   through Dart only when that app is gone.
+- `hooks/suggest-drive-app.mjs` (`PostToolUse`, Claude Code only) names `drive_app` to an agent
+  that touches the app through the simulator control of the desktop app, whose own prompt sends
+  agents there for every test. It does so twice in a session at most, and never with
+  `FLUTTER_KNOWLEDGE_DRIVE_HINT=0`.
 - `hooks/guard-package-files.mjs` sends the agent to `package_source` only while a
   server for that project is running, which the server records in the temporary
   folder, and lets a repeated call through, so an agent without the tool is never
@@ -212,25 +216,147 @@ ignores.
   sent it.
 - A step is over when the app is at rest, which `mcp/app-rest.mjs` reads from the app itself:
   no request, no call to the phone without an answer and no animation, except one that never
-  ends. Before a look no timer may be due within a second either. A fixed wait is either too
-  short or most of the time of a walk. It counts by the clock of the app: on a busy computer
-  an answer comes late, and by our own clock a search looked finished before it was sent. After
-  a restart it follows the requests from the time that clock showed before it, or a walk would
-  begin on the loading screen.
+  ends. A page that still comes in is no such one, however slow the computer is: the list would
+  hold the texts of both pages. Before a look no timer may be due within a second either. A
+  fixed wait is either too short or most of the time of a walk. It counts by the clock of the
+  app: on a busy computer an answer comes late, and by our own clock a search looked finished
+  before it was sent. After a restart it follows the requests from the time that clock showed
+  before it, or a walk would begin on the loading screen. A first screen without a text or a
+  button, such as a splash, gets a few seconds more, once.
+- A reply whose body nobody reads, such as the 404 of a picture, never ends in Flutter's
+  record. After half a second it counts as answered, or each step would wait ten seconds for
+  it.
+- Many apps ask with a `HEAD` request whether they are online before each real one. The tools
+  wait for such a check, since the real request follows it, and leave an answered one out of
+  every list.
+- `reopen` builds the app anew from its root. When a provider of the app has closed a state
+  owner that the locator goes on giving out, the new app stays empty. `mcp/app-steps.mjs` finds
+  that out after the first `reopen` and restarts such an app instead, each time. What it learned
+  stays with the app over the restart, and made-up replies go: they would come too late for the
+  first request. An app that throws while its old pages are taken down can be left with nothing
+  but an error, which only a restart repairs, so that comes by itself too. `easy_localization`
+  keeps the language it read at the start, so it reads the saved one again before `reopen`, or
+  the app would come back in the language that somebody just left.
+- `open` with the name of a route asks the app's own `onGenerateRoute` for the screen, in
+  `mcp/app-routes.mjs`, and catches what it throws, since `pushNamed` would report a missing
+  argument as an error of the app. The argument is compiled in the library that makes the
+  screens, because that one imports the types it casts to. Many routers answer a wrong name
+  with a page of their own, so a name that no router of the project holds is refused before.
+  The name of the first screen goes back to it, since a second one over it would hold its
+  global keys twice. When the argument is a state owner, the answer shows it with the locator
+  of the app.
+- A screen is listed as a person would use it, whatever roles the app gave its widgets, in
+  `mcp/app-screen.mjs`. Most apps build a card, a row or an icon on a plain detector, so what
+  takes taps is `tappable`, the texts of one card share a line and an icon without a name in it
+  is left out. The usual code input is a field that nobody sees, so such a field is listed too
+  when it can be reached. Flutter also takes a touch where the keyboard lies, and a person
+  can't, so the answer says it. An icon goes by its name in the code, which
+  `mcp/icon-names.mjs` reads from the source of its font. A bar that is drawn in two clipped
+  layers is listed once. A box that the app draws itself, such as its own checkbox, has neither
+  a role nor a name, so it goes by the first text of its card or the text next to it. Two
+  drawings side by side get none: which text belongs to which would be a guess. Fields that
+  share a hint, such as "00", are told apart by the text before them. The text of a slide
+  control is no button, although its package listens for a touch there.
+- `mcp/step-target.mjs` compares the letters alone when nothing has the name exactly, so
+  `Login` finds "Log In" and Arabic is found without its hamza. A number keeps its bounds, or
+  "1.5" would stand for "15". Part of a word finds nothing, since the step could delete the
+  wrong row. Of several, what a person can read comes before a label or an icon. A card also
+  goes by several of its texts, as its line shows them. A number too many, as in `tap Meals #2`,
+  is refused only inside something that scrolls, where another row may be meant.
+- A step scrolls every list around a thing, from the inside out, and leaves alone what shows it
+  already. In a `NestedScrollView` the header and the page have a position each, and neither
+  moves the other when it is set, so `SCROLL` sends them what a finger would. A search goes
+  down, up and then through the sideways rows of each page. It puts the page back when it found
+  nothing, or the next step would begin somewhere else.
+- What covers a button is waited for only while a timer of the app is due, as with a short
+  message. Anything else stays until somebody closes it.
+- Behind an open menu or dialog, everything counts as covered where a touch lands on a layer
+  above it, since a menu may draw its own background. What lies outside its parent, as after
+  an overflow, is drawn and takes no touch, so it's listed with that reason. In an app whose
+  tabs have a navigator each, the background of a tab beside the screen covers nothing.
+- A part whose layout failed has no size, and Flutter's own walk over the widgets throws at
+  it, so one list in a column without a height hid the whole screen. `ON_STAGE` in
+  `mcp/app-screen.mjs` lists such a part as not drawn and goes on. When the size changes back,
+  Flutter leaves a flag set in it, and then even right code stays undrawn after a reload, so
+  `fit` resets it after each size with `LOOSEN` in `mcp/live-app.mjs`. An error that only follows
+  from another one of the same list is left out.
+- The walk knows some parts of Flutter by the name of their class alone, and an app may have a class
+  of the same name. What can't be read is left out with what is known of it, its children are read
+  all the same, and `drive_app` writes each such class into the feedback once.
+- A widget that paints its own text, such as a chat bubble, goes by what it tells a screen
+  reader, which the walk asks it directly. Some of these start a touch of their own when
+  Flutter asks what lies at a point, for the links in the text. `PROBE` ends it at once, or a
+  mere look would open the link.
+- In a list from the bottom up, as in a chat, the end is above. `read` therefore goes both
+  ways from where the page stands.
+- A list keeps the field that somebody types in when it scrolls away, and Flutter goes on
+  counting it among what is shown, with a place that is no number. Such a child is passed over,
+  and the place of anything else that has none, as in an empty `FittedBox`, counts as nothing.
+  One of them made every look at the screen fail.
+- `fit` marks every widget for a new build after it changed the language, instead of calling
+  `reassembleApplication`: that runs code of the packages, and `provider` throws in it as soon
+  as one page of the app has failed, which ended the app on Flutter's test device.
+- What is chosen often shows only in a color, a border or a picture. `mcp/app-looks.mjs`
+  compares the things that the same chain of widgets builds and says what sets one apart from
+  most of the others. Of a pair it describes both. Two pictures count as variants of one only
+  when their names differ in words such as `filled`. `fit` leaves these notes out: they would
+  be the same for every size.
+- An animation that never ends used to cost one second on each new screen. After a quarter of
+  a second `mcp/app-loops.mjs` asks the animation itself whether it repeats for ever. It
+  doesn't ask while something loads, since a shimmer ends with the reply.
 - A touch goes to the element that the step chose, not to the place it had, and is sent in the
   same moment as that place is read. The page moves with every frame while the keyboard opens,
-  and one tap in ten right after typing missed its button. A timer and a stream send it: when
-  the app throws at a touch that evaluated code sent itself, Flutter fails on the stack trace
-  and the error is lost.
+  and one tap in ten right after typing missed its button. When something lies over the middle
+  of a control, it is touched where it is free, as a person would. A timer and a stream send
+  it: when the app throws at a touch that evaluated code sent itself, Flutter fails on the stack
+  trace and the error is lost. A swipe, a drag or a pinch moves with the frames of the app, and
+  the list it keeps of its fingers says when it is over.
+- `emit` shows a state of a cubit where no request brings one, as with Firestore. `mcp/app-cubits.mjs`
+  compiles it in the library of the cubit, which has its states and their failures, and offers the
+  states of the cubits on the screen before those that the whole app shares. A cubit drops a state
+  that equals its last one, so after a changed field every widget is built anew.
 - A made-up reply needs a `dio` client to put it in, and many apps make theirs with the first
   request. `mcp/app-fakes.mjs` refuses that one by its path, through `HttpOverrides`, which
   `dio` reports like a lost connection. So `states` shows the app offline first, and a change
   never reaches the server.
-- No step reaches a window of iOS, such as a permission question or the photo picker, and
-  Flutter doesn't know that one is open. When a call to the phone stays without an answer or
-  a step changed nothing, `mcp/phone-screen.mjs` compares the simulator with the picture that
-  the app draws of itself, leaving out what moves, such as a video. The walk ends there with
-  what the user would see.
+- Flutter records no request that a made-up reply answered, so `mcp/app-fakes.mjs` keeps what
+  the app sent and `http_requests` adds it. A reply ends with the call, so that none is
+  forgotten. Written out for each call, they were nearly all of what an agent typed, hence
+  `again` and the path of a file.
+- Many apps send a failed request again by themselves or with a button, often after the call that
+  made up its reply. Such a repeat carries the options of the first one, so a change keeps its
+  reply in their `extra` and gets it again. Without that, one that only a made-up 503 had
+  answered reached the server. The answer of the later call names the repeat.
+- Another program draws the windows of the phone, such as a question for a permission, and
+  Flutter doesn't know that one is open. When a call to the phone stays without an answer or a
+  step changed nothing, `mcp/phone-screen.mjs` compares the phone with the picture that the app
+  draws of itself. It takes both in cells and each cell with its neighbors, since the phone
+  draws an edge a little beside, and leaves out what moves, such as a video. `simctl` is asked
+  for round corners: without them it takes over a second for each picture of an iPad. No step
+  reaches such a window of iOS, so the walk ends there with its picture. On Android
+  `mcp/android-window.mjs` reads and answers it, but only when a step needs that: one read
+  takes two seconds.
+- `image_picker`, `local_auth` and `mobile_scanner` open no window at all when a step answers
+  them. The first two still carry their older implementation, over a channel that nothing on the
+  phone listens to any more. `mcp/held-calls.mjs` puts that one in the place of the current one,
+  so a call waits there for the step. The channel of the scanner does reach the phone, so a
+  refusal ends its first question inside the app, before it asks for the camera. A call that ends
+  with an error has to be counted as answered, or the app would never be at rest. The phone gets
+  its channel back after ten minutes at the latest, also when the server is gone. `file_picker`
+  speaks over the channel that iOS answers, so `file` only puts the file where its window finds
+  it, and on Android also chooses it there.
+- In the background an app sleeps after a few seconds and answers nothing more. When a step
+  opens another app, `mcp/app-front.mjs` therefore brings this one back at once, with a picture
+  of what was open. A page of the browser over the app looks the same to it on some iPhones, so
+  the call that opened it decides which of the two it is, not the phase of the app.
+- `mcp/phone.mjs` chooses between `simulator.mjs` and `android-phone.mjs`. iOS ends a running
+  app when any permission but the location changes, so only that one is given before a window
+  asks for it.
+- iOS passes no touch from inside the app to a web page. `mcp/app-web.mjs` reads and fills it in
+  with JavaScript, through the controller that the app made for it. A page that still loads is
+  waited for like a request. `tests/test_web_pages.py` tries these scripts in Chrome.
+- An app that disappears during a call is told with the step, and with the lines of its console
+  when the tool started it. Before, the answer was only that the connection was gone.
 - When a reload or restart fails, Flutter still marks the new assets and fonts as sent,
   and the app never gets them. It fails on code that doesn't compile and on a bundled
   file that is gone. `mcp/live-app.mjs` therefore dates such assets anew, checks the code
@@ -246,16 +372,20 @@ ignores.
   of uncaught code, which no running app gives away. It ends the app with `app.stop`, since
   closing the input or killing the child leaves it open. `mcp/devices.mjs` chooses the
   simulator and claims it in the temporary folder: two sessions with the same bundle id would
-  otherwise replace each other's app. `mcp/run-config.mjs` reads the run configurations of
+  otherwise replace each other's app. After a start that failed, the next call stays on that
+  phone instead of opening another one. `mcp/run-config.mjs` reads the run configurations of
   the IDEs. Code written during a build isn't in the app yet, so the `launch` record dates
   such an app by the beginning of its build. `flutter run` reads the sources once when it
   starts and takes what changes until the app is up for known, so no later reload would bring
   it in. `mcp/live-app.mjs` dates those files anew before the first one and restarts the app.
-- `mcp/app-build.mjs` keeps the last five builds for the simulator in the temporary folder.
+- `mcp/app-build.mjs` keeps the last five builds for simulators and emulators in the temporary
+  folder.
   The contents of the files decide whether one still holds, not their dates, so a branch
   switched there and back or a new worktree needs no build. Then `drive_app` opens it with
   `--use-application-binary`, dates the changed assets anew and restarts the app with the
-  current code, which takes about 10 seconds where Xcode takes minutes for a large app. What
+  current code, which takes about 10 seconds where Xcode takes minutes for a large app. A build
+  holds the code for the processor of this Mac only, which is half the work, except when a pod
+  leaves that processor out or the link fails without the other. What
   Flutter can't send to a running app means a build: native code, plugins, fonts, shaders,
   the `flutter:` part of `pubspec.yaml`, the arguments and another Flutter. In doubt it has to
   build: an old build shown as the current one would cost more than the wait. Files that the
@@ -263,17 +393,28 @@ ignores.
   the project that stamps a file in every build, such as a build number, costs one more build
   the first time, and then that file no longer counts. Another shape of `build.json` needs
   another number in the name of the folder.
+- A start can hang outside the reach of Flutter: a package that asks the phone something before
+  `main()`, or a computer that is overloaded by other sessions. `slowedBy` in
+  `mcp/app-launch.mjs` tells which one it is, since a restart helps with neither. Android opens no
+  app before the first unlock after it was switched on, and says only that the activity doesn't
+  exist, so the phone is asked then. When a session ends during a build, Xcode and Gradle are
+  ended with it: left alone they go on, and the next build in that folder fails on their lock.
+  `endWithAll` looks for them among the descendants of the child. A child that never started, as
+  without `flutter` on the `PATH`, has no process id, and to look for the descendants of nothing
+  once found every process of the computer.
 - `fresh` takes the app off the simulator and opens that build, since agents removed the app
   themselves to see a first start and then waited minutes for the same build again. It takes
   off only a copy that the tool installed, which it knows by the date of the installation: any
-  other may be the user's. iOS keeps the Keychain even then, so the answer says that a sign-in
-  can survive.
+  other may be the user's, also under a longer name such as that of a flavor. What it closes or
+  takes for its own on Android has exactly the name of the app. iOS keeps the Keychain even then,
+  so the answer says that a sign-in can survive. On Android it only clears the data of the app,
+  which also takes back its permissions.
 - A simulator is busy for up to half a minute after it was opened, and the app waits as long
   to be installed. One that the tool opened therefore stays open for half an hour after the
   session. The process that closes it knows by the process of the simulator itself whether it
   is still the one that the tool opened, and leaves it alone when an app runs on it.
-- No test starts a simulator, so after a change to these files, and to `mcp/phone-screen.mjs`,
-  call `drive_app` in a project with an `ios` folder too.
+- No test starts a phone, so after a change to these files, and to the ones for its windows,
+  call `drive_app` on a simulator and an emulator too.
 - `tests/test_harness_compatibility.py` runs the hooks locally. It doesn't start
   the real harnesses.
 

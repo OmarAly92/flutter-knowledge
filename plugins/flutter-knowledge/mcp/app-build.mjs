@@ -6,13 +6,18 @@ import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { flutterCall, mainCheckout, packageConfig, packageName, packagesOf, readRecord, readText, writeRecord } from './project.mjs';
 
-const STORE = join(tmpdir(), 'flutter-knowledge-builds-1');
+const STORE = join(tmpdir(), 'flutter-knowledge-builds-2');
 const MOST_BUILDS = 5;
 const LEFT_OVER = 60 * 60000;
 const NAMED = 3;
 const ARGUMENTS = 'the arguments';
-const BUILT = 'build/ios/iphonesimulator';
-const BUNDLED = 'Frameworks/App.framework/flutter_assets';
+const PROCESSOR = 'the processor of the device';
+const BUILT = {
+  ios: { folder: 'build/ios/iphonesimulator', form: /\.app$/, file: 'Runner.app', dated: 'Info.plist', assets: 'Frameworks/App.framework/flutter_assets' },
+  android: { folder: 'build/app/outputs/flutter-apk', form: /-debug\.apk$/, file: 'app.apk', dated: '' },
+};
+const ANDROID_ASSETS = 'build/app/intermediates/flutter';
+const ANDROID_OUTPUTS = 'build/app/outputs/apk';
 const FOLDERS = { ios: ['ios', 'darwin'], android: ['android'] };
 const NOT_SOURCE = /^(?:\..*|Pods|ephemeral|xcuserdata|fastlane|build|node_modules|\w+Tests|Generated\.xcconfig|flutter_export_environment\.sh|GeneratedPluginRegistrant\.\w+|Flutter\.podspec|local\.properties|gradlew(?:\.bat)?|gradle-wrapper\.jar|.*\.(?:md|iml))$/;
 const NOT_NATIVE = new Set(['android', 'ios', 'darwin', 'macos', 'linux', 'windows', 'web', 'lib', 'example', 'test', 'integration_test', 'test_driver', 'doc', 'docs']);
@@ -21,6 +26,8 @@ const NATIVE_CODE = /\.(?:c|cc|cpp|cxx|h|hh|hpp|m|mm|swift|rs|podspec)$|(?:^|[\\
 const ONLY_BUILT_IN = /\.(?:ttf|otf|ttc|frag)$/i;
 const RESOLVED = /(?:^|\/)(?:Podfile\.lock|Package\.resolved)$/;
 const STAMPED = /\.(?:plist|xcconfig|pbxproj|properties|json)$/;
+const ARCHITECTURES = ['ios/Flutter/Generated.xcconfig', 'ios/Runner.xcodeproj/project.pbxproj', 'ios/Podfile'];
+const WITHOUT_ARM = /EXCLUDED_ARCHS[^\n]*?(?:\([^)]*)?\barm64\b/;
 const ONLY_FOR_RELEASE = /(?:^|\/)key\.properties$|\.(?:jks|keystore)$/;
 const hashes = new Map();
 const bundling = new Map();
@@ -130,9 +137,12 @@ function filesNamedIn(root, args) {
   return args.map((arg) => resolve(root, arg.replace(/^--[\w-]+=/, ''))).filter((file) => !file.endsWith('.dart') && isFile(file));
 }
 
-export function bundleInputs(root, args) {
+export const isStored = ({ simulator, platform }) => simulator === true || platform === 'android';
+
+export function bundleInputs(root, args, { processor } = {}) {
   const packages = packagesOf(root);
   return {
+    ...(processor && { [PROCESSOR]: processor }),
     'the version of Flutter': engineOf(root),
     [ARGUMENTS]: digest(args.join('\n')),
     'pubspec.yaml': digest(ownFolders(root).map((folder) => described(folder, /^(?:name|version|flutter|hooks):/)).join('\n')),
@@ -172,9 +182,9 @@ function decoded(place) {
   }
 }
 
-function bundledIn(root, app) {
-  const packages = new Map(packagesOf(root).filter(({ isOwn }) => isOwn).map(({ name, folder }) => [name, folder]));
-  const places = filesIn(join(app, BUNDLED), { recursive: true }).flatMap((path) => {
+function bundledIn(root, folder) {
+  const packages = new Map(packagesOf(root).filter(({ isOwn }) => isOwn).map(({ name, folder: own }) => [name, own]));
+  const places = filesIn(folder, { recursive: true }).flatMap((path) => {
     const place = decoded(slashed(path));
     const [, name, inside] = /^packages\/([^/]+)\/(.+)$/.exec(place) ?? [];
     if (!name) return [join(root, place)];
@@ -252,6 +262,15 @@ function isResolved(root) {
   return config > 0 && ['pubspec.yaml', 'pubspec.lock'].every((file) => timeOf(root, file) <= config);
 }
 
+export function onlyForThisMac(root) {
+  const needsBoth = readRecord(root, 'architectures').both || ARCHITECTURES.some((file) => WITHOUT_ARM.test(readText(root, file)));
+  return process.arch === 'arm64' && !needsBoth ? { FLUTTER_XCODE_ONLY_ACTIVE_ARCH: 'YES' } : null;
+}
+
+export function needsBothArchitectures(root) {
+  writeRecord(root, { both: true }, 'architectures');
+}
+
 export function resolvePackages(root) {
   if (isResolved(root)) return undefined;
   const [command, args, options] = flutterCall(root, ['pub', 'get']);
@@ -270,7 +289,8 @@ function storedBuilds() {
   const builds = filesIn(STORE).flatMap((id) => {
     try {
       const folder = join(STORE, id);
-      return [{ ...JSON.parse(readFileSync(join(folder, 'build.json'), 'utf8')), folder, app: join(folder, 'Runner.app'), used: timeOf(folder, 'build.json') }];
+      const build = JSON.parse(readFileSync(join(folder, 'build.json'), 'utf8'));
+      return [{ ...build, folder, app: join(folder, BUILT[build.platform].file), used: timeOf(folder, 'build.json') }];
     } catch {
       return [];
     }
@@ -278,22 +298,32 @@ function storedBuilds() {
   return builds.sort((one, other) => other.used - one.used);
 }
 
-function newestApp(root) {
-  const apps = filesIn(join(root, BUILT)).filter((name) => name.endsWith('.app')).map((name) => join(root, BUILT, name));
-  return apps.sort((one, other) => timeOf(other, 'Info.plist') - timeOf(one, 'Info.plist'))[0];
+function newest(folder, isWanted, dated = '') {
+  const paths = filesIn(folder, { recursive: !dated }).filter(isWanted).map((name) => join(folder, name));
+  return paths.sort((one, other) => timeOf(other, dated) - timeOf(one, dated))[0];
 }
 
-export async function storeBuild(root, { native, after, bundle, code, stamps }) {
-  const app = newestApp(root);
-  if (!app || differences(nativeInputs(root, 'ios'), native, after).length > 0) return;
-  const bundled = bundledIn(root, app);
+function idOf(root) {
+  try {
+    return JSON.parse(readFileSync(newest(join(root, ANDROID_OUTPUTS), (path) => path.endsWith('output-metadata.json')), 'utf8')).applicationId;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function storeBuild(root, { native, after, bundle, code, stamps, device: { platform } }) {
+  const { folder: built, form, dated, file: kept, assets: inside } = BUILT[platform];
+  const app = newest(join(root, built), (name) => form.test(name), dated);
+  if (!app || differences(nativeInputs(root, platform), native, after).length > 0) return;
+  const bundled = bundledIn(root, inside ? join(app, inside) : newest(join(root, ANDROID_ASSETS), (path) => basename(path) === 'flutter_assets'));
   const folders = assetFolders(root, bundled);
   const assets = Object.fromEntries(Object.entries(hashed(root, bundled)).map(([file, hash]) => [file, stamps[file] === stampOf(join(root, file)) ? hash : '']));
   const others = filesInFolders(root, folders).filter((file) => !(file in assets) && file in stamps);
-  const build = { name: packageName(root), root: digest(resolve(root)), native, after, bundle, code: code === codeOf(root) ? code : '', assets, folders, others };
+  const build = { platform, name: packageName(root), id: platform === 'android' ? idOf(root) : undefined, root: digest(resolve(root)), native, after, bundle, code: code === codeOf(root) ? code : '', assets, folders, others };
   const [making, folder] = [join(STORE, `.${randomUUID()}`), join(STORE, digest(JSON.stringify([native, bundle])))];
   mkdirSync(making, { recursive: true, mode: 0o700 });
-  if (await copied(app, join(making, 'Runner.app'))) {
+  if (existsSync(`${app}.sha1`)) await copied(`${app}.sha1`, join(making, `${kept}.sha1`));
+  if (await copied(app, join(making, kept))) {
     writeFileSync(join(making, 'build.json'), JSON.stringify(build), { mode: 0o600 });
     rmSync(folder, { recursive: true, force: true });
     renameSync(making, folder);
@@ -303,10 +333,11 @@ export async function storeBuild(root, { native, after, bundle, code, stamps }) 
   for (const old of [...unfinished.map((id) => join(STORE, id)), ...storedBuilds().slice(MOST_BUILDS).map(({ folder: last }) => last)]) rmSync(old, { recursive: true, force: true });
 }
 
-export function findBuild(root, args) {
-  const [native, bundle, name] = [nativeInputs(root, 'ios'), bundleInputs(root, args), packageName(root)];
+export function findBuild(root, args, device) {
+  const { platform } = device;
+  const [native, bundle, name] = [nativeInputs(root, platform), bundleInputs(root, args, device), packageName(root)];
   const reasons = [];
-  for (const build of storedBuilds().filter((item) => item.name === name)) {
+  for (const build of storedBuilds().filter((item) => item.name === name && item.platform === platform)) {
     const known = new Set([...Object.keys(build.assets), ...build.others]);
     const changed = [
       ...Object.keys(build.assets).filter((file) => hashOf(join(root, file)) !== build.assets[file]),

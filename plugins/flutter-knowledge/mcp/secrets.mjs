@@ -37,7 +37,7 @@ const HOME = /(?<![\w.~}\])-])(?:\/Users|\/home|[A-Z]:\\Users)[/\\][^/\\\s"'`:]+
 const E_MAIL = /[\p{L}\p{N}_.+-]{1,64}@(?!\d(?:\.\d)?x[.~])[\p{L}\p{N}-]{1,64}(?:\.[\p{L}\p{N}-]{1,64}){0,6}\.\p{L}{2,}/gu;
 const NUMBERS =
   /\+\d[\d -]{7,}\d|\b0[1-9]\d{1,2}[ -]\d{3,4}[ -]\d{3,4}\b|\(0\d{1,4}\)[ -]?\d{3,4}[ -]?\d{3,4}\b|\b[A-Z]{2}\d{2}(?: ?[\dA-Z]{4}){3,7}(?: ?[\dA-Z]{1,3})?\b|\b\d{4}([ -])\d{4}\1\d{4}\1\d{1,7}\b|(?<!\d\.|[\da-f]{4}-)\b\d{9,}\b/g;
-const QUOTED_STEP = /(`(?:[^`]*?\s)?enter\s[^`:]+:\s*)([^`]+)`/gi;
+const QUOTED_STEP = /(`(?:[^`]*?\s)?(?:enter|type)\s[^`:]+:\s*)([^`]+)`/gi;
 
 export function isSecret(key) {
   return SECRET.test(key.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase());

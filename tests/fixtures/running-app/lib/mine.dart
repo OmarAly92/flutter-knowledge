@@ -30,6 +30,7 @@ class _MineScreenState extends State<MineScreen> {
   List<Object?>? trips;
   String booking = 'Not booked';
   String? problem;
+  RequestOptions? failed;
 
   @override
   void initState() {
@@ -54,12 +55,13 @@ class _MineScreenState extends State<MineScreen> {
     }
   }
 
-  Future<void> book() async {
+  Future<void> book(Future<Object?> Function() send) async {
     setState(() => booking = 'Booking');
     try {
-      await api.post<Map<String, dynamic>>('/mine/7/book', data: {'seats': 2});
+      await send();
       setState(() => booking = 'Booked');
     } on DioException catch (error) {
+      failed = error.requestOptions;
       if (!mounted) return;
       setState(() => booking = 'Not booked');
       ScaffoldMessenger.of(
@@ -87,7 +89,16 @@ class _MineScreenState extends State<MineScreen> {
             const CircularProgressIndicator(),
           Text(booking),
           TextButton(onPressed: load, child: const Text('Again')),
-          TextButton(onPressed: book, child: const Text('Book')),
+          TextButton(
+            onPressed: () => book(
+              () => api.post<Object?>('/mine/7/book', data: {'seats': 2}),
+            ),
+            child: const Text('Book'),
+          ),
+          TextButton(
+            onPressed: () => book(() => api.fetch<Object?>(failed!)),
+            child: const Text('Resend'),
+          ),
         ],
       ),
     );

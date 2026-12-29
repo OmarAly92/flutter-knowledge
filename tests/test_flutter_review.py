@@ -687,6 +687,19 @@ sys.exit(1)''')
             self.assertEqual(run.returncode, 0, run.stderr)
             self.assertEqual(any(hit['rule'] == 'typed_digits' for hit in report['findings']), flagged, formatters)
 
+    def test_an_app_on_material_ui_brings_the_texts_of_its_widgets(self):
+        path, pubspec = 'lib/my_app.dart', (self.project / 'pubspec.yaml').read_text()
+        app = 'class MyApp extends StatelessWidget {{ Widget build(BuildContext context) => MaterialApp(localizationsDelegates: {}, home: const Home()); }}'
+        for delegates, declares, flagged in (
+                ('context.localizationDelegates', False, False), ('context.localizationDelegates', True, True), ('AppLocalizations.localizationsDelegates', True, True),
+                ('[AppLocalizations.delegate, GlobalWidgetsLocalizations.delegate]', True, True), ('[...context.localizationDelegates, ...GlobalMaterialLocalizations.delegates]', True, False),
+                ('appDelegates', True, False)):
+            self.write('pubspec.yaml', pubspec.replace('dependencies:\n', 'dependencies:\n  material_ui: ^1.0.0\n', 1) if declares else pubspec)
+            self.write(path, app.format(delegates))
+            run, report = self.run_review()
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual([hit['line'] for hit in report['findings'] if hit['rule'] == 'material_ui_texts'], [1] * flagged, (delegates, declares))
+
     def test_file_placement_flags_misplaced_presentation_files(self):
         cases = {
             'lib/feature/x/presentation/widgets/x_avatar.dart': ('class XAvatar extends StatelessWidget {}', True),

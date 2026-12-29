@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { androidDevices, androidNames, clearApp, closeTasks, installedOn, isOneOf } from './android-phone.mjs';
 import { claim, flutterCall, readRecord, readText, release, writeRecord } from './project.mjs';
 import { Refusal } from './refusal.mjs';
 
@@ -50,12 +51,14 @@ function installedAt(folder, ids) {
 const installKey = (id, ids) => [id, ...ids].join(' ');
 
 function isInstalledHere(id, ids, installed) {
-  return installed > 0 && readRecord(installKey(id, ids), 'installed').at === installed;
+  return Boolean(installed) && readRecord(installKey(id, ids), 'installed').at === installed;
 }
 
-export function noteInstalled(root, { id, dataPath, ours }) {
-  const ids = bundleIds(root);
-  if (dataPath && ours) writeRecord(installKey(id, ids), { at: installedAt(dataPath, ids) }, 'installed');
+export async function noteInstalled(root, { id, dataPath, platform, emulator, ours }) {
+  const isAndroid = platform === 'android' && emulator;
+  if (!ours || !(dataPath || isAndroid)) return;
+  const ids = isAndroid ? androidNames(root) : bundleIds(root);
+  writeRecord(installKey(id, ids), { at: isAndroid ? await installedOn(root, id) : installedAt(dataPath, ids) }, 'installed');
 }
 
 async function simulators(root, ids) {
@@ -105,31 +108,59 @@ async function isInUse({ id, open }, ids) {
   return apps.some((app) => !isOurs(app, ids)) || (apps.length > 0 && (await someoneRunsFlutter()));
 }
 
-async function flutterDevices(root, ...flags) {
-  const listed = await output(...flutterCall(root, ['devices', '--machine', ...flags]));
+async function flutterDevices(root) {
+  const listed = await output(...flutterCall(root, ['devices', '--machine']));
   try {
-    return JSON.parse(listed.slice(listed.indexOf('['))).map(({ id, name, targetPlatform, emulator }) => ({ id, name, platform: targetPlatform.split('-')[0], emulator }));
+    return JSON.parse(listed.slice(listed.indexOf('['))).map(({ id, name, targetPlatform, emulator }) => {
+      const [platform, processor] = targetPlatform.split('-');
+      return { id, name, platform, processor, emulator };
+    });
   } catch {
     return [];
   }
+}
+
+async function androidsOf(root) {
+  if (!existsSync(join(root, 'android'))) return [];
+  const names = androidNames(root);
+  const devices = await androidDevices(root).catch(async () => (await flutterDevices(root)).filter(({ platform }) => platform === 'android'));
+  return devices.map((device) => ({
+    ...device,
+    ours: isInstalledHere(device.id, names, device.installed) || (names.length > 0 && device.installed === ''),
+    isOther: device.front !== undefined && !isOneOf(names, device.front),
+  }));
 }
 
 function claimed({ id, simulator, emulator }) {
   return !(simulator || emulator) || claim(id, 'device');
 }
 
-export function isCalled({ id = '', name }, wanted) {
-  return id === wanted || name.toLowerCase().includes(wanted.toLowerCase());
+const spoken = (name) => name.toLowerCase().replaceAll('_', ' ');
+
+export function isCalled({ id = '', name, alias = '' }, wanted) {
+  return id === wanted || [name, alias].some((one) => spoken(one).includes(spoken(wanted)));
+}
+
+export async function onDevice(root, apps, wanted, placeOf) {
+  const found = apps.filter((app) => isCalled(placeOf(app), wanted));
+  if (found.length > 0 || apps.length === 0) return found;
+  const called = await named(root, wanted, await simulators(root, bundleIds(root))).catch(() => undefined);
+  return apps.filter((app) => {
+    const { id, name } = placeOf(app);
+    return id ? id === called?.id : name === called?.name;
+  });
 }
 
 async function named(root, wanted, known) {
   if (wanted === TEST_DEVICE.id) return TEST_DEVICE;
-  const match = (devices) => devices.find(({ id, name }) => [id, name].includes(wanted)) ?? devices.find((device) => isCalled(device, wanted));
-  const simulator = match(known);
-  if (simulator) return simulator;
-  const others = await flutterDevices(root);
-  const found = match(others);
-  if (found) return found;
+  const match = (devices) => devices.find(({ id, name, alias }) => [id, name, alias].includes(wanted)) ?? devices.find((device) => isCalled(device, wanted));
+  const others = [];
+  for (const more of [() => known, () => androidsOf(root), () => flutterDevices(root)]) {
+    const devices = await more();
+    const found = match(devices);
+    if (found) return found;
+    others.push(...devices.filter((device) => !known.includes(device)));
+  }
   const names = new Set([...others, ...known.filter(({ phone }) => phone)].map(({ name }) => name));
   throw new Refusal(`there is no device named "${wanted}". There are ${[...names].slice(0, 12).join(', ')}.`);
 }
@@ -151,12 +182,15 @@ export async function pickDevice(root, wanted, { last, isHeld, fresh }) {
   const isFree = (device) => !(fresh && !device.ours) && !isHeld(device.id) && claimed(device);
   const again = last && (await named(root, last, known).catch(() => null));
   if (again && isFree(again)) return again;
-  const phones = existsSync(join(root, 'ios')) ? known.filter(({ phone, name, installed }) => phone && (installed > 0 || name.startsWith('iPhone'))) : [];
+  const isWanted = (platform) => existsSync(join(root, platform)) && (!again || again.platform === platform);
+  const phones = isWanted('ios') ? known.filter(({ phone, name, installed }) => phone && (installed > 0 || name.startsWith('iPhone'))) : [];
   for (const phone of phones.filter(({ installed, open }) => installed > 0 || open)) {
     if (!(await isInUse(phone, ids)) && isFree(phone)) return phone;
   }
-  const attached = existsSync(join(root, 'android')) ? await flutterDevices(root, '--device-connection', 'attached') : [];
-  const emulators = attached.filter(({ emulator, platform }) => emulator && platform === 'android');
+  const emulators = [];
+  for (const { front, isOther, ...device } of isWanted('android') ? await androidsOf(root) : []) {
+    if (device.emulator && !isOther && !(front && (await someoneRunsFlutter()))) emulators.push(device);
+  }
   const found = [...emulators, ...phones.filter(({ open }) => !open)].find(isFree);
   if (found) return found;
   if (!['ios', 'android'].some((folder) => existsSync(join(root, folder)))) throw new Refusal('this project has no `ios` or `android` folder, so there is no app to run on a phone.');
@@ -164,7 +198,8 @@ export async function pickDevice(root, wanted, { last, isHeld, fresh }) {
   throw new Refusal('no simulator or emulator is free here. `flutter emulators` lists them, and `flutter emulators --launch <id>` opens one; then send the same steps again.');
 }
 
-export async function openDevice({ id, open }) {
+export async function openDevice(root, { id, open, platform }) {
+  if (platform === 'android') await closeTasks(root, id).catch(() => {});
   if (open !== false) return;
   await output('xcrun', ['simctl', 'boot', id]);
   await output('xcrun', ['simctl', 'bootstatus', id], { timeout: OPEN_LIMIT });
@@ -172,7 +207,9 @@ export async function openDevice({ id, open }) {
   if (boot) writeRecord(id, { boot }, 'opened');
 }
 
-export async function removeApp(root, { id }, args, app) {
+export async function removeApp(root, { id, platform }, args, build) {
+  if (platform === 'android' && build?.id && /Success/.test(await clearApp(root, id, build.id).catch(() => ''))) return undefined;
+  const app = platform === 'ios' && build?.app;
   const bundle = app && (await output('plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(app, 'Info.plist')])).trim();
   const flavor = args.join(' ').match(/--flavor[= ](\S+)/)?.[1];
   const uninstall = bundle ? ['xcrun', ['simctl', 'uninstall', id, bundle]] : flutterCall(root, ['install', '--uninstall-only', '--debug', ...(flavor ? ['--flavor', flavor] : []), '-d', id]);

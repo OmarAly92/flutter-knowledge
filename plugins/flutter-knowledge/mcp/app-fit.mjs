@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { MEND, RENEW } from './live-app.mjs';
 
 const MEDIA_QUERY = 'package:flutter/src/widgets/media_query.dart';
 const PHONE = { width: 320, height: 568, text: 1.3, top: 20, bottom: 0, keyboard: 253 };
@@ -30,7 +31,10 @@ const media = ({ width, height, text, top, bottom, keyboard }) => `() {
     viewPadding: const EdgeInsets.only(top: ${top}, bottom: ${bottom}),
     viewInsets: EdgeInsets.only(bottom: math.min(state._data!.viewInsets.bottom, ${keyboard})),
   );
-  return () => state.setState(() => state._data = small);
+  return () {
+    mend(binding.renderViews.first);
+    state.setState(() => state._data = small);
+  };
 }()`;
 
 const shrink = ({ width, height }) => `() {
@@ -46,10 +50,14 @@ const shrink = ({ width, height }) => `() {
     );
     media();
   });
-  final limit = Timer(const Duration(minutes: 1), binding.handleMetricsChanged);
+  void restore() {
+    mend(view);
+    binding.handleMetricsChanged();
+  }
+  final limit = Timer(const Duration(minutes: 1), restore);
   return () {
     limit.cancel();
-    Timer.run(binding.handleMetricsChanged);
+    Timer.run(restore);
   };
 }()`;
 
@@ -74,6 +82,7 @@ const LATER = `(void Function() stop) {
 
 const languages = ({ state, owner, load }) => `() {
   ${FIND}
+  ${RENEW}
   final app = find((element) => element.widget is WidgetsApp);
   final element = find((element) => element is StatefulElement && element.state.runtimeType.toString() == '${state}');
   if (app == null || element == null) return <String, Object>{'names': ''};
@@ -89,7 +98,7 @@ const languages = ({ state, owner, load }) => `() {
   void speak(Locale locale) {
     busy = true;
     ${load}
-    loaded.then((_) => Future<void>.delayed(const Duration(milliseconds: 100))).whenComplete(binding.reassembleApplication).whenComplete(() => busy = false);
+    loaded.then((_) => Future<void>.delayed(const Duration(milliseconds: 100))).whenComplete(() => renew(binding.rootElement!)).whenComplete(() => mend(binding.renderViews.first)).whenComplete(() => busy = false);
   }
   void stop() {
     cancel?.call();
@@ -135,7 +144,7 @@ export class AppFit {
 
   async resize(phone) {
     const data = await this.#mediaOf(phone);
-    const size = await this.#live.run(this.#app, shrink(phone), { scope: { media: data } });
+    const size = await this.#live.run(this.#app, shrink(phone), { scope: { media: data, mend: await this.#mend() } });
     this.#undos.push(() => this.#do(size.id, `state(); return ''`));
   }
 
@@ -149,8 +158,12 @@ export class AppFit {
   }
 
   async #mediaOf(phone) {
-    const { id } = await this.#live.run(this.#app, media(phone), { library: this.#library(MEDIA_QUERY) });
+    const { id } = await this.#live.run(this.#app, media(phone), { library: this.#library(MEDIA_QUERY), scope: { mend: await this.#mend() } });
     return id;
+  }
+
+  #mend() {
+    return this.#live.keep(this.#app, MEND.source, MEND).catch(() => this.#live.keep(this.#app, '(Object root) {}'));
   }
 
   #library(file) {
@@ -162,7 +175,7 @@ export class AppFit {
       const library = this.#library(kind.library);
       if (!library) continue;
       const { id: later } = await this.#live.run(this.#app, LATER);
-      const { id } = await this.#live.run(this.#app, languages(kind), { library, scope: { later } });
+      const { id } = await this.#live.run(this.#app, languages(kind), { library, scope: { later, mend: await this.#mend() } });
       const names = await this.#do(id, `return state['names']`);
       if (names) return { id, names: names.split(',') };
     }

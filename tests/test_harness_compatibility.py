@@ -125,7 +125,7 @@ class HarnessDiscoveryTests(unittest.TestCase):
 
         claude = declared(read_json(PLUGIN / 'hooks/hooks.json')['hooks'])
         codex = declared(read_json(PLUGIN / '.codex-plugin/plugin.json')['hooks'])
-        self.assertEqual(claude - codex, {('PostToolUse', 'guard-generated-dart.mjs'), ('PreToolUse', 'guard-waiting-cat.mjs'), ('PostToolUse', 'log-script-failure.mjs'), ('PostToolUseFailure', 'log-script-failure.mjs')})
+        self.assertEqual(claude - codex, {('PostToolUse', 'guard-generated-dart.mjs'), ('PreToolUse', 'guard-waiting-cat.mjs'), ('PostToolUse', 'log-script-failure.mjs'), ('PostToolUse', 'suggest-drive-app.mjs'), ('PostToolUseFailure', 'log-script-failure.mjs')})
         self.assertEqual(codex - claude, set())
         self.assertEqual({name for _, name, *_ in claude}, {path.name for path in (PLUGIN / 'hooks').glob('*.mjs')})
 

@@ -109,6 +109,8 @@ class FocusedCheckSelectionTests(unittest.TestCase):
             'benchmark/grade.py': {'benchmark_grade'},
             'tests/fixtures/layout-tree/composition.html': {'layout_tree'},
             'tests/fixtures/html-to-theme/css/app.css': {'html_to_theme'},
+            'tests/fixtures/web-pages/checkout.html': {'web_pages'},
+            'plugins/flutter-knowledge/mcp/app-web.mjs': CHECKS.HOOKS_AND_SERVER | {'harness_compatibility', 'web_pages'},
             'tests/test_flutter_review.py': {'flutter_review'},
             'README.md': set(),
             'benchmark/README.md': set(),
@@ -119,7 +121,7 @@ class FocusedCheckSelectionTests(unittest.TestCase):
                 plan = CHECKS.select([path, path])
                 self.assertEqual(set(plan['suites']), expected)
                 self.assertEqual(plan['relevant'], bool(expected))
-                self.assertEqual(plan['browser'], bool(expected & {'layout_tree', 'html_to_theme'}))
+                self.assertEqual(plan['browser'], bool(expected & {'layout_tree', 'html_to_theme', 'web_pages'}))
                 self.assertEqual(plan['files'], [path])
 
     def test_json_dry_run_reports_selection_without_running_or_installing(self):

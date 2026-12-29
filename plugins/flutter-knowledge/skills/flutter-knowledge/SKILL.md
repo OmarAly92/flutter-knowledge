@@ -29,7 +29,7 @@ The `flutter` MCP tools see what no file shows: the running app, its requests, t
 | What is wrong on the screen | `get_runtime_errors` | Names the file and line; `details` adds the constraints |
 | What the server really answered, or why a request failed | `http_requests` | `find` part of the path for the bodies; `send` asks for a path no screen loads yet |
 | The code behind something on the screen | `widget_inspector` | `find` its text |
-| To use the app: repeat a bug, try a change, walk a flow | `drive_app` | All steps in one call. It starts the app when it isn't running, loads your changes, restarts when they need it, and names what doesn't compile and what analysis and these conventions find in the changed files |
+| To use the app: repeat a bug, try a change, walk a flow | `drive_app` | All steps in one call. It starts the app when it isn't running, loads and analyzes your changes, waits by itself and answers for the phone: `photo`, `location 30.04, 31.23`, `face ok`, `push {…}` |
 | A screen loading, empty, failed and offline | `drive_app` | `states /trips: tap Trips`. Its replies are made up, only to see how the UI looks: never take them for what the server sends |
 | A screen on a small phone, with large text, in the other languages | `drive_app` | `fit` |
 | A screen against its design | `drive_app` | `match design/reference/trips.png` |
@@ -39,7 +39,7 @@ The `flutter` MCP tools see what no file shows: the running app, its requests, t
 What has saved the most so far:
 
 - Each call is a round trip: finish the code of the whole flow, then [walk all of it in one call](references/dart-mcp.md#walk-a-finished-flow-in-one-call). After a fix, go back only to the screens it changed.
-- `drive_app` has already loaded and analyzed your changes: a reload, restart or analysis of your own adds nothing.
+- `drive_app` has already loaded and analyzed your changes: a reload, restart or analysis of your own adds nothing. A simulator control costs a picture and a guess for each touch, so keep it for what the answer says no step reaches.
 - Repeat a reported bug before you fix it, and take the same steps after.
 - You run the app yourself, without waiting for the user. With none open, send `drive_app` the single step `run` beside your first reads: it opens while you work.
 

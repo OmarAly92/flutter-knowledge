@@ -4,7 +4,9 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { DartServer } from './dart-server.mjs';
+import { IconNames } from './icon-names.mjs';
 import { WINDOWS, changedAfter, dartCommand, packageConfig, packageName, pathInside, readRecord, standIns, writeRecord } from './project.mjs';
+import { phoneOf } from './phone.mjs';
 import { Refusal } from './refusal.mjs';
 import { VmLine, isNear } from './vm-line.mjs';
 
@@ -18,15 +20,35 @@ const TEXT_FILE = /^assets\/translations\//;
 const FACTS = new Set(['constraints', 'size']);
 const EVALUATE_IN = 'package:flutter/src/widgets/editable_text.dart';
 const GROUP = 'flutter-knowledge';
-const picture = (scale, format) => `() {
+const drawn = (ratio, read) => `() {
   final done = <Object>[];
   final view = WidgetsBinding.instance.renderViews.first;
   (view.debugLayer! as OffsetLayer)
-      .toImage(view.paintBounds, pixelRatio: ${scale} / view.flutterView.devicePixelRatio)
-      .then((image) => image.toByteData(format: ui.ImageByteFormat.${format}))
-      .then((data) => done.add(data!.buffer.asUint8List().sublist(0)), onError: (Object error) => done.add('$error'));
+      .toImage(view.paintBounds, pixelRatio: ${ratio})
+      .then((image) => ${read})
+      .then((read) => done.add(read), onError: (Object error) => done.add('$error'));
   return done;
 }()`;
+const PNG = 'image.toByteData(format: ui.ImageByteFormat.png).then((data) => data!.buffer.asUint8List().sublist(0))';
+const LIGHTS = (columns) => `image.toByteData().then((data) {
+        final bytes = data!.buffer.asUint8List();
+        final side = image.width / ${columns};
+        final lights = bytes.sublist(0, ${columns} * (image.height / side).floor());
+        for (var cell = 0; cell < lights.length; cell += 1) {
+          var sum = 0;
+          var count = 0;
+          for (var y = (cell ~/ ${columns} * side).round(); y < (cell ~/ ${columns} + 1) * side - 1; y += 2) {
+            for (var x = (cell % ${columns} * side).round(); x < (cell % ${columns} + 1) * side - 1; x += 2) {
+              final at = (y * image.width + x) * 4;
+              sum += 2126 * bytes[at] + 7152 * bytes[at + 1] + 722 * bytes[at + 2];
+              count += 10000;
+            }
+          }
+          lights[cell] = sum ~/ count;
+        }
+        image.dispose();
+        return lights;
+      })`;
 const BUNDLED = `() {
   final done = <Object>[];
   AssetManifest.loadFromAssetBundle(rootBundle)
@@ -34,7 +56,40 @@ const BUNDLED = `() {
       .then((_) {}, onError: (Object error) => done.add('$error'));
   return done;
 }()`;
+export const RENEW = `
+  void renew(Element element) {
+    element.markNeedsBuild();
+    element.visitChildren(renew);
+  }
+`;
+const LOOSEN = {
+  from: 'package:flutter/src/rendering/object.dart',
+  source: `(RenderObject root) {
+  var isStuck = false;
+  void visit(RenderObject one) {
+    isStuck = isStuck || one._debugDoingThisLayout || one._debugDoingThisResize;
+    one._debugDoingThisLayout = false;
+    one._debugDoingThisResize = false;
+    one.visitChildren(visit);
+  }
+  visit(root);
+  return isStuck;
+}`,
+};
+export const MEND = {
+  made: { loosen: LOOSEN },
+  source: `(RenderObject root) {
+  var isBroken = loosen(root) as bool;
+  void visit(RenderObject one) {
+    isBroken = isBroken || one is RenderBox && !one.hasSize;
+    if (!isBroken) one.visitChildren(visit);
+  }
+  visit(root);
+  if (isBroken) root.reassemble();
+}`,
+};
 const NEW_TEXTS = `() {
+  ${RENEW}
   final done = <Object>[];
   dynamic store;
   dynamic shown;
@@ -50,7 +105,7 @@ const NEW_TEXTS = `() {
       .then((_) => store.localizationController.loadTranslations())
       .then((_) => shown.load(shown.locale))
       .then((_) => Future<void>.delayed(const Duration(milliseconds: 100)))
-      .then((_) => WidgetsBinding.instance.reassembleApplication())
+      .then((_) => renew(WidgetsBinding.instance.rootElement!))
       .then((_) => done.add('shown'), onError: (Object error) => done.add('$error'));
   return done;
 }()`;
@@ -60,17 +115,23 @@ const SCREEN_WAIT = 20000;
 const ANSWER_WAIT = 45000;
 const STILL_THERE = 2000;
 const LATE_AFTER = 3000;
+const AWAY_WIDTH = 390;
 const GOES_ON = ['None', 'Resume'];
+const GONE = /disappeared|the app is gone/i;
 const RESTARTS_WITHIN = 4000;
 const RELOADS_WITHIN = 1200;
 const STARTS_WITHIN = 5000;
 const SERVICES = { hot_reload: 'reloadSources', hot_restart: 'hotRestart' };
 const LISTED = /Device: (.+?) - Package:(?: (\w+))?/;
 const FRAME_PAUSE = 5;
-const FRAMES_WAIT = 5000;
+const DRAWN_WITHIN = 5000;
+const FILL_PACE = 15;
+const FRAMES_WAIT = 20000;
 const IN_A_FRAME = 'in the middle of a frame';
 const ZONE = { backingBufferKind: 'Ring', idAssignmentPolicy: 'AlwaysAllocate', capacity: 512 };
 const COLOR = /\u001b\[[\d;]*m/g;
+const FOLLOWS = /^RenderBox was not laid out|'!_debugDoingThis(?:Layout|Resize)'|'child\.hasSize'/;
+const MISFIT = /^\w+ does not meet its constraints\./;
 const LOGGED_ERROR = /\[[\w-]*(?:error|exception|critical|fail)[\w-]*\]|\b\w*(?:Exception|Error)\b/i;
 
 function runDart(root, args, timeout) {
@@ -141,7 +202,8 @@ function valid(answer) {
 }
 
 function distinct(errors) {
-  const causes = errors.filter(({ line }) => !line.startsWith('RenderBox was not laid out'));
+  const isCause = ({ line, at }, index) => !FOLLOWS.test(line) && !(MISFIT.test(line) && errors.slice(0, index).some((other) => other.at === at && !MISFIT.test(other.line)));
+  const causes = errors.filter(isCause);
   const found = new Map();
   for (const error of causes.length > 0 ? causes : errors) {
     const id = `${error.key} ${error.at}`;
@@ -182,6 +244,7 @@ export class LiveApp {
   #limits;
   #uncaught;
   #own;
+  #icons;
   #apps = [];
   #lines = new Map();
   #reloaded = false;
@@ -191,8 +254,13 @@ export class LiveApp {
     this.#uncaught = uncaught;
     this.#own = own;
     this.#name = packageName(root);
+    this.#icons = new IconNames(root);
     this.#findLimit = find;
     this.#limits = limits;
+  }
+
+  iconName(glyph) {
+    return this.#icons.of(glyph);
   }
 
   close() {
@@ -235,9 +303,13 @@ export class LiveApp {
 
   async #again(app, reloaded) {
     const { uri, device, exact, isolate } = app;
+    const there = () => this.ask({ uri }, 'getVM', undefined, STILL_THERE);
     try {
-      const { isolates } = await this.ask({ uri }, 'getVM', undefined, STILL_THERE);
-      return !reloaded && isolates[0]?.id === isolate ? app : await this.#inspect({ uri, device, exact });
+      const { isolates } = await there().catch(async (error) => {
+        if (!error.late || !(await this.#wake(app))) throw error;
+        return there();
+      });
+      return !reloaded && isolates[0]?.id === isolate ? app : await this.#inspect({ uri, device, exact, phone: app.phone, away: app.away });
     } catch {
       return null;
     }
@@ -248,6 +320,12 @@ export class LiveApp {
     writeRecord(this.#root, { apps: apps.map(({ uri, device, exact }) => ({ uri, device, exact })) }, 'found');
     this.#apps = apps.filter(({ quiet }) => !quiet);
     return this.#apps;
+  }
+
+  renew(app) {
+    const found = this.#apps.find(({ uri }) => uri === app.uri);
+    if (found) this.#apps = this.#apps.map((other) => (other === found ? Object.assign(app, { kept: undefined, zone: undefined, known: undefined }, found) : other));
+    return found !== undefined;
   }
 
   async listed() {
@@ -402,7 +480,7 @@ export class LiveApp {
     const streams = await Promise.all(['Stdout', 'Logging'].map((stream) => this.stream(app, stream)));
     const recent = streams.map((history) => history.filter(({ timestamp }) => timestamp > since));
     const text = recent.map((events) =>
-      events.map(({ bytes, logRecord }) => (bytes ? Buffer.from(bytes, 'base64').toString() : `${logRecord.message.valueAsString}\n`)).join(''),
+      events.map(({ bytes, logRecord }) => (logRecord ? `${logRecord.message.valueAsString}\n` : Buffer.from(bytes ?? '', 'base64').toString())).join(''),
     );
     const blocks = text.flatMap(logBlocks).filter((block) => LOGGED_ERROR.test(block.slice(0, 2).join(' ')));
     return [...new Set(blocks.map((block) => this.#logged(block)))].slice(-MAX_ERRORS);
@@ -437,13 +515,26 @@ export class LiveApp {
   }
 
   async using(app, made, expression) {
+    return this.#text(app, await this.#using(app, made, expression));
+  }
+
+  async given(app, made, expression) {
+    return this.object(app, (await this.#using(app, made, expression)).id);
+  }
+
+  async awaited(app, made, expression, wait) {
+    const { id } = await this.#using(app, made, expression);
+    const found = await this.#filled(app, id, wait);
+    return found && this.#text(app, found);
+  }
+
+  #using(app, made, expression) {
     const call = async () => this.run(app, expression, { scope: await this.#scope(app, made) });
-    const answer = await call().catch((error) => {
+    return call().catch((error) => {
       if (!error.refused) throw error;
       app.kept.clear();
       return call();
     });
-    return this.#text(app, answer);
   }
 
   keep(app, source, options = {}) {
@@ -481,21 +572,32 @@ export class LiveApp {
     return false;
   }
 
-  async picture(app, scale = 1, format = 'png') {
-    const found = await this.#later(app, picture(scale, format));
+  picture(app, scale = 1) {
+    return this.#drawn(app, drawn(`${scale} / view.flutterView.devicePixelRatio`, PNG));
+  }
+
+  lights(app, columns) {
+    return this.#drawn(app, drawn(1, LIGHTS(columns)));
+  }
+
+  async #drawn(app, expression) {
+    const found = await this.#later(app, expression);
     if (!found) throw new Error('the app drew no picture in 5 seconds');
     if (found.kind === 'String') throw new Error(found.valueAsString);
-    return (await this.#object(app, found.id)).bytes;
+    return (await this.object(app, found.id)).bytes;
   }
 
   async #later(app, expression) {
     const { id } = await this.run(app, expression);
-    for (let count = 0; count < 100; count += 1) {
-      const [found] = (await this.#object(app, id)).elements;
+    return this.#filled(app, id, DRAWN_WITHIN);
+  }
+
+  async #filled(app, id, wait) {
+    for (const start = Date.now(); Date.now() - start < wait; await sleep(FILL_PACE)) {
+      const [found] = (await this.object(app, id)).elements;
       if (found) return found;
-      await sleep(50);
     }
-    return null;
+    return undefined;
   }
 
   async run(app, expression, { library = app.library, scope } = {}) {
@@ -507,15 +609,15 @@ export class LiveApp {
     for (const start = Date.now(); ; await sleep(FRAME_PAUSE)) {
       const answer = valid(await call());
       if (answer.valueAsString !== IN_A_FRAME) return answer;
-      if (Date.now() - start > FRAMES_WAIT) throw new Error('the app draws without a pause');
+      if (Date.now() - start > FRAMES_WAIT) throw new Refusal(`the app has been at work on one frame for ${FRAMES_WAIT / 1000} seconds and can't be read meanwhile. Its console has what it does.`);
     }
   }
 
   async #text(app, { id, valueAsString, valueAsStringIsTruncated }) {
-    return valueAsStringIsTruncated ? (await this.#object(app, id)).valueAsString : valueAsString;
+    return valueAsStringIsTruncated ? (await this.object(app, id)).valueAsString : valueAsString;
   }
 
-  #object(app, objectId) {
+  object(app, objectId) {
     return this.ask(app, 'getObject', { objectId });
   }
 
@@ -548,8 +650,14 @@ export class LiveApp {
     for (const path of files.map((file) => resolve(this.#root, file))) if (existsSync(path)) utimesSync(path, now, now);
   }
 
-  async ask(app, method, args, limit) {
-    if (isNear(app.uri)) return this.#askDirectly(app, method, args, limit ?? this.#limits.limit ?? ANSWER_WAIT);
+  ask(app, method, args, limit) {
+    const asked = isNear(app.uri) ? this.#askDirectly(app, method, args, limit ?? this.#limits.limit ?? ANSWER_WAIT) : this.#askThroughDart(app, method, args, limit);
+    return asked.catch((error) => {
+      throw GONE.test(error.message) ? Object.assign(new Refusal(error.message), { gone: true }) : error;
+    });
+  }
+
+  async #askThroughDart(app, method, args, limit) {
     const given = {
       command: 'callMethod',
       appUri: app.uri,
@@ -583,8 +691,29 @@ export class LiveApp {
     }
   }
 
+  phone(app) {
+    app.phone ??= phoneOf(this, app, this.#root).catch(() => undefined);
+    return app.phone;
+  }
+
+  async #wake(app) {
+    const phone = await Promise.race([app.phone, sleep(0)]);
+    if (!phone) return false;
+    app.waking ??= phone
+      .shot(AWAY_WIDTH)
+      .catch(() => ({}))
+      .then(async ({ picture }) => {
+        if (await phone.isInFront?.()) return;
+        app.away = { picture };
+        await phone.front();
+      })
+      .finally(() => (app.waking = undefined));
+    return app.waking.then(() => true, () => false);
+  }
+
   async #checkIsolate(app) {
-    const { type, pauseEvent: { kind = 'None', topFrame } = {} } = await this.#line(app).ask('getIsolate', { isolateId: app.isolate }, STILL_THERE).catch(() => ({}));
+    const isolate = this.#line(app).ask('getIsolate', { isolateId: app.isolate }, STILL_THERE);
+    const { type, pauseEvent: { kind = 'None', topFrame } = {} } = await isolate.catch(({ late }) => (late && this.#wake(app), {}));
     if (type === 'Sentinel') throw new Refusal('the app was restarted or closed meanwhile, not by this call. Look at it again before you go on.');
     if (GOES_ON.includes(kind)) return;
     const { script, line } = topFrame?.location ?? {};

@@ -15,7 +15,7 @@ In Claude Code, Codex and OpenCode this plugin connects a small MCP server, `flu
 
 ## Starting the app
 
-`drive_app` uses the app that is running, the user's own included, and starts one when there is none: on the simulator that already has the app, which keeps its sign-in, else on a free iPhone simulator or an open Android emulator. It leaves a simulator that shows another app alone. One that it opens has no window (`open -a Simulator` shows it). The app ends with the session, and that simulator half an hour later. A `flutter run` of your own would only build a second time.
+`drive_app` uses the app that is running, the user's own included, and starts one when there is none: on the simulator that already has the app, which keeps its sign-in, else on a free iPhone simulator or an open Android emulator. With `device`, such as `"Pixel"` or `"iPad"`, it runs there, also when it has to be started for that. It leaves a simulator that shows another app alone. One that it opens has no window (`open -a Simulator` shows it). The app ends with the session, and that simulator half an hour later. A `flutter run` of your own would only build a second time.
 
 - **`run` as the only step** starts it and answers at once. It opens an earlier build of the project within seconds, also one made in another worktree, and brings your code, texts and pictures in. For what only a build brings in, such as native code, a plugin, a font or other flags, it builds and names the reason. The next call waits for it and loads what you changed meanwhile. A question, a plan or a review needs no app.
 - **Which way it runs.** In a project with several run configurations or flavors the answer lists them. Name the one for development, such as `run staging`, and every later start takes it by itself. The one for production and the user's own phone (`-d`) need the user's word.
@@ -40,15 +40,39 @@ Every call is a round trip, so one call with the whole way costs a fraction of o
 ```
 
 - **`reopen`** first puts the app on its first screen. Loading your changes can restart it, so a walk that counts on the screen you left it on stops at its first step. Begin a second way through the flow with it too, rather than with a number of `back` steps: a button that closed several screens at once makes the count wrong, and the walk stops.
+- **`open trip-screen TripParams(id: 7)`** goes straight to a screen, by the name of its route in the code and with its argument in Dart. It saves the way to a screen deep in the app, also for its states: `states /trips/*: open trip-screen 7`. Walk that way itself once, since it is the only one a person has.
 - **A form** takes one call: every field, then one submit. `enter` needs no tap, scrolls to a field further down and replaces what is there. A field goes by its label or hint, or by the text right before it. `#2` is the second one that no sheet or dialog lies over. After the first failed submit most forms keep an error on each field until it is right, so a submit after every field only shows the errors of those still empty. To see the errors themselves, submit it once empty, and once for each wrong value that the code treats differently, with the other fields right.
 - **A field that hides what is typed** takes invented data and the password of a test account that the project itself names, like any other. The user's own password is for the user to type, and in the app for production the step stops there.
-- **What iOS shows over the app**, such as a permission question, the photo picker or a share sheet: the answer names what asked for it, has its picture and stops there, since no step reaches it. Answer it on that device with the simulator control of your session, then send the steps that are left; the call waits for what the app does with your answer. A tab bar that iOS draws is listed as `native` and is tapped by its name like any other.
-- **`look`** returns the screen at that point. `states` for a GET ends with the server's own answer, so it needs none after it.
+- **`look`** returns the screen at that point. What is chosen is in it also when only a color, a border or a picture shows it, such as `"3" in white on #C80024`, so that needs no picture. `states` for a GET ends with the server's own answer, so it needs no `look` after it.
 - **`fit`** returns the screen on a 320×568 phone with the text 1.3 times as large, names what else breaks with the text twice as large, then shows up to two other languages of the app at the screen's own size, right-to-left ones first, with what breaks there on the small phone. Faults further down the screen are named too, marked `out of view`. The user's screen stands still meanwhile and goes back to what it was. Texts from the server keep their language. `fit 2` returns the whole screen with the text at that size.
-- **`match design/reference/trip.png`** compares the screen at that point with [the picture of its design](../../visual-verification/SKILL.md#the-two-pictures) and names each text that is off. The app has to show it in the design's language and theme.
-- **What to fix**: overflow errors, `cut off`, a word that a line `splits` in two, `Hidden behind something else`, and a number `drawn away from` its word, which [two marks](../../flutter-screen-ui/SKILL.md#ui-conventions) put back.
+- **`match design/reference/trip.png`** compares the screen at that point with [the picture of its design](../../visual-verification/SKILL.md#the-two-pictures) and names each text that is off. The app has to show it in the design's language and theme. Add `47/34` when its top and bottom insets are not those of the phone it was drawn for.
+- **What to fix**: overflow errors, `cut off`, `no room for its text`, a word that a line `splits` in two, `Hidden behind something else`, `out of reach outside its parent`, where no tap arrives, and a number `drawn away from` its word, which [two marks](../../flutter-screen-ui/SKILL.md#ui-conventions) put back.
 - **`back` after a sent request** shows what is underneath. When that is the screen that sent it, [replace it](../../flutter-screen-ui/SKILL.md#ui-conventions).
 - When a step fails, the answer still has every screen before it: correct that step and go on from the open screen. After a fix, walk only to the screens it changed.
+
+## What else a user does
+
+Write a step the way you would say it: the answer to one that the tool doesn't know lists them all. A name needn't match to the letter: `tap Login` finds "Log In", and Arabic is found with or without its hamza. Something without a text, and a card with several, goes by the line that the answer has for it, such as `tap icon "trash"`, `tap box beside "Eggs"`, `tap picture #2` or `tap "Tue", "29"`.
+
+| A user | Step |
+| --- | --- |
+| presses long or several times, zooms | `hold Cairo`, `hold Record for 3 seconds`, `double tap Photo`, `tap icon "add" 5 times`, `zoom in Map` |
+| swipes a row or a page, pulls to refresh | `swipe left Cairo`, `swipe down` |
+| moves a slider, a wheel, a sorted row or a handle | `drag Price to 60`, `drag Hour to 7`, `drag Cairo to Giza` |
+| presses the button of the keyboard | `submit` |
+| reads on | `scroll to Terms`, `scroll down`, or `read` for the texts of the whole page, also those above |
+| chooses or takes a photo, or changes their mind | `photo`, `photo 3`, `photo test/cat.png`, `photo none`, `photo denied` |
+| proves who they are with the face or a finger | `face ok`, `face no` |
+| chooses a file | `file docs/cv.pdf`, which on iOS only puts it where the phone's file picker shows it |
+| is somewhere, or doesn't say where | `location 30.04, 31.23`, `location denied` |
+| opens a link, gets a notification, taps it | `open /trips/7`, `push {"title": "Hi", "data": {"id": "7"}}`, `open push {…}` |
+| holds a code before the camera, or doesn't allow it | `scan 4006381333931`, `scan denied` |
+| leaves the app and comes back | `background 5` |
+
+- **Before the phone asks.** `photo`, `face`, `scan`, `file` and `location` go next to the tap that needs them, in the same call, and then no window of the phone opens for a photo, a face, the camera or the place. They answer `image_picker`, `local_auth`, `mobile_scanner` and the location permission; `push` reaches `firebase_messaging`.
+- **A window of the phone that opens all the same**, such as a permission question, a share sheet or a file picker. On Android the answer lists it, and `tap Allow`, `enter #1: 1234` or `back` work in it like in the app. On iOS no step reaches it: the answer names what asked for it, has its picture and stops there. Answer it on that device with the simulator control of your session, then send the steps that are left; the call waits for what the app does with your answer.
+- **What covers the app for a moment** is in the answer as a picture: a toast, a notification, or a page of the browser, which is then closed again. A message of the app itself that covers a button is waited for, and one that is gone before the look is in the answer too. When a step opens another app, such as the browser or the mail, the tool brings yours back.
+- **A web page inside the app** (`webview_flutter`, `flutter_inappwebview`) is listed under its title and takes the same steps. The frame of another site in it, such as the page of a bank, can't be read. A tab bar that iOS draws is listed as `native` and is tapped by its name.
 
 ## The states of a screen
 
@@ -63,10 +87,16 @@ It holds the request, then empties the lists of the server's own reply, then fai
 - **Which request.** `/trips` is the end of its path with any query, `/trips/*` takes any id, `/trips*` the path and all below it, `/trips?page=2` one page and `POST /trips` one method. `/` is every request. A change takes what is below it by itself: `DELETE /trips` is also `/trips/7`. When the step sends something else, the answer names it.
 - **Which step.** The one that makes the app send it: a tap that opens the screen, a search text, a filter, `swipe down` to refresh it, or `reopen` when it is the first screen. The tool takes it again for each state, and first undoes what it opened or chose. Join several with `then`: `states /trips: reopen then tap Trips` is for a screen that keeps what it loaded. `reopen` builds the app's widgets anew and keeps what lives outside them, such as registered singletons; with `go_router` it comes back to the current screen.
 - **What to check.** Each state shows something of its own, in words the user understands rather than a key, a type name or a code, and nothing of the state before is left. A failed fetch is in the Body alone and a failed action in a snackbar over the content ([where a failure shows](../../flutter-screen-ui/SKILL.md#screen-composition)). The list of texts shows most of it. Pass `picture: true` to judge the look, or a loading state made of shapes without a text.
-- **Another reply.** `fake /trips: <reply>` before the step answers the request until the call ends: `422 {"message": "Full"}` with the body the server really sends, a body alone for a 200, or `loading`, `empty` and `offline` one at a time, such as `["fake /trips: 500", "tap Trips", "fake /trips: empty", "tap Retry"]`. After a `states` for the same request it answers again.
+- **Another reply.** `fake /trips: <reply>` before the step answers the request until the call ends: `422 {"message": "Full"}` with the body the server really sends, a body alone for a 200, the path of a `.json` file that holds a long one, or `loading`, `empty` and `offline` one at a time, such as `["fake /trips: 500", "tap Trips", "fake /trips: empty", "tap Retry"]`. In a later call, `fake /trips: again` gives the last one once more. After a `states` for the same request it goes on answering. The answer has what the app sent to it, so you can check a form without a server.
 - **What it does not show.** The replies are made up, only to see how the UI looks. They say nothing about the server, so never base a model, a test or a conclusion on them: the contract comes from `http_requests` or the API's documentation. Code that asks `connectivity_plus` first still finds a network. The app keeps what it did with a reply, such as a sign-out after a `401`, so fake that one only when the task is about it.
 
-It works for requests sent with `dio`, `retrofit` included, and not on the web. For any other client, tell the user which states you could not see.
+It works for requests sent with `dio`, `retrofit` included, and not on the web. Where the data come another way, as from Firestore or a database on the phone, show the states of the cubit themselves:
+
+```json
+["open trips-screen", "emit GetTripsLoadingState() with tripsModel = null", "look", "emit GetTripsFailureState(ServerFailure.noNetwork())", "look"]
+```
+
+The state is Dart as in the cubit's own file. `with` first sets fields of the cubit, joined by commas, since a screen often goes by the data that its cubit holds: `null` for the first load, an empty list for the empty screen. `emit` alone names the states there are, with what each is made of. It shows only how the UI looks in a state, and whether the app ever gets there is for a [story](../../flutter-testing/SKILL.md#stories). Opening the screen again brings the real state back. For a state owner without `emit`, tell the user which states you could not see.
 
 ## The official server next to it
 

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { quoted } from './app-screen.mjs';
+import { ON_STAGE, quoted } from './app-screen.mjs';
 import { dart } from './live-app.mjs';
 import { WINDOWS } from './project.mjs';
 import { Refusal } from './refusal.mjs';
@@ -41,6 +41,7 @@ const BANNER = `() {
 }()`;
 
 const measure = (texts) => `() {
+  ${ON_STAGE}
   final paragraphs = <(RenderBox, InlineSpan, List<TextBox> Function(TextSelection))>[];
   void visit(Element element) {
     final render = element is RenderObjectElement ? element.renderObject : null;
@@ -48,7 +49,7 @@ const measure = (texts) => `() {
       if (render is RenderParagraph) paragraphs.add((render, render.text, render.getBoxesForSelection));
       if (render is RenderEditable && render.text != null) paragraphs.add((render, render.text!, render.getBoxesForSelection));
     }
-    element.debugVisitOnstageChildren(visit);
+    onStage(element).forEach(visit);
   }
   visit(WidgetsBinding.instance.rootElement!);
   final letter = RegExp(r'[\\p{L}\\p{N}]', unicode: true);
@@ -104,6 +105,7 @@ const measure = (texts) => `() {
         if (boxes.isEmpty) continue;
         final all = [for (final box in boxes) MatrixUtils.transformRect(paragraph.getTransformTo(null), box.toRect())];
         final top = all.first;
+        if (!top.isFinite) continue;
         final row = all.where((box) => (box.center.dy - top.center.dy).abs() < top.height / 2).reduce((one, two) => one.expandToInclude(two));
         final rows = <int>{for (final box in all) ((box.center.dy - top.center.dy) / top.height).round()};
         final far = (row.left - x).abs() + (row.top - y).abs();

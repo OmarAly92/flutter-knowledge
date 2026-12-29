@@ -62,8 +62,9 @@ def feature_placement(parts, relative, code):
 
 NEW_CODE_RULES = frozenset({
     'widget_method', 'builder_filter', 'text_input_action', 'screenutil_import', 'static_constructor', 'untyped_locator',
-    'fetch_failure_snackbar', 'joined_text', 'stale_const', 'typed_digits',
+    'fetch_failure_snackbar', 'joined_text', 'stale_const', 'typed_digits', 'material_ui_texts',
 })
+SDK_DELEGATES = re.compile(r'\blocalizationsDelegates\s*:\s*(?:context\s*\.\s*localizationDelegates\b|\w+\s*\.\s*localizationsDelegates\b|\[)')
 STATE_BUILDER = re.compile(r'\bBloc(?:Builder|Consumer|Selector)\s*<[^;{}]*?>\s*\(')
 CONSTANT = re.compile(r'\bconst\s+(?:<\w+>\s*)?(?:[A-Z][\w.]*\s*\(|\[)')
 STATE_TEST = r'\w+\s+(?:is|case)\s+\w+\s*(?:\([^()]*\))?'
@@ -225,6 +226,11 @@ def linked_findings(project, relative, text):
         hits.extend(finding('typed_digits', 'review', 'digitsOnly drops the ٠١٢ of an Arabic keyboard: put the formatter that turns them into 0-9 before it.',
                             relative, code.count('\n', 0, match.start()) + 1)
                     for match in re.finditer(r'\[\s*FilteringTextInputFormatter\s*\.\s*digitsOnly\b', code))
+    if 'GlobalMaterialLocalizations' not in code and re.search(r'^\s+material_ui\s*:', read_source(project / 'pubspec.yaml'), re.MULTILINE):
+        hits.extend(finding('material_ui_texts', 'review', 'The widgets of material_ui do not read these delegates, so in Arabic a back button or a date picker shows an error: '
+                            'write [...context.localizationDelegates, ...GlobalMaterialLocalizations.delegates], with the second one from material_ui.',
+                            relative, code.count('\n', 0, match.start()) + 1)
+                    for match in SDK_DELEGATES.finditer(code))
     return hits
 
 
