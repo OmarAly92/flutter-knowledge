@@ -332,10 +332,39 @@ ignores.
   step changed nothing, `mcp/phone-screen.mjs` compares the phone with the picture that the app
   draws of itself. It takes both in cells and each cell with its neighbors, since the phone
   draws an edge a little beside, and leaves out what moves, such as a video. `simctl` is asked
-  for round corners: without them it takes over a second for each picture of an iPad. No step
-  reaches such a window of iOS, so the walk ends there with its picture. On Android
-  `mcp/android-window.mjs` reads and answers it, but only when a step needs that: one read
-  takes two seconds.
+  for round corners: without them it takes over a second for each picture of an iPad.
+  `mcp/open-window.mjs` takes the steps of such a window. On Android `mcp/android-window.mjs`
+  reads it, but only when a step needs that: one read takes two seconds.
+- `mcp/ios-hands.m` is a small program on the Mac that reads and touches a simulator from
+  outside, through the services that Xcode itself has for this. XCUITest could do it too, but its
+  runner is an app of its own and pushes ours into the background. `mcp/ios-hands.mjs` compiles
+  it when it is first needed, in one or two seconds, and keeps it in the temporary folder. Its
+  parts of Xcode are private and may change with any version, so each is looked up, and a touch is
+  checked before it is sent. Without the program, or when it ended twice, a window of iOS is told
+  with its picture, as before it.
+- iOS leaves the buttons of a bar and all of a web page out of the tree, and says only for a point
+  what lies nearest to it. `mcp/ios-window.mjs` therefore asks at points between the parts it
+  knows. The frames of a sheet count from the sheet itself, and touches from the upright side of
+  the phone, however it is turned: the same points show where the window lies.
+  `tests/fixtures/ios-windows/` holds recordings of real windows. Add one when a window is read
+  wrong.
+- A question of iOS takes no touch in its first 0.4 seconds, so its button is pressed until it is
+  gone. Any other window gets one touch, and a press only where no touch can be sent: a slow button
+  would take both. A key is sent only when the phone shows no keyboard: after the first key iOS
+  keeps its own hidden.
+- An alert that the app itself has iOS show is known by two things together: the tree has no text
+  of Flutter at its place, and the phone looks different from the app's own picture. The tree
+  alone would take a screen full of icons for one, and then refuse every step. Over a web page or a
+  map that fills the screen there is no picture to compare, so its shape decides: a text and a
+  button, all well inside the edges. `back` presses its only button when that says OK, since a page
+  of the app can also have one button, such as one that pays.
+- A question for a permission or a sign-in that comes while the steps go on in the app gets one
+  yes, and the answer says so. Before, the walk stopped there, and the agent sent the rest again.
+  Only a step that names one of its buttons answers it instead: `tap Accept the terms` is meant for
+  the app. `location denied` gets a no. On Android `back` right after it still answers the question,
+  as on a phone.
+- A simulator that was opened for the first time shows no question for notifications for some
+  minutes, and the app waits as long.
 - `image_picker`, `local_auth` and `mobile_scanner` open no window at all when a step answers
   them. The first two still carry their older implementation, over a channel that nothing on the
   phone listens to any more. `mcp/held-calls.mjs` puts that one in the place of the current one,
@@ -343,16 +372,19 @@ ignores.
   refusal ends its first question inside the app, before it asks for the camera. A call that ends
   with an error has to be counted as answered, or the app would never be at rest. The phone gets
   its channel back after ten minutes at the latest, also when the server is gone. `file_picker`
-  speaks over the channel that iOS answers, so `file` only puts the file where its window finds
-  it, and on Android also chooses it there.
+  speaks over the channel that iOS answers, so `file` puts the file where its window finds it and
+  chooses it there.
 - In the background an app sleeps after a few seconds and answers nothing more. When a step
   opens another app, `mcp/app-front.mjs` therefore brings this one back at once, with a picture
   of what was open. A page of the browser over the app looks the same to it on some iPhones, so
   the call that opened it decides which of the two it is, not the phase of the app.
 - `mcp/phone.mjs` chooses between `simulator.mjs` and `android-phone.mjs`. iOS ends a running
-  app when any permission but the location changes, so only that one is given before a window
-  asks for it.
-- iOS passes no touch from inside the app to a web page. `mcp/app-web.mjs` reads and fills it in
+  app when any permission but the location changes. The first start on a simulator therefore
+  gives those that `Info.plist` names before the app is there, and the location once it runs,
+  since iOS forgets that one with an installation. `fresh` takes them all back: a simulator keeps
+  them when the app is taken off.
+- iOS passes no touch from inside the app to a web page or a map. A step at a point sends a real
+  one there. For a web page `mcp/app-web.mjs` reads and fills it in
   with JavaScript, through the controller that the app made for it. A page that still loads is
   waited for like a request. `tests/test_web_pages.py` tries these scripts in Chrome.
 - An app that disappears during a call is told with the step, and with the lines of its console
@@ -399,7 +431,8 @@ ignores.
   app before the first unlock after it was switched on, and says only that the activity doesn't
   exist, so the phone is asked then. When a session ends during a build, Xcode and Gradle are
   ended with it: left alone they go on, and the next build in that folder fails on their lock.
-  `endWithAll` looks for them among the descendants of the child. A child that never started, as
+  `endWithAll` looks for them among the descendants of the child, for three seconds at most: on a
+  busy Mac `ps` once took a minute, and the server stayed as long. A child that never started, as
   without `flutter` on the `PATH`, has no process id, and to look for the descendants of nothing
   once found every process of the computer.
 - `fresh` takes the app off the simulator and opens that build, since agents removed the app

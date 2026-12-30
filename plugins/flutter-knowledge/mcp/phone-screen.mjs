@@ -14,6 +14,8 @@ const SHOWN_WITHIN = 6000;
 const BETWEEN = 300;
 const SMALL = 0.25;
 const APART = 0.1;
+const MOST_PLACES = 12;
+const FEW = 0.1;
 
 const columnsOf = (width) => Math.max(COLUMNS, Math.round(width / WIDEST));
 
@@ -73,6 +75,11 @@ function found(shot, own, places) {
   return { ...shot, over, isSmall: isSmall(over, own.length) };
 }
 
+function placesIn({ over, cells }, { width, height }) {
+  const some = over.filter((_, index) => index % Math.ceil(over.length / MOST_PLACES) === 0);
+  return some.map(([row, column]) => [((column + 0.5) * width) / cells[row].length, ((row + 0.5) * height) / cells.length]);
+}
+
 export class PhoneScreen {
   #live;
   #app;
@@ -100,40 +107,53 @@ export class PhoneScreen {
     return shot;
   }
 
-  async window(screen, { isBrief = false, isEarly = false } = {}) {
+  async window(screen, { isBrief = false, isEarly = false, isStart = false } = {}) {
     const phone = await this.#live.phone(this.#app);
     if (!phone) return undefined;
     try {
-      const id = await phone.cover?.();
-      if (id) return { id };
-      if (isEarly && phone.cover) return null;
+      const isIos = phone.system === 'iOS';
+      const known = await phone.cover?.({ hurry: isStart });
+      if (known && !(isStart && phone.isOwn && !(await this.#isShown(phone, screen)))) return { id: known };
+      if (known) phone.forget();
+      const items = screen.items ?? [];
+      if (known === '' && !isBrief && isIos && (await phone.showsOthers(items)) && (await this.#isShown(phone, screen))) return { id: phone.keepOwn() };
+      if ((isStart ? !isIos : isEarly) && known !== undefined) return null;
       const over = await this.#compare(phone, screen, isBrief);
-      return over && { ...over, hasFocus: id === '' };
+      const id = over && !isBrief ? await phone.cover?.({ isCovered: true }) : known;
+      if (id) return { id };
+      const own = over && !isBrief && id === '' && isIos && (await phone.liesOver(items, placesIn(over, screen)));
+      return own ? { id: own } : over && { ...over, hasFocus: id === '' && !isIos };
     } catch {
       return undefined;
     }
   }
 
-  async #compare(phone, screen, isBrief) {
+  async #isShown(phone, screen) {
+    const over = await this.#compare(phone, screen, false, true);
+    return over === undefined ? phone.hasAlert() : Boolean(over);
+  }
+
+  async #compare(phone, screen, isBrief, isQuick = false) {
     const both = () => Promise.all([this.#shot(phone, screen.width), this.#own(screen.width)]);
     let [shot, own] = await both();
     if (Math.abs(own.length - shot.cells.length) > 1) return undefined;
     const ours = placesOf(own, screen);
+    const none = isQuick && ours.length < FEW * own.flat().length ? undefined : null;
     let still = ours;
     for (const start = Date.now(); isCovered(own, shot.cells, still, isBrief); ) {
       const [nextShot, nextOwn] = await both();
       const moving = new Set(changed(own, nextOwn, still, MOVES));
       still = still.filter((place) => !moving.has(place));
-      if (isBrief) {
+      if (isBrief || isQuick) {
         const seen = [nextShot, shot].find(({ cells }) => isCovered(own, cells, still, isBrief));
-        return seen ? found(seen, own, still) : null;
+        return seen ? found(seen, own, still) : none;
       }
       const isAtRest = changed(shot.cells, nextShot.cells, still, MOVES).length === 0;
       [shot, own] = [nextShot, nextOwn];
       if (still.length < ENOUGH * ours.length) return undefined;
       if ((isAtRest || Date.now() - start > STILL_WITHIN) && isCovered(own, shot.cells, still, isBrief)) return found(shot, own, still);
     }
-    return null;
+    return none;
   }
 
   isSame({ cells }, shown, { width, height, top }) {

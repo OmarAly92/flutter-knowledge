@@ -1,0 +1,10 @@
+{"screen":[402,874],"size":[402,874],"top":62,"isQuestion":true,
+"elements":[
+{"key":1,"pid":1,"process":"SpringBoard","role":"AXApplication","label":" ","value":"","hint":"","name":"","enabled":true,"selected":false,"focused":false,"frame":[0,0,402,874],"point":[201,437],"children":5},
+{"key":2,"pid":1,"process":"SpringBoard","role":"AXStaticText","label":"Allow “Probe” to use your location?","value":"","hint":"","name":"","enabled":true,"selected":false,"focused":false,"frame":[71,328.7,260,46.3],"point":[201,351.8],"children":0},
+{"key":3,"pid":1,"process":"SpringBoard","role":"AXStaticText","label":"Probe","value":"","hint":"","name":"","enabled":true,"selected":false,"focused":false,"frame":[71,382,260,20],"point":[201,392],"children":0},
+{"key":4,"pid":1,"process":"SpringBoard","role":"AXButton","label":"Allow Once","value":"","hint":"","name":"","enabled":true,"selected":false,"focused":false,"frame":[57,421,288,48],"point":[201,445],"children":0},
+{"key":5,"pid":1,"process":"SpringBoard","role":"AXButton","label":"Allow While Using App","value":"","hint":"","name":"","enabled":true,"selected":false,"focused":false,"frame":[57,477,288,48],"point":[201,501],"children":0},
+{"key":6,"pid":1,"process":"SpringBoard","role":"AXButton","label":"Don’t Allow","value":"","hint":"","name":"","enabled":true,"selected":false,"focused":false,"frame":[57,533,288,48],"point":[201,557],"children":0}
+],
+"hits":[]}

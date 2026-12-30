@@ -1,11 +1,13 @@
 import { brief, quoted } from './app-screen.mjs';
-import { choose, chooseField, severalNote, takesTouches } from './step-target.mjs';
+import { choose, chooseField, severalNote, takesTouches, wordsOf } from './step-target.mjs';
 import { BACK_STEP, ENTER_STEP, HOLD_STEP, SCROLL_STEP, SCROLL_TO_STEP, SUBMIT_STEP, TAP_STEP } from './step-text.mjs';
 
 const EDGE = 0.2;
 const TO_REACH = 3;
 const TO_FIND = 10;
-const ROLES = { allow: /^(?:allow|accept|ok|yes)\b/i, deny: /^(?:deny|refuse|don['’]?t allow|no)\b/i };
+export const QUESTION = 'question';
+const ANSWER = /^(?:allow|accept|ok|yes|once|deny|refuse|no|don ?t allow|do not allow)$/;
+const ROLES = { allow: /^(?:allow|accept|ok|yes|while using)\b/i, deny: /^(?:deny|refuse|don['’]?t allow|no)\b/i };
 export const WINDOW_STEPS = '`tap`, `hold`, `enter`, `submit`, `scroll` and `back`';
 
 const textsOf = ({ items }) => JSON.stringify(items.map(({ text, value }) => [text, value]));
@@ -22,21 +24,34 @@ function byRole(items, name) {
   return role && items.find((item) => item.role === role);
 }
 
+function namesButton(items, name) {
+  const words = wordsOf(name).trim().split(' ').filter((word) => word !== 'the');
+  const buttons = items.filter(takesTouches);
+  return choose(buttons, name).exact || ANSWER.test(words.join(' ')) || (words.length > 1 && buttons.some(({ text }) => words.every((word) => wordsOf(text).includes(` ${word} `))));
+}
+
+function pickIn(items, name) {
+  const role = byRole(items, name);
+  const named = choose(items.filter(takesTouches), name);
+  return [named.exact && named, role && { item: role }, named, choose(items, name)].find((found) => found?.item);
+}
+
 export class OpenWindow {
   #phone;
-  #width;
+  #screen;
   #notes;
   #shown;
+  isKnown = false;
 
-  constructor(phone, id, width, notes) {
+  constructor(phone, id, screen, notes) {
     this.#phone = phone;
     this.id = id;
-    this.#width = width;
+    this.#screen = screen;
     this.#notes = notes;
   }
 
   async shown() {
-    this.#shown ??= await this.#phone.window(this.#width);
+    this.#shown ??= await this.#phone.window(this.#screen);
     return this.#shown;
   }
 
@@ -47,12 +62,32 @@ export class OpenWindow {
     if (target) await this.#reach(target, step, TO_FIND);
     if (way) await this.#scroll(way.toLowerCase());
     if (field) await this.#enter(field, text);
-    if (!target && !way && !field) await this.#touch(step);
-    return Boolean(target || way || field);
+    if (target || way || field) return true;
+    const isStillOpen = (await this.#touch(step)) === true;
+    if (isStillOpen) this.#shown = undefined;
+    return isStillOpen;
   }
 
-  static isBlind(step) {
-    return BACK_STEP.test(step) || SUBMIT_STEP.test(step);
+  isBlind(step) {
+    return (this.isKnown || !this.id.startsWith(QUESTION)) && (BACK_STEP.test(step) || SUBMIT_STEP.test(step));
+  }
+
+  async takes(step) {
+    const { items } = await this.shown();
+    const [, , name = HOLD_STEP.exec(step)?.[1]] = TAP_STEP.exec(step) ?? [];
+    const [, field] = ENTER_STEP.exec(step) ?? [];
+    if (name) return this.#means(name) && Boolean(pickIn(items.filter(takesTouches), name));
+    return field ? Boolean(chooseField(items, field).field) : this.isKnown && [BACK_STEP, SUBMIT_STEP, SCROLL_STEP, SCROLL_TO_STEP].some((form) => form.test(step));
+  }
+
+  #means(name) {
+    const { items, grants } = this.#shown;
+    return this.isKnown || !(grants || this.id.startsWith(QUESTION)) || namesButton(items, name);
+  }
+
+  async question() {
+    const { items, grants, refuses } = await this.shown();
+    return grants && { asked: items[0].text, allow: grants, deny: refuses };
   }
 
   async #touch(step) {
@@ -62,14 +97,14 @@ export class OpenWindow {
     if (SUBMIT_STEP.test(step)) return this.#phone.submit();
     if (held) return this.#phone.hold(await this.#reach(held, step), this.#shown.scale);
     if (name && !twice) return this.#phone.tap(await this.#reach(name, step), this.#shown.scale);
-    return this.#refuse(`a window of Android is open over the app, where only ${WINDOW_STEPS} work. \`back\` or \`reopen\` closes it.`);
+    return this.#refuse(`a window of ${this.#phone.system} is open over the app, where only ${WINDOW_STEPS} work. \`back\` or \`reopen\` closes it.`);
   }
 
   async #enter(name, text) {
     const field = await this.#find(({ items }) => chooseField(items, name).field, TO_REACH);
     if (!field) {
       const count = this.#shown.items.filter(({ kind }) => kind === 'field').length;
-      this.#refuse(`the open window of Android has no such field. ${count === 0 ? 'It shows none.' : `\`enter #1: …\` types into its ${count === 1 ? 'only' : 'first'} one.`}`);
+      this.#refuse(`the open window of ${this.#phone.system} has no such field. ${count === 0 ? 'It shows none.' : `\`enter #1: …\` types into its ${count === 1 ? 'only' : 'first'} one.`}`);
     }
     await this.#phone.tap(field, this.#shown.scale);
     await this.#phone.type(text, field.marks.includes('obscured') ? Number(field.value) : field.value.length);
@@ -77,12 +112,8 @@ export class OpenWindow {
   }
 
   async #reach(name, step, most = TO_REACH) {
-    const pick = ({ items }) => {
-      const role = byRole(items, name);
-      const ways = [() => choose(items.filter(takesTouches), name), () => role && { item: role }, () => choose(items, name)];
-      return ways.map((way) => way()).find((found) => found?.item);
-    };
-    const { item, exact, ...others } = (await this.#find(pick, most)) ?? this.#refuse(`the open window of Android has nothing with that text${this.#shown.area ? ', and scrolling did not bring it up' : ''}.`);
+    const pick = ({ items }) => (this.#means(name) ? pickIn(items, name) : undefined);
+    const { item, exact, ...others } = (await this.#find(pick, most)) ?? this.#refuse(`the open window of ${this.#phone.system} has nothing with that text${this.#shown.area ? ', and scrolling did not bring it up' : ''}.`);
     if (!exact) this.#notes.push(`\`${brief(step)}\` used ${quoted(item.text)}.`);
     if (others.count > 1) this.#notes.push(severalNote(brief(step), others));
     return item;
@@ -100,7 +131,7 @@ export class OpenWindow {
 
   async #scroll(way) {
     const { area, scale } = await this.shown();
-    if (!area) this.#refuse('the open window of Android has nothing that scrolls.');
+    if (!area) this.#refuse(`the open window of ${this.#phone.system} has nothing that scrolls.`);
     await this.#phone.swipe(...pull(area, way), scale);
     this.#shown = undefined;
   }

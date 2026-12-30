@@ -111,6 +111,8 @@ class FocusedCheckSelectionTests(unittest.TestCase):
             'tests/fixtures/html-to-theme/css/app.css': {'html_to_theme'},
             'tests/fixtures/web-pages/checkout.html': {'web_pages'},
             'plugins/flutter-knowledge/mcp/app-web.mjs': CHECKS.HOOKS_AND_SERVER | {'harness_compatibility', 'web_pages'},
+            'tests/fixtures/ios-windows/page.json': {'ios_windows'},
+            'plugins/flutter-knowledge/mcp/ios-window.mjs': CHECKS.HOOKS_AND_SERVER | {'harness_compatibility', 'ios_windows'},
             'tests/test_flutter_review.py': {'flutter_review'},
             'README.md': set(),
             'benchmark/README.md': set(),

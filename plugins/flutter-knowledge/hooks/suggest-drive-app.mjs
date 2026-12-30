@@ -9,7 +9,7 @@ const MANY = 6;
 const FIRST = [
   '`drive_app` uses this app by the texts on its screen: it taps, types, scrolls and reads, many steps in one call and without a screenshot in between.',
   'It starts the app when it is not running, loads your changes, and names the errors and requests of each step.',
-  'Keep this control for what iOS itself draws, such as a permission question, a share sheet or another app, and to show the user the phone.',
+  'It also answers what iOS itself opens, such as a permission question, a share sheet or a sign-in page. Keep this control for other apps, and to show the user the phone.',
 ].join(' ');
 const AGAIN = [
   `These were ${MANY} touches and looks without \`drive_app\`, which takes them in one call: \`{"steps": ["tap Trips", "enter Name: Mona", "swipe left Cairo", "look"]}\`.`,

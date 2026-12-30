@@ -2,13 +2,14 @@ import { spawn, spawnSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isLocked } from './android-phone.mjs';
 import { afterBuild, bundleInputs, changedByBuild, codeOf, dateAnew, differences, dropBuild, filesOfBuild, findBuild, isStored, leftOut, named, nativeInputs, needsBothArchitectures, onlyForThisMac, preparedInputs, resolvePackages, stampsOf, storeBuild, useBuild } from './app-build.mjs';
-import { isCalled, isOpenedHere, leaveDevice, noteInstalled, onDevice, openDevice, pickDevice, removeApp, runsHere } from './devices.mjs';
+import { allowAhead, isCalled, isOpenedHere, leaveDevice, noteInstalled, onDevice, openDevice, pickDevice, removeApp, runsHere } from './devices.mjs';
 import { changedAfter, eachLine, flutterCall, packageName, packagesOf, readRecord, writeRecord } from './project.mjs';
 import { Refusal } from './refusal.mjs';
 import { overload } from './shell.mjs';
 import { parseRun, runArgs } from './run-config.mjs';
 import { VmLine, isNear } from './vm-line.mjs';
 
+const LISTS_WITHIN = 3000;
 const WAIT = 200000;
 const STOP_WAIT = 10000;
 const LOST_WAIT = 1500;
@@ -58,13 +59,15 @@ const CHATTER = new RegExp(
   ].join('|')})$`,
 );
 
+const listed = (things) => things.join(', ').replace(/, (?=[^,]*$)/, ' and ');
+
 export function closed(during, of = '') {
   return `The app${of} closed by itself${during ? ` during ${during}` : ''}. \`drive_app\` starts it again.`;
 }
 
 function endWithAll(child) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
-  const { stdout } = spawnSync('ps', ['-Ao', 'pid=,ppid='], { encoding: 'utf8' });
+  const { stdout } = spawnSync('ps', ['-Ao', 'pid=,ppid='], { encoding: 'utf8', timeout: LISTS_WITHIN, killSignal: 'SIGKILL' });
   const all = [...(stdout ?? '').matchAll(/^ *(\d+) +(\d+) *$/gm)].map(([, ...ids]) => ids.map(Number));
   const below = (id) => all.filter(([, parent]) => parent === id).flatMap(([pid]) => [pid, ...below(pid)]);
   const started = below(child.pid);
@@ -230,12 +233,13 @@ export class AppLaunch {
   }
 
   async #arrival() {
-    const { device, args, fresh, because, reasons = [], unopened } = this.#now;
+    const { device, args, fresh, because, reasons = [], unopened, allowed = [] } = this.#now;
+    const things = (await Promise.all(allowed)).flat();
     const [asleep, lost, kept] = because;
     this.#now.isTold = true;
     const place = `${device.name}${(await isOpenedHere(device.id)) ? ', a simulator without a window' : ''}${shownArgs(args)}${fresh ? ', installed anew without its old data' : ''}`;
     const stays = fresh && device.platform === 'ios' && packagesOf(this.#root).map(({ name }) => name).filter((name) => IN_KEYCHAIN.has(name));
-    const why = [asleep, kept, stays?.length > 0 && ` iOS keeps what ${stays.map((name) => `\`${name}\``).join(' and ')} saved even so, such as a sign-in.`, reasons.length > 0 && ` It had to be built again, since this changed: ${named(reasons)}.`, unopened && ' Its last build did not open, so it was built again.', lost];
+    const why = [asleep, kept, things.length > 0 && ` It is new on this simulator, so iOS was told that it may use ${listed(things)} and asks for none of it. \`fresh\` starts it with every question.`, stays?.length > 0 && ` iOS keeps what ${stays.map((name) => `\`${name}\``).join(' and ')} saved even so, such as a sign-in.`, reasons.length > 0 && ` It had to be built again, since this changed: ${named(reasons)}.`, unopened && ' Its last build did not open, so it was built again.', lost];
     const files = this.#changed.splice(0).map((file) => `\`${file}\``);
     if (files.length > 0) why.push(` The build itself changed ${files.join(', ')}: leave that and name it in your answer.`);
     return `Started the app${this.#of} on ${place}.${why.filter(Boolean).join('')}`;
@@ -288,7 +292,7 @@ export class AppLaunch {
     const goesOn = up && !ended && (wanted ? [last.id, last.name].includes(wanted) : !fresh || last.ours);
     if (!goesOn) await makeRoom?.();
     const isHeld = (id) => HELD.has(id) && HELD.get(id) !== this;
-    const device = goesOn ? { ...last, open: true } : await pickDevice(this.#root, wanted, { last: [...this.#devices].at(-1), isHeld, fresh });
+    const device = goesOn ? { ...last, open: true, installed: undefined } : await pickDevice(this.#root, wanted, { last: [...this.#devices].at(-1), isHeld, fresh });
     const holder = isHeld(device.id) ? HELD.get(device.id) : null;
     HELD.set(device.id, this);
     const reason = await this.#reasonAgainst(device, args, { fresh, goesOn, holder, elsewhere: wanted && elsewhere });
@@ -330,7 +334,11 @@ export class AppLaunch {
     if (now.fresh) {
       await removeApp(this.#root, now.device, now.args, build);
       now.device.ours = true;
+    } else if (now.device.simulator && now.device.ours && now.device.installed === 0) {
+      now.isFirst = true;
+      now.allowed = [await allowAhead(this.#root, now.device.id, false)];
     }
+    if (now.left) return;
     if (build) {
       await this.#openLast(now, build).catch(async (error) => {
         await this.#endChild(now);
@@ -442,6 +450,7 @@ export class AppLaunch {
     }
     if (event === 'app.start') now.id = params.appId;
     if (event === 'app.debugPort') {
+      if (now.isFirst && !now.uri) now.allowed.push(allowAhead(this.#root, now.device.id, true));
       now.uri = params.wsUri;
       this.#follow(now.uri);
     }

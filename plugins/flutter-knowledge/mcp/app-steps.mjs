@@ -37,6 +37,7 @@ const SIDEWAYS = 4000;
 const MOST_PAGES = 10;
 const SCROLL_AFTER = 1000;
 const HOLD = 700;
+const EDGE = 12;
 const BETWEEN_TAPS = 80;
 const BEFORE_DROP = 120;
 const LONG_FRAME = 50;
@@ -53,9 +54,12 @@ const FORMS = [
 const either = (forms) => forms.map((form) => `\`${form}\``).join(', ').replace(/, (?=`[^`]*`$)/, ' or ');
 const SEVERAL_TIMES = /^((?:double[ -]?)?(?:tap|click)\s+(.+?))\s+([1-9]\d?)\s+times$/is;
 const FILE = /^(?:(?:choose|pick|select|attach|upload)\s+(?:an?\s+|the\s+)?)?(?:file|document)\s+(\S.*)$/i;
+const REFUSES_PLACE = /^(?:deny\s+location|location\s+(?:denied|refused|off))$/i;
+const ABOUT_PLACE = /location|موقع/i;
 const PLACE_FORM = '`location 30.04, 31.23` for a place that the phone is at, or `location denied`';
 const PULL = 'A pull works only on something that scrolls, so a short or empty screen needs `AlwaysScrollableScrollPhysics`.';
 const MAX_FIELDS = 8;
+const FOLDERS_WAIT = 12000;
 const MOST_ANSWERS = 6;
 const FORMATS = { date: '2026-03-14', time: '18:30', 'datetime-local': '2026-03-14T18:30', month: '2026-03', week: '2026-W11', number: '42', color: '#3366ff' };
 
@@ -754,8 +758,8 @@ export class AppSteps {
   }
 
   async #closeWindow() {
-    this.#window = await this.#front.close(this.#window);
-    if (this.#window) this.#refuse('the open window of Android does not close with `back`. Answer it first.');
+    this.#window = await this.#faked(() => this.#front.close(this.#window));
+    if (this.#window) this.#refuse(`the open window of ${(await this.#live.phone(this.#app)).system} does not close with \`back\`. Answer it first.`);
   }
 
   async #readWindow() {
@@ -1030,14 +1034,15 @@ export class AppSteps {
     }
   }
 
-  async #takeOnce(step, grips) {
+  async #takeOnce(step, grips, agreed = new Set()) {
     if (LOOKS.test(step)) return;
     if (this.#window && /^reopen$/i.test(step)) await this.#closeWindow();
     if (this.#window && (isFake(step) || FILE.test(step))) {
       await this.#act(step, this.#screen, grips);
       return this.#windowAgain();
     }
-    if (this.#window && !OpenWindow.isBlind(step)) await this.#readWindow();
+    if (this.#window && !this.#window.isBlind(step)) await this.#readWindow();
+    if (this.#window && (await this.#allows(step, agreed))) return this.#takeOnce(step, grips, agreed);
     if (this.#window) return this.#answer(step);
     await this.#splashGone();
     const before = this.#screen;
@@ -1045,6 +1050,18 @@ export class AppSteps {
     await this.#settle();
     for (let count = 0; count < MOST_ANSWERS && (await this.#faked(() => this.#answersHeld())); count += 1) await this.#settle();
     await this.#watch(before);
+  }
+
+  async #allows(step, agreed) {
+    if (this.#window.isBlind(step)) return false;
+    const { asked, allow, deny } = (await this.#window.question()) ?? {};
+    const question = `${this.#window.id} ${asked}`;
+    if (!allow || agreed.has(question) || (await this.#window.takes(step))) return false;
+    agreed.add(question);
+    const { text } = (REFUSES_PLACE.test(step) && ABOUT_PLACE.test(asked) && deny) || allow;
+    await this.#answer(`tap ${text}`);
+    this.notes.push(`The phone asked ${quoted(asked)} before \`${brief(step)}\`, and this chose ${quoted(text)}.`);
+    return true;
   }
 
   async #answer(step) {
@@ -1097,14 +1114,25 @@ export class AppSteps {
 
   async #chooseFile() {
     if (!this.#file || !this.#window || !this.#front.asksForFile) return;
-    const { items } = await this.#window.shown();
+    const phone = await this.#live.phone(this.#app);
     const [, , next = ''] = TAP_STEP.exec(this.#steps[this.#count] ?? '') ?? [];
-    const file = items.find(({ text }) => text === this.#file || text.startsWith(`${this.#file} `));
+    const isFile = ({ text }) => text === this.#file || [' ', ','].some((end) => text.startsWith(`${this.#file}${end}`));
+    let { items } = await this.#window.shown();
+    for (const start = Date.now(); phone.towards && !items.some(isFile) && !(next && choose(items, next).item) && Date.now() - start < FOLDERS_WAIT; ) {
+      const way = phone.towards(items);
+      if (way) await this.#answer(way);
+      else await this.#windowAgain();
+      if (!this.#window) return;
+      ({ items } = await this.#window.shown());
+    }
+    const file = items.find(isFile);
     if (!file || (next && choose(items, next).item)) return;
     const { filed } = this.#app.known;
     this.notes.splice(this.notes.indexOf(filed), 1, `\`${this.#file}\` was put on the phone and chosen in its file picker.`);
     await this.#answer(`tap ${file.text}`);
-    this.#file = undefined;
+    this.#file = this.#app.known.filed = undefined;
+    const opener = this.#window && phone.opener?.((await this.#window.shown()).items);
+    if (opener && !choose([opener], next).item) await this.#answer(`tap ${opener.text}`);
   }
 
   async #placeFile(name) {
@@ -1262,8 +1290,7 @@ export class AppSteps {
     const point = pointOf(wanted);
     if (point) {
       this.#noteKeyboard(step, point);
-      await this.#noteNative(step, point);
-      return this.#touchAt(how, offset(point), undefined, held);
+      return (await this.#touchNative(how, point, undefined, held)) || this.#touchAt(how, offset(point), undefined, held);
     }
     if (how === 'tap' && (await this.#turnTo(wanted))) return undefined;
     const { item, exact, ...others } = await this.#untilHeld(wanted, (found) => this.#pressItem(how, found, held));
@@ -1277,10 +1304,14 @@ export class AppSteps {
     if (isUnderKeyboard(place, this.#screen)) this.notes.push(`\`${step}\` touched something under the keyboard, which a person has to close first.`);
   }
 
-  async #noteNative(step, { x, y }) {
+  async #touchNative(how, { x, y }, to, held) {
     const isOnNative = this.#screen.natives?.some(([left, top, wide, high]) => x >= left && x <= left + wide && y >= top && y <= top + high);
     const phone = isOnNative && (await this.#live.phone(this.#app));
-    if (phone?.system === 'iOS') this.notes.push(`\`${step}\` lies on a view that iOS draws, such as a map or a web page, which gets no touches from here. The simulator's own control (device ${phone.id}) reaches it.`);
+    if (phone?.system !== 'iOS') return false;
+    const end = to && { x: Number(to.x), y: Number(to.y) };
+    if (await phone.touchAt(how, { x: Number(x), y: Number(y) }, end, held)) return true;
+    this.notes.push(`\`${brief(this.#steps[this.#count - 1])}\` lies on a view that iOS draws, such as a map or a web page, which gets no touches from here. The simulator's own control (device ${phone.id}) reaches it.`);
+    return false;
   }
 
   #pressItem(how, { item, name, exact }, held) {
@@ -1335,6 +1366,7 @@ export class AppSteps {
 
   async #carry(at, from, to) {
     const end = pointOf(to) ?? (await this.#reach(to)).item;
+    if (pointOf(to) && (await this.#touchNative('drag', from, end))) return;
     const carried = await this.#touchAt('carry', at, { x: end.x - from.x, y: end.y - from.y });
     if (carried) this.#refuse('it went away before the touch got there.');
   }
@@ -1535,7 +1567,11 @@ export class AppSteps {
     const drag = (at, by = { x: along.x * sign, y: along.y * sign }) => this.#touchAt('drag', at, by);
     if (!start) return drag(offset({ x: Math.round(width / 2), y: Math.round(height / 2) }));
     const point = pointOf(start);
-    if (point) return drag(offset(point), toEdge(point));
+    if (point) {
+      const by = toEdge(point);
+      const end = { x: Math.min(width - EDGE, Math.max(EDGE, point.x + by.x)), y: Math.min(height - EDGE, Math.max(EDGE, point.y + by.y)) };
+      return (await this.#touchNative('drag', point, end)) || drag(offset(point), by);
+    }
     if (grips.has(start) && !choose(items, start).item) return drag(offset(grips.get(start)));
     const { item } = await this.#untilHeld(start, ({ item }) => drag(placeOf(item), isHandle(item) ? toEdge(item) : undefined), isHandle);
     grips.set(start, item);

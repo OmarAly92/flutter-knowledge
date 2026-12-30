@@ -279,7 +279,7 @@ else:
                 app['pages'].pop(0)
             return {'type': '@Instance', 'kind': 'List', 'id': 'objects/page'}
         if code == 'place()':
-            return {**answer, 'valueAsString': app.get('place') or f"/Library/CoreSimulator/Devices/{app['simulator']}/data/Containers/Runner.app/Runner"}
+            return {**answer, 'valueAsString': app.get('place') or f"ios 4242 /Library/CoreSimulator/Devices/{app['simulator']}/data/Containers/Runner.app/Runner"}
         fits = next((name for part, name in (('ViewConfiguration', 'small'), ('Timer.run(state)', 'larger'), (' state();', 'own size'), ("state['speak'](0)", 'speak'), ("state['stop']()", 'own language')) if part in code), None)
         if fits:
             assert given['scope'] == {'small': {'media': 'objects/media', 'mend': 'closures/named'}, 'larger': {'state': 'objects/media'}, 'own size': {'state': 'objects/small'}}.get(fits, {'state': 'objects/languages'})
@@ -461,6 +461,7 @@ state = load()
 if args[-1:] == ['pid=,ppid='] and 'all processes' in state:
     print(state['all processes'])
 elif args[-1:] == ['pid=,ppid=']:
+    time.sleep(state.get('lists after', 0))
     os.execv('/bin/ps', [tool, *args])
 elif tool == 'ps':
     print(state.get('processes', ''))
@@ -472,6 +473,10 @@ elif tool == 'ps':
                 print(f'{folder}/Devices/{key}/data/Containers/Bundle/Application/{app}/Runner.app/Runner --cache=/some/place')
 elif tool == 'plutil':
     print('com.example.app')
+elif tool == 'xcode-select':
+    if 'hands' not in state:
+        sys.exit('error: no developer tools were found')
+    print(folder / 'Developer')
 elif tool == 'sips':
     app, = state['apps'].values()
     first = folder / 'asked'
@@ -482,6 +487,9 @@ elif tool == 'sips':
     if app.get('film') and 'bmp' in args:
         picture = picture[:54 + 200 * 600] + bytes([int(time.time() * 400) % 256]) * (140 * 600) + picture[54 + 340 * 600:]
     Path(args[args.index('--out') + 1]).write_bytes(picture)
+elif args[:1] == ['clang']:
+    log('clang')
+    shutil.copy(folder / 'hands', args[-1])
 elif tool == 'xcrun':
     simulators, (_, action, *names) = state.get('simulators', {}), args
     if action == 'list':
@@ -489,6 +497,8 @@ elif tool == 'xcrun':
                     'deviceTypeIdentifier': 'SimDeviceType.' + item.get('type', 'iPhone-17')} for key, item in simulators.items()]
         print(json.dumps({'devices': {'iOS-27': devices}}))
     else:
+        if action == 'privacy':
+            time.sleep(state.get('grants after', 0))
         log(action, *names)
         if state.get('fails') == action:
             sys.exit('An error was encountered processing the command: the simulator is busy')
@@ -714,6 +724,151 @@ with open(folder / 'lock', 'w') as lock:
     following.replace(folder / 'state.json')
 '''
 
+FAKE_HANDS = r'''#!/usr/bin/env python3
+import fcntl, json, os, sys, time
+from pathlib import Path
+folder = Path(os.environ['FK_FAKE'])
+APP, PHONE = 4242, 50
+
+def log(call):
+    with open(folder / 'calls.log', 'a') as file:
+        file.write(json.dumps(['hands', call]) + '\n')
+
+def is_open():
+    return bool(windows) and (hands.get('always') or state.get('asks', 'geolocator#ask') in app.get('screens', [''])[0])
+
+def pid_of(process):
+    pids = hands.setdefault('pids', {'Runner': APP, 'SpringBoard': PHONE})
+    return pids.setdefault(process, 60 + len(pids))
+
+def window():
+    if 'id' not in windows[-1]:
+        hands['count'] = windows[-1]['id'] = hands.get('count', 0) + 1
+    return windows[-1]
+
+def told(process, key, part, index=0):
+    x, y, wide, high = frame = part.get('frame', [100, 100 + 60 * index, 200, 40])
+    role = part.get('role', 'AXButton' if 'then' in part else 'AXStaticText')
+    value = '\u2022' * len(part.get('value', '')) if part.get('subrole') == 'AXSecureTextField' else part.get('value') or part.get('hint', '')
+    return {'key': key, 'pid': pid_of(process), 'process': process, 'role': role, 'subrole': part.get('subrole', ''), 'label': part.get('label', ''), 'value': value, 'hint': part.get('hint', ''),
+            'name': part.get('name', ''), 'enabled': part.get('enabled', True), 'selected': False, 'focused': part.get('focused', False), 'frame': frame, 'point': part.get('point', [x + wide / 2, y + high / 2]), 'children': 0}
+
+def listed(one):
+    return [(one['id'] * 100 + index + 1, part, index) for index, part in enumerate(one['parts'])]
+
+def tree(pid):
+    one = window() if is_open() else None
+    if pid == APP and not (one and one['process'] == 'Runner'):
+        items = [] if one and one['process'] != 'SpringBoard' else [item.split('\x1f') for item in app['screens'][0].split('\x1e')[1:]]
+        parts = [{'label': text, 'role': 'AXButton' if 'button' in marks else 'AXStaticText', 'frame': [float(x) - 50, float(y) - 10, 100, 20]} for _, text, marks, x, y, *_ in items]
+        parts = hands.get('labels', parts) if items else parts
+        return [{**told('Runner', 1, {'role': 'AXApplication', 'frame': [0, 0, *screen]}), 'children': len(parts)}, *(told('Runner', 2 + index, part, index) for index, part in enumerate(parts))]
+    if not one or pid != pid_of(one['process']):
+        return []
+    parts = [told(one['process'], key, part, index) for key, part, index in listed(one) if not part.get('hidden')]
+    return [{**told(one['process'], one['id'] * 100, {'role': 'AXApplication', 'frame': [0, 0, *one.get('size', screen)]}), 'children': len(parts)}, *parts]
+
+def at(point):
+    if not is_open():
+        return None
+    one = window()
+    x, y = (place - shift for place, shift in zip(point, one.get('shift', [0, 0])))
+    for key, part, index in listed(one):
+        left, top, wide, high = part.get('frame', [100, 100 + 60 * index, 200, 40])
+        if left <= x <= left + wide and top <= y <= top + high:
+            return told(one['process'], key, part, index)
+    wide, high = one.get('size', screen)
+    return told(one['process'], one['id'] * 100 + 99, {'role': 'AXGroup', 'frame': [0, 0, wide, high]}) if one['process'] != 'SpringBoard' and 0 <= x <= wide and 0 <= y <= high else None
+
+def goes_on(then):
+    if isinstance(then, dict) and 'process' not in then:
+        windows[-1].update(then)
+    elif then and then != 'stays':
+        windows.pop()
+        if isinstance(then, dict):
+            windows.append(then)
+        elif not windows and len(app.get('screens', [])) > 1:
+            app['screens'].pop(0)
+
+def part_of(key):
+    return next((part for own, part, _ in listed(window()) if own == key), {})
+
+def acts(part, how):
+    one = window()
+    if part.get('role') == 'AXTextField':
+        for other in one['parts']:
+            other['focused'] = other is part
+    if one.get('ignores', 0) > 0:
+        one['ignores'] -= 1
+    elif part.get('takes', how) == how:
+        goes_on(part.get('then'))
+
+def answer(asked):
+    what = asked['do']
+    if what == 'front':
+        if hands.get('asleep', 0) > 0:
+            hands['asleep'] -= 1
+            return {}
+        if hands.get('front'):
+            return hands['front']
+        over = is_open() and (window()['process'] == 'SpringBoard' or window().get('ahead')) and window()['process']
+        shown = tree(pid_of(over or 'Runner'))[1:]
+        return {'pid': pid_of(over or 'Runner'), 'process': over or 'Runner', 'count': len(shown), 'elements': shown if over or len(shown) == 1 else []}
+    if what == 'trees':
+        return {'elements': [element for pid in asked['pids'] for element in tree(pid)]}
+    if what == 'at':
+        found = [at(point) for point in asked['points']]
+        return {'hits': [one and one['key'] for one in found], 'elements': list({one['key']: one for one in found if one}.values())}
+    if what == 'touch':
+        if not hands.get('touches', True):
+            return {'done': False}
+        (x, y, _), (right, below, held) = asked['shares'][0], asked['shares'][-1]
+        start, end = ([round(x * screen[0]), round(y * screen[1])], [round(right * screen[0]), round(below * screen[1])])
+        if start == end:
+            log(f"{'hold' if held > 500 else 'tap'} {start[0]},{start[1]}")
+            hit = at(start)
+            acts(part_of(hit['key']), 'touch') if hit else None
+        else:
+            log(f'pull {start[0]},{start[1]} to {end[0]},{end[1]}')
+            if window().get('below') and end[1] < start[1]:
+                window()['parts'] = window().pop('below')
+            elif window().get('falls') and end[1] > start[1]:
+                goes_on('closes')
+        return {'done': True}
+    if what == 'press':
+        part = part_of(asked['key'])
+        log(f"press {part.get('label')}")
+        acts(part, 'press')
+        return {'done': True}
+    if what == 'type':
+        part = part_of(asked['key'])
+        if part.get('focused') and not hands.get('takes no text'):
+            part['value'] = asked['text']
+        return {'value': told('Runner', 0, part)['value']}
+    log(f"key {asked['usage']}")
+    goes_on(window().get('submits'))
+    return {'done': True}
+
+if sys.argv[2] not in ('SIM-7',):
+    sys.exit(1)
+sys.stdout.reconfigure(encoding='utf-8')
+print(json.dumps({'ready': True, 'touches': True, 'screen': [400, 800]}), flush=True)
+for count, line in enumerate(sys.stdin):
+    asked = json.loads(line)
+    with open(folder / 'lock', 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = json.loads((folder / 'state.json').read_text())
+        hands, app = state['hands'], next(iter(state['apps'].values()), {})
+        windows, screen = hands.setdefault('windows', []), hands.get('screen', [400, 800])
+        if hands.get('dies') or count >= hands.get('ends after', count + 1):
+            sys.exit(1)
+        reply = answer(asked)
+        following = folder / f'state.json.{os.getpid()}'
+        following.write_text(json.dumps(state))
+        following.replace(folder / 'state.json')
+    print(json.dumps({**reply, 'id': asked['id']}, ensure_ascii=False), flush=True)
+'''
+
 SCREEN = 'lib/feature/trips/presentation/trips_screen/ui/widgets/trips_screen_body.dart'
 CARD = 'lib/feature/trips/presentation/trips_screen/ui/widgets/trip_item.dart'
 CLEAN = 'Analysis of the changed Dart file: nothing to fix.'
@@ -738,13 +893,15 @@ class RunningAppCase(unittest.TestCase):
         self.age_files()
         tools = self.base / 'bin'
         tools.mkdir()
-        for name, code in {'dart': FAKE_DART, **dict.fromkeys(('flutter', 'xcrun', 'ps', 'plutil', 'sips'), FAKE_TOOLS)}.items():
+        for name, code in {'dart': FAKE_DART, **dict.fromkeys(('flutter', 'xcrun', 'xcode-select', 'ps', 'plutil', 'sips'), FAKE_TOOLS)}.items():
             (tools / name).write_text(code)
             (tools / name).chmod(0o755)
         adb = self.base / 'sdk/platform-tools/adb'
         adb.parent.mkdir(parents=True)
         adb.write_text(FAKE_ADB)
         adb.chmod(0o755)
+        (self.fake / 'hands').write_text(FAKE_HANDS)
+        (self.fake / 'hands').chmod(0o755)
         self.env = {**os.environ, 'PATH': str(tools) + os.pathsep + os.environ['PATH'], 'FK_FAKE': str(self.fake), 'TMPDIR': str(self.base), 'ANDROID_HOME': str(self.base / 'sdk')}
         for name in ('CLAUDE_PROJECT_DIR', 'FLUTTER_KNOWLEDGE_STOP_HOOK', 'FLUTTER_KNOWLEDGE_HOT_RELOAD'):
             self.env.pop(name, None)
@@ -903,6 +1060,17 @@ class RunningAppCase(unittest.TestCase):
         found = [json.loads(line) for line in log.read_text().splitlines()]
         log.unlink()
         return [call[1:] for call in found if call[0] in kinds]
+
+    def on_a_simulator(self, *screens, window=(40, 210, 160, 340), **values):
+        for name, light in (('phone', 255), ('window', 60)):
+            shown = Image.new('RGB', (200, 400), (255, 255, 255))
+            shown.paste((light,) * 3, window)
+            shown.save(self.fake / f'{name}.bmp')
+            shown.save(self.fake / f'{name}.jpg')
+        self.state['asks'] = 'geolocator#ask'
+        self.save()
+        self.update(libraries={**READ_EXACTLY, 'dart:io': 'parts/io'}, simulator='SIM-7', screens=list(screens),
+                    pixels=base64.b64encode(b'\xff' * 40 * 80).decode(), **values)
 
     def steps(self):
         return [code for code, in self.logged('step')]
@@ -2401,17 +2569,6 @@ class ServerTests(RunningAppCase):
         self.assertNotIn('Step', answer)
         self.assertEqual(self.steps(), ['enter(2, "Mona")', 'scroll(AxisDirection.down)', 'enter(2, "3")'])
 
-    def on_a_simulator(self, *screens, window=(40, 210, 160, 340), **values):
-        for name, light in (('phone', 255), ('window', 60)):
-            shown = Image.new('RGB', (200, 400), (255, 255, 255))
-            shown.paste((light,) * 3, window)
-            shown.save(self.fake / f'{name}.bmp')
-            shown.save(self.fake / f'{name}.jpg')
-        self.state['asks'] = 'geolocator#ask'
-        self.save()
-        self.update(libraries={**READ_EXACTLY, 'dart:io': 'parts/io'}, simulator='SIM-7', screens=list(screens),
-                    pixels=base64.b64encode(b'\xff' * 40 * 80).decode(), **values)
-
     def test_a_window_of_ios_ends_the_walk_with_its_picture(self):
         home, next_one = [('text', 'Next', 'button')], [('text', 'Trips')]
         self.on_a_simulator(screen(*home, called=''), screen(*home, **ASKS), screen(*next_one, called=''))
@@ -2822,7 +2979,7 @@ final class GetTripSuccessState extends TripState {
         for name, owner in (('A1', 'group.com.example.other'), ('B2', 'group.com.apple.FileProvider.LocalStorage')):
             (groups / name / 'File Provider Storage').mkdir(parents=True)
             (groups / name / '.com.apple.mobile_container_manager.metadata.plist').write_text(owner)
-        place = str(self.base / 'CoreSimulator/Devices/SIM-7/data/Containers/Bundle/Application/X/Runner.app/Runner')
+        place = f"ios 4242 {self.base / 'CoreSimulator/Devices/SIM-7/data/Containers/Bundle/Application/X/Runner.app/Runner'}"
         for steps in (['file docs/cv.pdf', 'tap Attach'], ['tap Attach']):
             self.on_a_simulator(screen(*home, called=''), screen(*home, asked=asks, called=asks), place=place)
             self.state['asks'] = asks
@@ -3405,6 +3562,12 @@ class AndroidTests(RunningAppCase):
                 self.assertIn('- "Trips"', self.drive('tap Next', step, 'look'))
                 self.assertEqual(self.done[-1], f'input tap 540 {place}')
 
+    def test_all_photos_are_allowed_and_not_a_choice_of_them(self):
+        button = 'com.android.permissioncontroller:id/permission_allow_{}_button'.format
+        self.on_an_emulator(self.question({'text': 'Allow app to access photos and videos?'}, {'text': 'Select photos and videos', 'kind': 'Button', 'id': button('selected'), 'then': 'closes'},
+                                          {'text': 'Allow all', 'kind': 'Button', 'id': button('all'), 'then': 'closes'}, {'text': 'Don\u2019t allow', 'kind': 'Button', 'id': self.DENY, 'then': 'closes'}))
+        self.assertIn('and this chose "Allow all".', self.drive('tap Next', 'tap Trips', 'look'))
+
     def test_one_window_after_another_and_what_each_step_does_there(self):
         files = self.question({'text': 'a.txt', 'then': 'closes'}, window='b3', below=[{'text': 'b.txt', 'then': 'closes'}])
         code = self.question({'text': 'Enter your PIN'}, {'text': '99', 'kind': 'EditText', 'password': True, 'then': None}, window='b2', submits=files)
@@ -3479,10 +3642,17 @@ class AndroidTests(RunningAppCase):
                              ('scroll down', 'the open window of Android has nothing that scrolls.'),
                              ('swipe left', 'a window of Android is open over the app, where only `tap`, `hold`, `enter`, `submit`, `scroll` and `back` work. `back` or `reopen` closes it.')):
             with self.subTest(step):
-                self.on_an_emulator(self.where())
+                self.on_an_emulator(self.question({'text': 'Send with'}, {'text': 'Mail', 'kind': 'Button', 'then': 'closes'}, {'text': 'Notes', 'kind': 'Button', 'then': 'closes'}))
                 answer = self.drive('tap Next', step, 'look')
                 self.assertIn(f'`{step}`: {wanted}', answer)
-                self.assertIn('- "While using the app", button\n- "Don\u2019t allow", button', answer)
+                self.assertIn('- "Mail", button\n- "Notes", button', answer)
+
+    def test_a_walk_goes_on_past_a_permission_and_says_what_it_chose(self):
+        self.on_an_emulator(self.where(), screens=[screen(*self.home, called=''), screen(*self.home, **ASKS), screen(('text', 'Trips', 'button'), called=''), screen(('text', 'Cairo'), called='')])
+        answer = self.drive('tap Next', 'tap Trips', 'look')
+        self.assertIn('The phone asked "Allow app to use this device\u2019s location?" before `tap Trips`, and this chose "While using the app".', answer)
+        self.assertIn('On the screen now:\n- "Cairo"', answer)
+        self.assertEqual(self.done, ['read b1', 'input tap 540 330'])
 
     def test_reopen_closes_a_window_and_says_when_it_can_not(self):
         self.on_an_emulator(self.where())
@@ -3540,6 +3710,301 @@ class AndroidTests(RunningAppCase):
         self.assertIn('Android said that the app did not answer for some seconds, and this chose to wait.', answer)
         self.assertIn('On the screen now:\n- "Trips"', answer)
         self.assertEqual(self.done, ['read b9', 'input tap 540 530'])
+
+
+class IosWindowTests(RunningAppCase):
+    home, trips = [('text', 'Next', 'button')], [('text', 'Trips')]
+    LOCATION = {'process': 'SpringBoard', 'parts': [{'label': 'Allow \u201cApp\u201d to use your location?'}, {'label': 'Allow Once', 'then': 'closes'}, {'label': 'Allow While Using App', 'then': 'closes'}, {'label': 'Don\u2019t Allow', 'then': 'closes'}]}
+    SHEET = {'process': 'SharingUIService', 'size': [380, 360], 'shift': [10, 430]}
+
+    def on_an_iphone(self, *windows, screens=None, hands=None, **values):
+        self.on_a_simulator(*(screens or [screen(*self.home, called=''), screen(*self.home, **ASKS), screen(*self.trips, called='')]), **values)
+        self.state['hands'] = {'windows': json.loads(json.dumps(windows)), **(hands or {})}
+        self.save()
+
+    def with_files(self):
+        self.write('docs/cv.pdf', 'pdf')
+        phone = self.base / 'CoreSimulator/Devices/SIM-7/data/Containers'
+        (phone / 'Shared/AppGroup/B/File Provider Storage').mkdir(parents=True)
+        (phone / 'Shared/AppGroup/B/.com.apple.mobile_container_manager.metadata.plist').write_bytes(b'bplist00 group.com.apple.FileProvider.LocalStorage')
+        return f"ios 4242 {phone / 'Bundle/Application/X/Runner.app/Runner'}"
+
+    def drive(self, *steps):
+        answer, _ = self.told(*steps)
+        self.done = [call for call, in self.logged('hands')] if (self.fake / 'calls.log').exists() else []
+        return answer
+
+    def calling(self, *walks):
+        answers = self.talk(*({'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': list(steps)}}} for steps in walks))
+        self.done = [call for call, in self.logged('hands')]
+        return [answer['content'][0]['text'] for answer in answers]
+
+    def test_a_question_of_ios_is_listed_and_answered_like_a_screen(self):
+        self.on_an_iphone(self.LOCATION)
+        asked, answered = self.calling(['tap Next'], ['tap Allow', 'look'])
+        self.assertEqual(asked.splitlines(), [
+            'After `tap Next`, iOS shows a window over the app for `geolocator#ask`, where `tap`, `hold`, `enter`, `submit`, `scroll` and `back` work like in the app:',
+            '- "Allow \u201cApp\u201d to use your location?"', '- "Allow Once", button', '- "Allow While Using App", button', '- "Don\u2019t Allow", button', 'No new runtime errors.'])
+        self.assertIn('On the screen now:\n- "Trips"', answered)
+        self.assertEqual(self.done, ['press Allow While Using App'])
+
+    def test_each_question_gets_the_answer_that_is_meant(self):
+        for step, pressed in (('tap Allow Once', 'Allow Once'), ("tap Don't Allow", 'Don\u2019t Allow'), ('tap OK', 'Allow While Using App'), ('tap No', 'Don\u2019t Allow'), ('back', 'Don\u2019t Allow')):
+            with self.subTest(step):
+                self.on_an_iphone(self.LOCATION)
+                self.assertIn('- "Trips"', self.calling(['tap Next'], [step, 'look'])[1])
+                self.assertEqual(self.done, [f'press {pressed}'])
+
+    def test_a_walk_goes_on_past_a_question_and_says_what_it_chose(self):
+        notices = {'process': 'SpringBoard', 'parts': [{'label': '\u201cApp\u201d Would Like to Send You Notifications'}, {'label': 'Don\u2019t Allow', 'then': 'closes'}, {'label': 'Allow', 'then': self.LOCATION}]}
+        self.on_an_iphone(notices, screens=[screen(*self.home, called=''), screen(*self.home, **ASKS), screen(('text', 'Trips', 'button'), called=''), screen(('text', 'Cairo'), called='')])
+        answer = self.drive('tap Next', 'tap Trips', 'look')
+        self.assertIn('The phone asked "\u201cApp\u201d Would Like to Send You Notifications" before `tap Trips`, and this chose "Allow".', answer)
+        self.assertIn('The phone asked "Allow \u201cApp\u201d to use your location?" before `tap Trips`, and this chose "Allow While Using App".', answer)
+        self.assertIn('On the screen now:\n- "Cairo"', answer)
+        self.assertEqual(self.done, ['press Allow', 'press Allow While Using App'])
+
+    def test_a_step_back_right_after_a_question_came_is_meant_for_the_app(self):
+        self.on_an_iphone(self.LOCATION)
+        self.assertIn('before `back`, and this chose "Allow While Using App".', self.drive('tap Next', 'back', 'look'))
+        self.assertEqual(self.done, ['press Allow While Using App'])
+        self.on_an_iphone(self.LOCATION, place=self.with_files())
+        self.assertIn('- "Trips"', self.calling(['tap Next'], ['file docs/cv.pdf', 'back', 'look'])[1])
+        self.assertEqual(self.done, ['press Don\u2019t Allow'])
+
+    def test_only_a_permission_or_a_sign_in_is_agreed_to_by_itself(self):
+        signs_in = {'process': 'SpringBoard', 'parts': [{'label': '\u201cApp\u201d Wants to Use \u201cexample.com\u201d to Sign In'}, {'label': 'Cancel', 'then': 'closes'}, {'label': 'Continue', 'then': 'closes'}]}
+        opens = {'process': 'SpringBoard', 'parts': [{'label': 'Open in \u201cMaps\u201d?'}, {'label': 'Cancel', 'then': 'closes'}, {'label': 'Open', 'then': 'closes'}]}
+        self.on_an_iphone(signs_in)
+        self.assertIn('and this chose "Continue".', self.drive('tap Next', 'tap Trips'))
+        self.on_an_iphone(opens)
+        answer = self.drive('tap Next', 'tap Trips', 'look')
+        self.assertIn('Step 2, `tap Trips`: the open window of iOS has nothing with that text.', answer)
+        self.assertIn('- "Cancel", button\n- "Open", button', answer)
+        self.assertEqual(self.done, [])
+
+    def test_a_question_that_takes_no_touch_while_it_comes_in_is_pressed_again(self):
+        self.on_an_iphone({**self.LOCATION, 'ignores': 2})
+        self.assertIn('- "Trips"', self.drive('tap Next', 'tap Allow', 'look'))
+        self.assertEqual(self.done, ['press Allow While Using App'] * 3)
+
+    def test_a_question_is_found_although_the_phone_does_not_answer_at_first(self):
+        self.on_an_iphone(self.LOCATION, hands={'asleep': 30})
+        self.assertIn('where `tap`, `hold`, `enter`, `submit`, `scroll` and `back` work like in the app:\n- "Allow', self.drive('tap Next'))
+
+    def test_a_sheet_is_touched_where_it_really_is(self):
+        self.on_an_iphone({**self.SHEET, 'parts': [{'label': 'Hello', 'frame': [100, 40, 250, 24]}, {'label': 'Mail', 'frame': [20, 100, 80, 120], 'then': 'stays'}, {'label': 'Copy', 'frame': [20, 230, 80, 120], 'then': 'closes'}]})
+        listed, copied = self.calling(['tap Next'], ['tap Copy', 'look'])
+        self.assertIn('- "Hello"\n- "Mail", button\n- "Copy", button', listed)
+        self.assertIn('- "Trips"', copied)
+        self.assertEqual(self.done, ['tap 70,720'])
+
+    def test_a_button_is_touched_once_and_pressed_only_where_no_touch_can_be_sent(self):
+        self.on_an_iphone({**self.SHEET, 'parts': [{'label': 'Order', 'then': 'stays'}]})
+        self.assertIn('- "Order", button', self.drive('tap Next', 'tap Order', 'look'))
+        self.assertEqual(self.done, ['tap 210,550'])
+        self.on_an_iphone({**self.SHEET, 'parts': [{'label': 'Copy', 'then': 'closes'}, {'label': 'Notes'}]}, hands={'touches': False})
+        answer = self.drive('tap Next', 'scroll down', 'tap Copy', 'look')
+        self.assertIn('Step 2, `scroll down`: `scroll` needs touches, which this version of Xcode does not let the tool send. `tap` works without them.', answer)
+        self.assertIn('- "Trips"', self.drive('tap Copy', 'look'))
+        self.assertEqual(self.done, ['press Copy'])
+
+    def test_back_presses_the_only_button_of_a_page_only_when_it_says_so(self):
+        for text, isPressed in (('Pay 40 EGP', False), ('OK', True)):
+            for step in ('back', 'reopen'):
+                with self.subTest(f'{step} with {text}'):
+                    self.on_an_iphone({'process': 'Runner', 'parts': [{'label': 'Card ending 4242'}, {'label': text, 'then': 'closes'}]}, window=(0, 30, 200, 400))
+                    answer = self.calling(['tap Next'], [step, 'look'])[1]
+                    self.assertEqual('- "Trips"' in answer, isPressed)
+                    self.assertEqual(f'nothing in this window of iOS closes it. Its buttons are "{text}".' in answer, not isPressed)
+                    self.assertEqual(self.done, ['tap 200,180'] if isPressed else [])
+
+    def test_back_closes_what_has_a_way_to_close(self):
+        title = {'label': 'Files', 'frame': [100, 80, 200, 30]}
+        for name, window, done in (('its button', {'parts': [title, {'label': 'Cancel', 'frame': [300, 80, 60, 30], 'then': 'closes'}, {'label': 'Close', 'frame': [300, 200, 60, 30], 'then': 'stays'}]}, 'tap 330,95'),
+                                   ('a pull', {'parts': [title, {'label': 'More', 'frame': [300, 80, 60, 30], 'then': 'stays'}, {'label': 'Open', 'frame': [20, 140, 60, 30], 'then': 'stays'}], 'falls': True}, 'pull 200,95 to 200,780')):
+            with self.subTest(name):
+                self.on_an_iphone({'process': 'DocumentManager.Service', **window})
+                self.assertIn('- "Trips"', self.calling(['tap Next'], ['back', 'look'])[1])
+                self.assertEqual(self.done, [done])
+        self.on_an_iphone({'process': 'DocumentManager.Service', 'parts': [title, {'label': 'More', 'then': 'stays'}, {'label': 'Open', 'then': 'stays'}]})
+        self.assertIn('`back`: nothing in this window of iOS closes it. Its buttons are "More", "Open".', self.calling(['tap Next'], ['back', 'look'])[1])
+        self.on_an_iphone({'process': 'DocumentManager.Service', 'parts': [title, {'label': 'More', 'then': 'stays'}, {'label': 'Open', 'then': 'stays'}]})
+        self.assertIn('`reopen`: nothing in this window of iOS closes it. Its buttons are "More", "Open".', self.calling(['tap Next'], ['reopen', 'look'])[1])
+
+    def test_a_page_of_the_browser_is_read_and_filled_in(self):
+        field = {'role': 'AXTextField', 'then': 'stays'}
+        parts = [{'label': 'Close', 'name': 'Close', 'frame': [16, 65, 44, 44], 'then': 'closes'}, {'label': 'Welcome back', 'role': 'AXHeading', 'frame': [28, 160, 250, 44], 'hidden': True},
+                 {**field, 'label': 'Email', 'hint': 'you@example.com', 'frame': [28, 250, 330, 46], 'hidden': True}, {**field, 'label': 'Password', 'subrole': 'AXSecureTextField', 'frame': [28, 350, 330, 46], 'hidden': True}]
+        self.on_an_iphone({'process': 'com.apple.WebKit.WebContent', 'parts': parts, 'submits': 'closes'})
+        page, filled, sent = self.calling(['tap Next'], ['enter Email: mona@example.com', 'enter Password: pass 1', 'look'], ['submit', 'look'])
+        self.assertIn('- "Close", button\n- "Welcome back"\n- field "Email", empty\n- field "Password", empty', page)
+        self.assertIn('- field "Email", has "mona@example.com"\n- field "Password", 6 hidden characters', filled)
+        self.assertIn('- "Trips"', sent)
+        self.assertEqual(self.done, ['tap 193,273', 'tap 193,373', 'key 40'])
+
+    def test_the_keyboard_of_the_phone_is_left_out_and_sends_by_its_own_key(self):
+        keys = [{'label': letter, 'frame': [5 + 40 * index, 600, 39, 54], 'then': 'stays'} for index, letter in enumerate('qwertyuio')]
+        below = [{'label': 'space', 'name': 'space', 'frame': [100, 762, 190, 34], 'then': 'stays'}]
+        rows = [{**part, 'frame': [*part['frame'][:3], 34]} for part in keys]
+        for index, part in enumerate(rows):
+            part['frame'][1] = 660
+        send = [{'label': 'go', 'name': 'Return', 'frame': [300, 762, 99, 34], 'then': 'closes'}]
+        self.on_an_iphone({'process': 'DocumentManager.Service', 'parts': [{'label': 'Rename', 'frame': [100, 80, 200, 30]}, {'role': 'AXTextField', 'label': 'Name', 'frame': [50, 200, 300, 40], 'focused': True}, *rows, *below, *send]})
+        listed, sent = self.calling(['tap Next'], ['enter Name: trip', 'submit', 'look'])
+        self.assertEqual(listed.splitlines()[1:], ['- "Rename"', '- field "Name", empty', 'No new runtime errors.'])
+        self.assertIn('- "Trips"', sent)
+        self.assertEqual(len(self.done), 1)
+        self.assertTrue(self.done[0].startswith('tap 3'), self.done)
+
+    def test_an_alert_that_the_app_shows_itself_is_a_window_too(self):
+        alert = {'process': 'Runner', 'parts': [{'label': 'Delete it?'}, {'label': 'Keep', 'then': 'closes'}, {'label': 'Delete', 'then': 'closes'}]}
+        self.on_an_iphone(alert, window=(40, 100, 160, 340))
+        asked, deleted = self.calling(['tap Next'], ['tap Delete', 'look'])
+        self.assertIn('- "Delete it?"\n- "Keep", button\n- "Delete", button', asked)
+        self.assertIn('- "Trips"', deleted)
+        self.assertEqual(self.done, ['tap 200,240'])
+
+    def test_what_follows_an_alert_of_the_app_is_read_too(self):
+        signs_in = {'process': 'AuthKitUIService', 'ahead': True, 'parts': [{'label': 'Sign in with Apple', 'role': 'AXHeading'}, {'label': 'Close', 'then': 'closes'}, {'label': 'Continue', 'then': 'closes'}]}
+        second = {'process': 'Runner', 'parts': [{'label': 'Really sure?'}, {'label': 'No way', 'then': 'closes'}, {'label': 'Go ahead', 'then': 'closes'}]}
+        for follows, listed, last in ((signs_in, '- "Sign in with Apple"\n- "Close", button\n- "Continue", button', 'tap Continue'), (second, '- "Really sure?"\n- "No way", button\n- "Go ahead", button', 'tap Go ahead'),
+                                      (self.LOCATION, '- "Allow Once", button', 'tap Allow Once')):
+            with self.subTest(last):
+                alert = {'process': 'Runner', 'parts': [{'label': 'Delete it?'}, {'label': 'Keep', 'then': 'closes'}, {'label': 'Remove', 'then': follows}]}
+                self.on_an_iphone(alert, window=(40, 100, 160, 340))
+                asked, answered = self.calling(['tap Next', 'tap Remove', 'look'], [last, 'look'])
+                self.assertIn(listed, asked)
+                self.assertIn('- "Trips"', answered)
+
+    def test_an_alert_that_shares_a_word_with_the_screen_is_still_a_window(self):
+        alert = {'process': 'Runner', 'parts': [{'label': 'Delete it?', 'frame': [80, 300, 200, 40]}, {'label': 'Delete', 'frame': [80, 360, 200, 40], 'then': 'closes'}]}
+        home = [('text', 'Delete', 'button')]
+        self.on_an_iphone(alert, screens=[screen(*home, called=''), screen(*home, **ASKS), screen(*self.trips, called='')])
+        self.assertIn('- "Delete it?"\n- "Delete", button', self.drive('tap Delete'))
+
+    def test_an_alert_is_over_when_only_what_the_screen_shares_with_it_is_left(self):
+        question, keep, delete = {'label': 'Delete it?', 'frame': [80, 300, 240, 40]}, {'label': 'Keep', 'frame': [80, 360, 110, 40], 'then': 'closes'}, {'label': 'Delete', 'frame': [210, 360, 110, 40], 'then': 'closes'}
+        rows = [part for index, name in enumerate(('Cairo', 'Luxor', 'Aswan')) for part in (('text', name, '', '100', str(100 + 60 * index)), ('text', 'Delete', 'button', '350', str(100 + 60 * index)))]
+        for answer, *buttons in ((keep, keep, delete), (delete, delete)):
+            with self.subTest(answer['label']):
+                self.on_an_iphone({'process': 'Runner', 'parts': [question, *buttons]}, screens=[screen(*rows, called=''), screen(*rows, **ASKS), screen(*rows, called=''), screen(*self.trips, called='')], window=(40, 140, 160, 210))
+                self.assertIn('On the screen now:\n- "Trips"', self.drive('tap Delete #1', f"tap {answer['label']}", 'tap Cairo', 'look'))
+                self.assertEqual(len(self.done), 1)
+
+    def test_an_alert_over_a_page_that_fills_the_screen_is_known_by_its_shape(self):
+        page = {'title': 'Checkout', 'place': 'shop.example.invalid/pay', 'isReady': True, 'items': [['text', 'Your order', [], .5, .1, '', ''], ['text', 'Remove it', ['button'], .5, .5, '', '']]}
+        asks = 'com.app/webview#confirm'
+        view = screen(('native view', 'plugins.flutter.io/webview', '', '200', '400'), natives='0,0,400,800', asked=asks, called=asks)
+        texts = [{'label': 'Remove the order?'}, {'label': 'Keep', 'then': 'closes'}, {'label': 'Remove', 'then': 'closes'}]
+        wide = [{'label': 'Legal', 'frame': [8, 760, 60, 20], 'then': 'stays'}, {'label': 'Cairo', 'frame': [180, 300, 40, 20]}]
+        for name, parts in (('an alert', texts), ('a map', wide)):
+            with self.subTest(name):
+                self.on_an_iphone({'process': 'Runner', 'parts': parts}, screens=[screen(*self.home, called=''), view, screen(*self.trips, called='')], pages=[page] * 6, window=(40, 100, 160, 340))
+                self.state['asks'] = 'webview#confirm'
+                self.save()
+                answer = self.drive('tap Next')
+                self.assertEqual('shows a window' in answer, name == 'an alert')
+                self.assertEqual('- "Remove the order?"\n- "Keep", button\n- "Remove", button' in answer, name == 'an alert')
+
+    def test_a_screen_that_says_other_words_than_it_shows_is_no_window(self):
+        for name, labels in (('other words', [{'label': 'Open the next page', 'role': 'AXButton'}]), ('no words', [{'role': 'AXButton'}])):
+            with self.subTest(name):
+                self.on_an_iphone(screens=[screen(*self.home, called=''), screen(*self.home, asked='com.app/share#text', called='com.app/share#text')], hands={'labels': labels})
+                self.state['asks'] = 'nothing'
+                self.save()
+                self.assertNotIn('shows a window', '\n'.join(self.calling(['tap Next'], ['look'])))
+
+    def test_a_question_that_does_not_go_away_ends_the_walk(self):
+        stays = {'process': 'SpringBoard', 'parts': [{'label': 'Allow \u201cApp\u201d to use your location?'}, {'label': 'Don\u2019t Allow', 'then': 'stays'}, {'label': 'Allow', 'then': 'stays'}]}
+        self.on_an_iphone(stays)
+        answer = self.drive('tap Next', 'tap Trips', 'look')
+        self.assertIn('Step 2, `tap Trips`: the open window of iOS has nothing with that text.', answer)
+        self.assertEqual(self.done, ['press Allow'] * 3)
+
+    def test_a_refused_place_is_refused_in_the_question_too(self):
+        self.on_an_iphone(self.LOCATION)
+        self.assertIn('and this chose "Don\u2019t Allow".', self.drive('tap Next', 'location denied', 'look'))
+        self.assertEqual(self.done, ['press Don\u2019t Allow'])
+
+    def test_a_window_that_only_a_picture_shows_is_not_forgotten(self):
+        stranger = {'front': {'pid': 77, 'process': 'ContactsLimitedAccess', 'count': 3, 'elements': []}}
+        both = [*self.home, ('text', 'Trips', 'button')]
+        for name, hands in (('no program', {'dies': True}), ('a process that it does not know', stranger)):
+            with self.subTest(name):
+                self.on_an_iphone(self.LOCATION, hands=hands, screens=[screen(*both, called=''), screen(*both, **ASKS), screen(*self.trips, called='')])
+                first, second = (answer['content'][0]['text'] for answer in self.talk(*({'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': [step]}}} for step in ('tap Next', 'tap Trips'))))
+                self.assertIn("which these steps can't reach.", first)
+                self.assertIn('None of the steps was taken.', second)
+
+    def test_a_step_with_words_of_the_app_does_not_answer_a_question(self):
+        for step in ('tap Accept the terms', 'tap No, thanks', 'tap App', 'tap Allow location'):
+            with self.subTest(step):
+                self.on_an_iphone(self.LOCATION, screens=[screen(*self.home, called=''), screen(*self.home, **ASKS), screen(('text', step[4:], 'button'), called=''), screen(*self.trips, called='')])
+                answer = self.drive('tap Next', step, 'look')
+                self.assertIn(f'before `{step}`, and this chose "Allow While Using App".', answer)
+                self.assertIn('On the screen now:\n- "Trips"', answer)
+        for step, pressed in (('tap While Using the App', 'Allow While Using App'), ('tap Once', 'Allow Once'), ("tap Don't allow", 'Don\u2019t Allow')):
+            with self.subTest(step):
+                self.on_an_iphone(self.LOCATION)
+                self.assertNotIn('this chose', self.drive('tap Next', step, 'look'))
+                self.assertEqual(self.done, [f'press {pressed}'])
+
+    def test_a_line_separator_in_a_text_does_not_end_the_program(self):
+        home = [('text', 'Plan\u2028your trip'), ('text', 'Near me', 'button')]
+        self.on_an_iphone(self.LOCATION, screens=[screen(*home, called=''), screen(*home, called='com.app/log#one'), screen(*home, called='com.app/log#two'), screen(*home, **ASKS), screen(*self.trips, called='')])
+        self.assertIn('- "Trips"', self.drive(*['tap Near me'] * 3, 'tap Allow', 'look'))
+
+    def test_the_program_is_given_up_only_when_it_hardly_works(self):
+        code = """
+            const { IosHands } = await import(`${process.argv[1]}/ios-hands.mjs`);
+            const answered = [];
+            for (let count = 0; count < 110; count += 1) answered.push((await IosHands.of('SIM-7').ask('trees', { pids: [] })) !== undefined);
+            console.log(JSON.stringify([answered.filter((one) => !one).length, answered.at(-1)]));
+            process.exit(0);
+        """
+        for good, expected in ((30, [3, True]), (2, [108, False])):
+            with self.subTest(good):
+                self.on_an_iphone(hands={'ends after': good})
+                done = subprocess.run([NODE, '--no-warnings', '--input-type=module', '-e', code, SERVER.parent.as_uri()], env=self.env, capture_output=True, encoding='utf-8', timeout=60)
+                self.assertEqual(json.loads(done.stdout or 'null'), expected, done.stderr)
+
+    def test_a_step_at_a_place_reaches_what_the_phone_draws_in_the_app(self):
+        native = screen(('native view', 'plugins.flutter.dev/google_maps_ios', '', '200', '400'), natives='0,100,400,600', called='')
+        self.on_an_iphone(screens=[native])
+        self.drive('tap 120,300', 'swipe up 200,500', 'drag plugins.flutter.dev/google_maps_ios to 100,250')
+        self.assertEqual([call.split(' to ')[0] for call in self.done], ['tap 120,300', 'pull 200,500', 'pull 200,400'])
+        self.assertTrue(self.done[-1].endswith('to 100,250'), self.done)
+
+    def test_what_passes_over_the_app_is_no_window(self):
+        self.on_an_iphone(screens=[screen(*self.home, called=''), screen(*self.home, called='fluttertoast#showToast')], window=(40, 340, 160, 380))
+        self.state['asks'] = 'fluttertoast#showToast'
+        self.save()
+        self.assertIn('iOS showed something small over the app for a moment after `tap Next`, as the picture shows.', self.drive('tap Next'))
+
+    def test_a_file_is_found_in_its_folder_and_opened(self):
+        asks = 'miguelruivo.flutter.plugins.filepicker#any'
+        bar = [{'label': 'Browse', 'frame': [250, 740, 80, 40], 'then': None}]
+        chosen = {'parts': [{'label': 'cv, PDF document', 'name': 'cv, pdf', 'then': 'stays'}, {'label': 'Open', 'frame': [320, 60, 60, 40], 'then': 'closes'}]}
+        title = {'label': 'On My iPhone', 'role': 'AXHeading', 'frame': [100, 60, 200, 30]}
+        own = {'parts': [title, {'label': 'bill, PDF document', 'name': 'bill, pdf', 'then': 'stays'}], 'below': [title, {'label': 'cv, PDF document', 'name': 'cv, pdf', 'then': chosen}]}
+        places = {'parts': [{'label': 'On My iPhone', 'then': own}, {'label': 'Recently Deleted', 'then': 'stays'}, {**bar[0], 'role': 'AXRadioButton', 'value': '1', 'then': 'stays'}]}
+        recents = {'process': 'DocumentManager.Service', 'parts': [{'label': 'No Recents'}, {**bar[0], 'role': 'AXRadioButton', 'value': '0', 'then': places}]}
+        self.on_an_iphone(recents, screens=[screen(*self.home, called=''), screen(*self.home, asked=asks, called=asks), screen(*self.trips, called='')], place=self.with_files())
+        self.state['asks'] = asks
+        self.save()
+        answer = self.drive('tap Next', 'file docs/cv.pdf', 'look')
+        self.assertEqual(answer.splitlines()[:3], ['`cv.pdf` was put on the phone and chosen in its file picker.', 'On the screen now:', '- "Trips"'])
+        self.assertEqual(self.done, ['tap 290,760', 'tap 200,120', 'pull 200,640 to 200,160', 'tap 200,180', 'tap 350,80'])
+
+    def test_without_the_program_the_window_is_told_with_its_picture(self):
+        blind = "which these steps can't reach. Answer it with the simulator's own control (device SIM-7)"
+        self.on_an_iphone(self.LOCATION, hands={'dies': True})
+        self.assertIn(blind, self.drive('tap Next'))
+        shutil.rmtree(self.base / 'flutter-knowledge-ios-hands')
+        self.on_an_iphone(self.LOCATION)
+        (self.fake / 'hands').unlink()
+        self.assertIn(blind, self.drive('tap Next'))
 
 
 class RestTests(unittest.TestCase):
@@ -4128,6 +4593,30 @@ class LaunchTests(RunningAppCase):
         self.assertEqual(self.drive(steps)[0].splitlines()[0], 'The app could not be taken off the phone, so `fresh` has not run:')
         self.assertEqual([call for call in self.runs() if call[0] == 'run'], [])
 
+    def test_only_a_first_start_gives_the_permissions_that_the_app_names(self):
+        keys = ('Microphone', 'PhotoLibrary', 'PhotoLibraryAdd', 'Camera', 'LocationWhenInUse')
+        self.write('ios/Runner/Info.plist', ''.join(f'<key>NS{key}UsageDescription</key><string>For a trial</string>' for key in keys))
+        calls = lambda: [*map(json.loads, (self.fake / 'calls.log').read_text().splitlines())]
+        given = lambda: [call[1:] for call in calls() if call[0] == 'privacy']
+        self.change(**{'grants after': 0.5})
+        there, new, moved, again = self.drive(*(['run -d iPhone ' + name, 'look'] for name in ('Two', 'One', 'Two', 'One')))
+        self.assertEqual(new.splitlines()[0], 'Started the app on iPhone One, a simulator without a window. It is new on this simulator, so iOS was told that it may use the microphone, the photos and the location '
+                                              'and asks for none of it. `fresh` starts it with every question.')
+        for answer in (there, moved, again):
+            self.assertNotIn('It is new on this simulator', answer)
+        self.assertEqual(sorted(given()), sorted(['SIM-1', 'grant', service, 'com.example.app'] for service in ('microphone', 'photos', 'photos-add', 'location')))
+        self.assertEqual([call[0] if call[0] == 'run' else call[3] == 'location' for call in calls() if 'SIM-1' in call and call[0] in ('run', 'privacy')][:5], [False] * 3 + ['run', True])
+        (self.fake / 'calls.log').unlink()
+        fresh, = self.drive(['fresh -d iPhone One', 'look'])
+        self.assertIn('installed anew without its old data.', fresh)
+        self.assertNotIn('iOS was told', fresh)
+        self.assertEqual(given(), [['SIM-1', 'reset', 'all', 'com.example.app']])
+        (self.fake / 'calls.log').unlink()
+        changed = lambda: self.write('ios/Runner/Info.plist', '<key>NSMicrophoneUsageDescription</key><string>For another trial</string>')
+        _, rebuilt = self.drive(['fresh -d iPhone One', 'look'], changed, ['look'])
+        self.assertIn('It had to be built again', rebuilt)
+        self.assertNotIn('iOS was told', rebuilt)
+
     def test_a_fresh_start_after_a_failed_one_spares_the_copy_of_the_user(self):
         self.change(run={'fails': True, 'says': ["lib/main.dart:3:7: Error: Expected ';' after this."]})
         failed, fresh = self.drive(['look'], lambda: self.change(run={}), ['fresh', 'look'])
@@ -4264,6 +4753,11 @@ class LaunchTests(RunningAppCase):
             for _ in range(100):
                 os.kill(int(compiler.read_text()), 0)
                 time.sleep(0.05)
+
+    def test_a_list_of_processes_that_hangs_does_not_hold_up_the_end(self):
+        self.change(run={'takes': 60}, **{'lists after': 60})
+        self.drive(['run'], lambda: time.sleep(1.5))
+        self.assertEqual(self.runs(), [['boot', 'SIM-2'], ['run', 'SIM-2'], ['killed']])
 
     def test_a_start_that_hangs_says_what_holds_it_up(self):
         (self.base / 'sooner.mjs').write_text('''

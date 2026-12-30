@@ -7,7 +7,7 @@ import { overload } from './shell.mjs';
 const PACE = 60;
 const ANSWER_WAIT = 3000;
 const CLOSE_WAIT = 2000;
-const PAGE_LOADS = 4000;
+const PAGE_LOADS = 8000;
 const PAGE_CLOSES = 600;
 const SHOWN_FOR = 10000;
 const WINDOW_WAIT = 5000;
@@ -38,6 +38,8 @@ const CLOSE_PAGE = {
 }`,
 };
 
+const picksFile = (call) => FILES.test(call) && !FOLDERS.test(call);
+
 const isAway = ({ phase }) => Boolean(phase) && phase !== 'resumed';
 
 const channelOf = (call) => call.replace(/\*\d$/, '');
@@ -58,6 +60,7 @@ export class AppFront {
   #rest;
   #notes;
   #phoneScreen;
+  #calls = [];
   screen;
 
   constructor(live, app, rest, notes) {
@@ -69,7 +72,8 @@ export class AppFront {
   }
 
   async start({ phase }) {
-    const isGone = GONE.has(phase) && (await this.#live.phone(this.#app)) && !(this.#app.known.window && (await this.#isCovered()));
+    const phone = GONE.has(phase) && (await this.#live.phone(this.#app));
+    const isGone = phone && !((this.#app.known.window || phone.system === 'iOS') && (await this.#isCovered()));
     const wasAway = this.#app.away || (isGone && (await this.#comeBack()));
     this.#app.away = undefined;
     if (wasAway) this.#notes.push('Another app or the home screen was in front, so this brought the app back.');
@@ -78,11 +82,12 @@ export class AppFront {
   async before(screen) {
     const { known } = this.#app;
     this.screen = screen;
+    this.#calls = known.window ?? screen.asked;
     if (known.window === null && !screen.asks?.length && !isAway(screen)) return undefined;
     let window = await this.#window({ isStart: true });
     for (const start = Date.now(); window && !(window instanceof OpenWindow) && this.#phoneScreen.isSame(window, known.shown, this.screen) && Date.now() - start < CLOSE_WAIT; ) window = await this.#window({ isStart: true });
     const isPage = window && [...(known.window ?? []), ...this.screen.asked].some((call) => PAGE.test(call));
-    if (window && !window.isFree && !(isPage && (await this.#closePage()))) return window;
+    if (window && !window.isFree && !(isPage && (await this.#closePage()))) return Object.assign(window, { isKnown: true });
     const isOpen = () => this.screen.asked.some((call) => known.window?.includes(call));
     for (const start = Date.now(); isOpen() && Date.now() - start < ANSWER_WAIT; ) this.screen = await this.#rest.calm();
     known.window = null;
@@ -90,12 +95,13 @@ export class AppFront {
   }
 
   get asksForFile() {
-    return this.screen.asked.some((call) => FILES.test(call) && !FOLDERS.test(call));
+    return this.screen.asked.some(picksFile);
   }
 
   async after(before, screen, step) {
     this.screen = screen;
     const { asks = [], held, items } = screen;
+    if (asks.length > 0) this.#calls = asks;
     const isSilent = held.length === 0 && this.#rest.calls.size > 0 && JSON.stringify(items) === JSON.stringify(before.items);
     const [opensPage, leaves, passes, checks] = [PAGE, LEAVES, PASSES, CHECKS].map((form) => [...this.#rest.calls].some((call) => form.test(call)));
     if (checks && !held.length && !asks.some((call) => CHECKS.test(call)) && !this.#app.known.checked) {
@@ -106,7 +112,8 @@ export class AppFront {
     const isGone = await this.#isLeaving(leaves ? LEAVES_WITHIN : 0);
     const isLeft = isGone && (leaves || asks.length === 0 || !(await this.#isCovered()));
     const window = !isLeft && (await this.#window({ passes }));
-    if (window instanceof OpenWindow) return window;
+    const isOpen = window instanceof OpenWindow;
+    if (isOpen && !(opensPage && window.id === 'page')) return window;
     if (!isLeft && !window) {
       [...this.#rest.calls].filter((call) => LEAVES.test(call)).forEach((call) => this.#rest.calls.delete(call));
       return undefined;
@@ -132,9 +139,10 @@ export class AppFront {
     for (let count = 0; count < MOST_TRIES; count += 1) {
       await open.shown();
       const id = await phone.cover();
-      if (id === '') return undefined;
-      if (!id || id === open.id) break;
-      open = this.#opened(phone, id);
+      const next = id === '' ? await this.#untilAnswered(phone) : id && id !== open.id && this.#opened(phone, id);
+      if (id === '' && !next) return undefined;
+      if (!next) break;
+      open = next;
     }
     return open;
   }
@@ -144,20 +152,32 @@ export class AppFront {
     const phone = await this.#live.phone(this.#app);
     for (const start = Date.now(); ; await sleep(PACE)) {
       const id = await phone.cover();
-      if (id === '') return undefined;
-      if (id && (id !== window.id || Date.now() - start > CHANGES_WITHIN)) return this.#opened(phone, id);
+      if (id === '') return this.#untilAnswered(phone);
+      if (id && (id !== window.id || Date.now() - start > CHANGES_WITHIN)) return this.#opened(phone, id, window);
       if (Date.now() - start > WINDOW_WAIT) return undefined;
     }
+  }
+
+  async #untilAnswered(phone) {
+    if (phone.system !== 'iOS') return undefined;
+    const isOpen = async () => (await this.#rest.look()).asked.some((call) => this.#calls.includes(call));
+    const isAny = (form) => this.#calls.some((call) => form.test(call));
+    const most = isAny(/permission/i) ? OPENS_WITHIN : isAny(OPENS) ? WINDOW_WAIT : ANSWER_WAIT;
+    for (const start = Date.now(); Date.now() - start < most && (await isOpen()); await sleep(PACE)) {
+      const id = await phone.cover();
+      if (id) return this.#opened(phone, id);
+    }
+    return undefined;
   }
 
   async again(window) {
     const phone = await this.#live.phone(this.#app);
     const id = await phone.cover();
-    return id === '' ? undefined : this.#opened(phone, id ?? window.id);
+    return id === '' ? this.#untilAnswered(phone) : this.#opened(phone, id ?? window.id, window);
   }
 
-  #opened(phone, id) {
-    return new OpenWindow(phone, id, this.screen.width, this.#notes);
+  #opened(phone, id, from) {
+    return Object.assign(new OpenWindow(phone, id, this.screen, this.#notes), { isKnown: from?.id === id && from.isKnown });
   }
 
   async stop() {
@@ -175,7 +195,7 @@ export class AppFront {
 
   async #isCovered() {
     const phone = await this.#live.phone(this.#app);
-    return Boolean(await phone?.cover?.());
+    return Boolean(await phone?.cover());
   }
 
   async about(window) {
@@ -185,7 +205,7 @@ export class AppFront {
     const { id, system } = await this.#live.phone(this.#app);
     Object.assign(this.#app.known, { window: asked, shown: window.cells });
     if (window instanceof OpenWindow) {
-      if (asked.some((call) => [CHECKS, PICKS, FILES, SCANS].some((form) => form.test(call)))) this.#notes.push(...this.#untold(asked));
+      if (asked.some((call) => picksFile(call) || [CHECKS, PICKS, SCANS].some((form) => form.test(call)))) this.#notes.push(...this.#untold(asked));
       return `${system} shows a window over the app${calls && ` for ${calls}`}, where ${WINDOW_STEPS} work like in the app`;
     }
     return `${system} shows a window over the app${calls && ` for ${calls}`}, which these steps can't reach. Answer it with the simulator's own control (device ${id}), then go on here without a pause: the call waits for the app.${this.#untold(asked).map((hint) => ` ${hint}`).join('')}`;
@@ -199,7 +219,7 @@ export class AppFront {
   #stepFor(calls) {
     if (calls.some((call) => CHECKS.test(call))) return ' The step `face ok` or `face no` before such a tap answers it for the phone.';
     if (calls.some((call) => PICKS.test(call))) return ' The step `photo` after such a tap gives the app a picture without this window.';
-    if (calls.some((call) => FILES.test(call))) return ` ${this.#app.known.filed ?? 'The step `file <path>` puts a file of the project on the phone, where this window finds it.'}`;
+    if (calls.some(picksFile)) return ` ${this.#app.known.filed ?? 'The step `file <path>` puts a file of the project on the phone, where this window finds it.'}`;
     if (calls.some((call) => SCANS.test(call))) return ' The step `scan <code>` after such a tap, in the same call, gives the app a code without a camera or this window.';
     const isUntold = !this.#app.known.placed && calls.some((call) => LOCATES.test(call));
     return isUntold ? ' The step `location <latitude>, <longitude>` before such a tap allows it and says where the phone is.' : '';
@@ -215,8 +235,10 @@ export class AppFront {
   }
 
   async #isLeaving(most) {
+    const phone = most > 0 && (await this.#live.phone(this.#app));
     for (const start = Date.now(); ; await sleep(PACE)) {
       const screen = await this.#rest.look();
+      if (phone?.system === 'iOS' && isAway(screen) && (await phone.cover())) return false;
       if (GONE.has(screen.phase) || this.#app.away) return true;
       if (!screen.phase || Date.now() - start >= (isAway(screen) ? most : Math.min(most, STAYS_AFTER))) return false;
     }
@@ -266,7 +288,7 @@ export class AppFront {
     for (const start = Date.now(); ; await sleep(PACE)) {
       const { asks = [] } = this.screen;
       const isEarly = isStart || (asks.length > 0 && Date.now() - start < COVERS_WITHIN);
-      const window = await this.#phoneScreen.window(this.screen, { isBrief: passes, isEarly });
+      const window = await this.#phoneScreen.window(this.screen, { isBrief: passes, isEarly, isStart });
       if (window?.id) return this.#opened(await this.#live.phone(this.#app), window.id);
       if (window && ((!window.isSmall && !window.hasFocus) || isAway(this.screen))) return window;
       passing = window ? { ...window, isFree: true } : passing;

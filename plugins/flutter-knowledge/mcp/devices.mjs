@@ -14,6 +14,18 @@ const OWNER = '.com.apple.mobile_container_manager.metadata.plist';
 const OPEN_LIMIT = 180000;
 const STAYS_OPEN = 30 * 60000;
 const SELF = fileURLToPath(import.meta.url);
+const PERMISSIONS = [
+  ['microphone', /Microphone/, 'the microphone'],
+  ['photos', /PhotoLibrary(?!Add)/, 'the photos'],
+  ['photos-add', /PhotoLibraryAdd/],
+  ['contacts', /Contacts/, 'the contacts'],
+  ['calendar', /Calendars/, 'the calendar'],
+  ['reminders', /Reminders/, 'the reminders'],
+  ['motion', /Motion/, 'the motion'],
+  ['media-library', /AppleMusic/, 'the music'],
+  ['siri', /Siri/, 'Siri'],
+  ['location', /Location/, 'the location'],
+];
 
 function output(command, args, options) {
   return new Promise((done) => {
@@ -21,10 +33,18 @@ function output(command, args, options) {
   });
 }
 
+function succeeds(command, args) {
+  return new Promise((done) => {
+    execFile(command, args, { timeout: 20000 }, (error) => done(!error));
+  });
+}
+
 function bundleIds(root) {
   const project = readText(root, 'ios/Runner.xcodeproj/project.pbxproj');
   return new Set([...project.matchAll(/PRODUCT_BUNDLE_IDENTIFIER = "?([\w.-]+)"?;/g)].map(([, id]) => id));
 }
+
+const appIds = (root) => [...bundleIds(root)].filter((name) => !/Tests$/.test(name));
 
 function namesAll(root, ids) {
   const isOpen = /PRODUCT_BUNDLE_IDENTIFIER = "?[^;]*\$/.test(readText(root, 'ios/Runner.xcodeproj/project.pbxproj'));
@@ -207,11 +227,27 @@ export async function openDevice(root, { id, open, platform }) {
   if (boot) writeRecord(id, { boot }, 'opened');
 }
 
+function permissionsOf(root) {
+  const texts = [...readText(root, 'ios/Runner/Info.plist').matchAll(/<key>NS(\w+)UsageDescription<\/key>/g)].map(([, name]) => name);
+  return PERMISSIONS.filter(([, form]) => texts.some((name) => form.test(name)));
+}
+
+export async function allowAhead(root, id, isOpen) {
+  const wanted = permissionsOf(root).filter(([service]) => (service === 'location') === isOpen);
+  const apps = appIds(root);
+  const given = await Promise.all(wanted.map(async ([service, , name]) => {
+    const told = await Promise.all(apps.map((app) => succeeds('xcrun', ['simctl', 'privacy', id, 'grant', service, app])));
+    return told.some(Boolean) && name;
+  }));
+  return given.filter(Boolean);
+}
+
 export async function removeApp(root, { id, platform }, args, build) {
   if (platform === 'android' && build?.id && /Success/.test(await clearApp(root, id, build.id).catch(() => ''))) return undefined;
   const app = platform === 'ios' && build?.app;
   const bundle = app && (await output('plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', join(app, 'Info.plist')])).trim();
   const flavor = args.join(' ').match(/--flavor[= ](\S+)/)?.[1];
+  if (platform === 'ios') await Promise.all((bundle ? [bundle] : appIds(root)).map((name) => succeeds('xcrun', ['simctl', 'privacy', id, 'reset', 'all', name])));
   const uninstall = bundle ? ['xcrun', ['simctl', 'uninstall', id, bundle]] : flutterCall(root, ['install', '--uninstall-only', '--debug', ...(flavor ? ['--flavor', flavor] : []), '-d', id]);
   return new Promise((done, refuse) => {
     execFile(uninstall[0], uninstall[1], { timeout: 120000, ...uninstall[2] }, (error, _, said) => {

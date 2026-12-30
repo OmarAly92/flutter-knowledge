@@ -1,6 +1,7 @@
 import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { IosScreen } from './ios-screen.mjs';
 import { done } from './shell.mjs';
 
 const PLACE = /^.*\/CoreSimulator\/Devices\/([\w-]+)\/.*?\.app(?=\/)/;
@@ -8,6 +9,7 @@ const PLACE = /^.*\/CoreSimulator\/Devices\/([\w-]+)\/.*?\.app(?=\/)/;
 const OPAQUE = 255;
 const OWNER = '.com.apple.mobile_container_manager.metadata.plist';
 const FILES = 'group.com.apple.FileProvider.LocalStorage';
+const all = new Map();
 
 function filesOf(app) {
   const groups = join(app.split('/Containers/')[0], 'Containers/Shared/AppGroup');
@@ -27,19 +29,20 @@ function readBitmap(file) {
   return { width, height, at };
 }
 
-export class Simulator {
+export class Simulator extends IosScreen {
   #folder;
   #bundle;
   system = 'iOS';
 
-  constructor(id, folder) {
-    this.id = id;
+  constructor(id, pid, folder) {
+    super(id, pid);
     this.#folder = folder;
   }
 
-  static at(place) {
-    const [folder, id] = PLACE.exec(place) ?? [];
-    return id && new Simulator(id, folder);
+  static at(file, pid) {
+    const [folder, id] = PLACE.exec(file) ?? [];
+    if (id && !all.has(`${id} ${pid}`)) all.set(`${id} ${pid}`, new Simulator(id, pid, folder));
+    return id && all.get(`${id} ${pid}`);
   }
 
   async front() {

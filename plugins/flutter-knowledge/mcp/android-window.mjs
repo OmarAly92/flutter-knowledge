@@ -5,7 +5,7 @@ const NAMED = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
 const FIELD = /EditText$/;
 const TOGGLE = /(Switch|CheckBox|RadioButton|ToggleButton)$/;
 const TOGGLES = { Switch: 'switch', ToggleButton: 'switch', CheckBox: 'checkbox', RadioButton: 'radio' };
-const ROLE = /:id\/(?:permission_(allow|deny)|aerr_(wait))/;
+const ROLE = /:id\/(?:permission_(allow(?!_selected)|deny)|aerr_(wait))/;
 const PLACE = /^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$/;
 
 function plain(text = '') {
@@ -72,5 +72,5 @@ export function windowOf(xml, width) {
   };
   visit(tree, false);
   items.filter(({ kind }) => kind === 'field').forEach((field, order) => Object.assign(field, { order }));
-  return { items, scale, area };
+  return { items, scale, area, grants: items.find(({ role }) => role === 'allow'), refuses: items.find(({ role }) => role === 'deny') };
 }

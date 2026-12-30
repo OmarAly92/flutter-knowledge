@@ -22,7 +22,7 @@ SUITES = {
         'compare', 'design_cache', 'verification_runner', 'stage_usage',
         'golden_handoff', 'html_to_theme', 'layout_tree', 'benchmark_grade', 'core_references',
         'stop_hook', 'generated_guard', 'package_guard', 'running_app', 'weak_tests',
-        'plugin_feedback', 'project_folder', 'web_pages',
+        'plugin_feedback', 'project_folder', 'web_pages', 'ios_windows',
     )
 }
 SUITES['calibration'] = SKILLS + 'visual-verification/tests/test_calibration.py'
@@ -124,12 +124,16 @@ def select(paths):
                 selected.update(HOOKS_AND_SERVER)
             if name == 'app-web.mjs':
                 selected.add('web_pages')
+            if name == 'ios-window.mjs':
+                selected.add('ios_windows')
         elif path in {'benchmark/skill_selection.py', 'benchmark/selection_cases.json'}:
             selected.add('skill_selection')
         elif path.startswith('tests/fixtures/layout-tree/'):
             selected.add('layout_tree')
         elif path.startswith('tests/fixtures/web-pages/'):
             selected.add('web_pages')
+        elif path.startswith('tests/fixtures/ios-windows/'):
+            selected.add('ios_windows')
         elif path.startswith('tests/fixtures/html-to-theme/'):
             selected.add('html_to_theme')
         elif path.startswith(SKILLS):

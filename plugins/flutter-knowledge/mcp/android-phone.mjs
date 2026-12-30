@@ -187,7 +187,7 @@ export class AndroidPhone {
   async place(file) {
     const there = `${DOWNLOADS}/${basename(file)}`;
     await done(this.#adb, ['-s', this.id, 'push', file, there]);
-    await this.#shell(`content call --uri content://media --method scan_file --arg ${inShell(there)} || am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d ${inShell(`file://${there}`)}`);
+    await this.#shell(`touch ${inShell(there)}; content call --uri content://media --method scan_file --arg ${inShell(there)} || am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d ${inShell(`file://${there}`)}`);
     return '`Downloads`';
   }
 
@@ -202,7 +202,7 @@ export class AndroidPhone {
     return null;
   }
 
-  async window(width) {
+  async window({ width } = {}) {
     const xml = await done(this.#adb, ['-s', this.id, 'exec-out', 'uiautomator', 'dump', '/dev/tty']);
     return windowOf(xml, width);
   }
