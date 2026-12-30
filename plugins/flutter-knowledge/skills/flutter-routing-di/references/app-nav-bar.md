@@ -243,7 +243,7 @@ class AppNavBarItem extends StatelessWidget {
 }
 ```
 
-Mirror the project's real core widget paths, constructor names and token names; the shapes above are fixed, the paths are examples.
+Mirror the project's real core widget paths, constructor names and token names; the shapes above are fixed, the paths are examples. In a project without `AppInkWell` or `AppSvgImage`, `InkWell` in a `Material(type: MaterialType.transparency)` and `SvgPicture.asset` take their place: a [missing wrapper](../../flutter-screen-ui/SKILL.md) is neither added nor a gap in core.
 
 ## Wiring
 

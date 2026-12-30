@@ -324,7 +324,7 @@ def grade(run_dir, fixture_dir, task):
             if re.search(r'\bfinal\s+\w', m.group(1)):
                 v['data_in_success_state'] += 1
     for r, t in states.items():
-        if not re.search(r"^\s*part of ", t, re.M):
+        if not re.search(r"^\s*part of ", full.get(r, t), re.M):
             v['state_not_part_of_cubit'] += 1
     for r, t in cubits.items():
         v['try_catch_in_cubit'] += count(r'\}\s*(?:on\s+\w+\s*)?catch\s*\(|\}\s*on\s+\w+\s*\{', t)  # try/finally alone is fine
@@ -879,7 +879,8 @@ def skin_checks(v, task, new, touched, full, code, dart, ui):
         for i, line in enumerate(lines):
             if line in added and re.match(r'\s*[\w<>?, ]+\s+get\s+\w+', line) and '@override' not in line:
                 prev = next((lines[j].strip() for j in range(i - 1, -1, -1) if lines[j].strip()), '')
-                if not prev.startswith('///'):
+                slot = re.match(r'\s*[\w<>?, ]+\s+get\s+(\w+)', line)[1]
+                if not prev.startswith('///') and f'`{slot}`' not in touched.get('assets/skins/README.md', ''):
                     v['skin_slot_without_doc'] += 1
                 if re.match(r'\s*(?:double|int|num|bool|String|List<|Map<|BoxShadow|EdgeInsets|BorderRadius)', line):
                     v['skin_slot_not_color'] += 1

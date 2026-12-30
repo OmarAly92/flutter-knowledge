@@ -80,10 +80,10 @@ class BenchmarkPackageTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             return json.loads((out / 'grades.json').read_text())[f'branch-forced-{task}-r1']
 
-    def grade_files(self, task, files):
+    def grade_files(self, task, files, before=None):
         with tempfile.TemporaryDirectory() as directory:
             out = Path(directory)
-            fixture = out / 'fixture-app'
+            fixture = out / f"fixture-{'skin' if task == 's2' else 'app'}"
             run = out / 'runs' / f'branch-forced-{task}-r1'
             for root in (fixture, run):
                 translations = root / 'assets/translations'
@@ -92,8 +92,8 @@ class BenchmarkPackageTests(unittest.TestCase):
                     (translations / f'{locale}.json').write_text('{}')
                 (root / 'pubspec.yaml').write_text('name: app\n')
             (run / 'SKILLS_READ.txt').write_text('flutter-knowledge/SKILL.md\n')
-            for rel, source in files.items():
-                path = run / rel
+            for rel, source, root in [*((*item, fixture) for item in (before or {}).items()), *((*item, run) for item in files.items())]:
+                path = root / rel
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(source)
             result = subprocess.run([sys.executable, str(ROOT / 'benchmark/grade.py'), str(out)],
@@ -187,6 +187,19 @@ class BenchmarkPackageTests(unittest.TestCase):
         for body, hits in (('{}', None), ('{\n}', None), ('{\n  final List<NoteModel> notes;\n}', 1)):
             source = f"part of 'notes_cubit.dart';\n\nfinal class GetNotesSuccessState extends NotesState {body}\n\n{failure}"
             self.assertEqual(self.grade_files('u1', {path: source}).get('data_in_success_state'), hits, body)
+
+    def test_a_state_added_to_an_existing_file_is_still_a_part_of_its_cubit(self):
+        path = 'lib/feature/trips/presentation/trips_screen/logic/trips_state.dart'
+        added = '\nfinal class RemoveTripLoadingState extends TripsState {\n  const RemoveTripLoadingState();\n}\n'
+        for first, hits in (("part of 'trips_cubit.dart';\n\nsealed class TripsState {}\n", None), ('sealed class TripsState {}\n', 1)):
+            self.assertEqual(self.grade_files('u1', {path: first + added}, {path: first}).get('state_not_part_of_cubit'), hits, first)
+
+    def test_a_slot_is_explained_beside_it_or_in_the_readme_of_the_skins(self):
+        skin, readme = 'lib/core/theme/skin/app_skin.dart', 'assets/skins/README.md'
+        before = {skin: 'abstract class AppSkin {\n  Color get accent;\n}\n', readme: '`accent`\n'}
+        for note, listed, hits in (('', '`accent`, `premium`\n', None), ('  /// Labels of premium trips.\n', '`accent`\n', None), ('', '`accent`\n', 1)):
+            after = {skin: f'abstract class AppSkin {{\n  Color get accent;\n{note}  Color get premium;\n}}\n', readme: listed}
+            self.assertEqual(self.grade_files('s2', after, before).get('skin_slot_without_doc'), hits, (note, listed))
 
     def test_a_failed_fetch_in_a_snackbar_is_counted(self):
         path = 'lib/feature/notes/presentation/notes_screen/ui/notes_screen.dart'

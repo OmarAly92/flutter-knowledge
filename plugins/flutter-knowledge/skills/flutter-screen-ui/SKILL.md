@@ -109,7 +109,7 @@ When the task gives a design but no API, endpoint or data contract for a screen,
 - `AppText(...)` instead of `Text(...)`
 - `AppScaffold(...)` instead of `Scaffold(...)` for screen scaffolds
 - `GlobalAppbar(...)` instead of `AppBar(...)` — has `.main` / `.sub` named constructors
-- `VerticalSpace(n)` / `HorizontalSpace(n)` instead of `SizedBox(height:/width:)` for spacing; sliver variants `SliverVerticalSpace` / `SliverHorizontalSpace`. Prefer spacing widgets over `Padding` wrappers between `Column`/`Row` children.
+- `VerticalSpace(n)` / `HorizontalSpace(n)` instead of `SizedBox(height:/width:)` for spacing; sliver variants `SliverVerticalSpace` / `SliverHorizontalSpace`. A place that stays empty is `const SizedBox.shrink()`. Prefer spacing widgets over `Padding` wrappers between `Column`/`Row` children.
 - `PrimaryButton(...)` (with `.expand`) and `SecondaryButton(...)` for buttons; `AppTextField(...)` for inputs
 - `AppLoader(...)` for loading states; `AppErrorWidget(...)` for failure states. Then see [each of them](../flutter-knowledge/references/dart-mcp.md#the-states-of-a-screen) in the running app
 - `AppNetworkImage(...)`, `AppSvgImage(...)`, `AppAssetsImage(...)` for images
