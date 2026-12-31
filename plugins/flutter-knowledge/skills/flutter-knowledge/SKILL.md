@@ -5,7 +5,7 @@ description: Use for Flutter/Dart tasks to select the relevant conventions and w
 
 # Flutter knowledge
 
-Map of the Flutter conventions: the rules that always apply, the tools, and the skill to invoke before writing each kind of code. The detailed conventions live in those skills, so load the skill instead of writing that code from memory.
+Map of the Flutter conventions: the rules that always apply, the tools, and the skill to invoke before writing each kind of code, instead of writing it from memory.
 
 **The code is fixed.** These conventions are the source of truth for architecture, names, placement and style. Existing codebases may be old and inconsistent: where legacy code contradicts these skills, follow the skills and don't copy the legacy pattern.
 
@@ -21,7 +21,7 @@ For "the login UI changed; update it", [natural-language design updates](referen
 
 ## Tools first
 
-The `flutter` MCP tools see what no file shows: the running app, its requests, the code inside packages. One call answers what would otherwise take several searches, a guess or a question to the user.
+The `flutter` MCP tools see what no file shows: the running app, its requests, the code inside packages. One call answers what would otherwise take several searches or a question to the user.
 
 | When you need | Tool | How |
 | --- | --- | --- |
@@ -29,10 +29,11 @@ The `flutter` MCP tools see what no file shows: the running app, its requests, t
 | What is wrong on the screen | `get_runtime_errors` | Names the file and line; `details` adds the constraints |
 | What the server really answered, or why a request failed | `http_requests` | `find` part of the path for the bodies; `send` asks for a path no screen loads yet |
 | The code behind something on the screen | `widget_inspector` | `find` its text |
-| To use the app: repeat a bug, try a change, walk a flow | `drive_app` | All steps in one call. It starts the app when it isn't running, loads and analyzes your changes, waits by itself and answers for the phone: `photo`, `location 30.04, 31.23`, `face ok`, `push {…}` |
+| To use the app: repeat a bug, try a change, walk a flow | `drive_app` | All steps in one call. It starts the app, loads and analyzes your changes, waits by itself and answers for the phone: `photo`, `face ok`, `push {…}` |
 | A screen loading, empty, failed and offline | `drive_app` | `states /trips: tap Trips`. Its replies are made up, only to see how the UI looks: never take them for what the server sends |
 | A screen on a small phone, with large text, in the other languages | `drive_app` | `fit` |
 | A screen against its design | `drive_app` | `match design/reference/trips.png` |
+| Whether the tests pass, and what changed in a golden picture | `run_tests` | What your changes can touch, in seconds; `all` once at the end |
 | The project's own code | grep | |
 | To say what this plugin itself got wrong, lacks or could do better | `plugin_feedback` | A ticket the moment you notice it, then go on |
 
@@ -40,7 +41,7 @@ What has saved the most so far:
 
 - Each call is a round trip: finish the code of the whole flow, then [walk all of it in one call](references/dart-mcp.md#walk-a-finished-flow-in-one-call). After a fix, go back only to the screens it changed.
 - `drive_app` has already loaded and analyzed your changes: a reload, restart or analysis of your own adds nothing. A simulator control costs a picture and a guess for each touch, so keep it for what the answer says no step reaches.
-- Repeat a reported bug before you fix it, and take the same steps after.
+- Repeat a reported bug before you fix it, and again after.
 - You run the app yourself, without waiting for the user. With none open, send `drive_app` the single step `run` beside your first reads: it opens while you work.
 
 What was in the app before you is the user's: to try a button that deletes or changes that, `Clear all` included, answer its request yourself first (`fake DELETE /: {}` before the tap holds back every delete). [Dart MCP tools](references/dart-mcp.md) has what the tools cannot see and what to do without them. Where other installed Flutter skill plugins differ, these conventions win.
@@ -81,7 +82,7 @@ This is what counts, whichever way you went:
 - **The project holds**: after your last edit, format, analysis, these conventions and every test the change can reach pass. One command checks them and lists what only you can judge: `python3 ../flutter-review/scripts/review.py --project <project>` (a path from this skill's folder). It is the slowest step, so give it the longest time limit your shell tool has, send it with the walk you expect to be the last, and leave `flutter analyze` and the tests to it. When the helper cannot finish, `flutter-review` says how to go on.
 - **The plugin learns from it**: what its skills, tools or checks got wrong or lacked is in [a ticket](references/project-folder.md#feedback-on-the-plugin), one command without the tool, not only in your answer.
 
-While you work, `dart format <file> …` leaves the files you didn't touch alone, and `flutter test --reporter failures-only <file> …` prints only what failed. Project requirements that ask for more come first. A release build, an install on the user's own phone and anything that leaves this computer need the user's word.
+While you work, `dart format <file> …` leaves the files you didn't touch alone, and `run_tests` runs the tests that your changes can touch. Project requirements that ask for more come first. A release build, an install on the user's own phone and anything that leaves this computer need the user's word.
 
 ## Skill map — invoke before writing
 
@@ -107,7 +108,7 @@ Invoke the skill on the right (via the Skill tool, or `/<skill-name>`) before yo
 | A flow of two or more screens: before the code, to write down the cases its design leaves out, and when it is built or changed, to tell its stories | `flutter-testing` |
 | Widget previews (`@Preview`, the Flutter Widget Previewer) — only when the user asks | `flutter-screen-ui`, then its [widget previews](../flutter-screen-ui/references/widget-previews.md) |
 | An animation (duration, curve, spring, stagger, page transition); a design's values matched to tokens, and whether one becomes a new one; a skin, the skin picker, or `ThemeData`; an audit for hardcoded values; or any file under `lib/core/theme/` | `flutter-app-theme` |
-| A new or existing screen/component built or updated to match an HTML prototype or Figma frame, including casual UI-update requests | `html-to-widget` / `figma-to-widget` for the resolved source |
+| A new or existing screen/component built or updated to match an HTML prototype, a `.dc.html` board or a Figma frame, including casual UI-update requests | `html-to-widget` / `figma-to-widget` for the resolved source |
 | Apply the whole HTML design to the app theme and import original assets/fonts, with core readiness handled when needed | `set-theme-from-html` + `flutter-app-theme`; later screen work uses `html-to-widget` |
 | Whole-app design planning or source extraction for foundations | `html-to-widget` / `figma-to-widget`; follow the planning/foundations route in task workflows |
 

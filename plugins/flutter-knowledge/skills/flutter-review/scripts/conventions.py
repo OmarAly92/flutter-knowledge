@@ -1,5 +1,6 @@
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 
 from checks import finding
@@ -62,11 +63,17 @@ def feature_placement(parts, relative, code):
 
 NEW_CODE_RULES = frozenset({
     'widget_method', 'builder_filter', 'text_input_action', 'screenutil_import', 'static_constructor', 'untyped_locator',
-    'fetch_failure_snackbar', 'joined_text', 'stale_const', 'typed_digits', 'material_ui_texts',
+    'fetch_failure_snackbar', 'joined_text', 'stale_const', 'typed_digits', 'material_ui_texts', 'raw_navigator', 'widget_per_file',
 })
 SDK_DELEGATES = re.compile(r'\blocalizationsDelegates\s*:\s*(?:context\s*\.\s*localizationDelegates\b|\w+\s*\.\s*localizationsDelegates\b|\[)')
 STATE_BUILDER = re.compile(r'\bBloc(?:Builder|Consumer|Selector)\s*<[^;{}]*?>\s*\(')
+UNSEEN_STRING = re.compile(r'''(?:[=!]=\s*|\w\[)(['"])(?:(?!\1).)*\1|(['"])(?:(?!\2).)*\2(?=\s*(?:\.\s*tr\b|[=!]=))''')
 CONSTANT = re.compile(r'\bconst\s+(?:<\w+>\s*)?(?:[A-Z][\w.]*\s*\(|\[)')
+WIDGET_FUNCTION = re.compile(
+    r'^[ \t]*(?:static[ \t]+)?(?:Widget|PreferredSizeWidget|List<Widget>)\??[ \t]+'
+    r'(?:get[ \t]+(_\w+)|(_\w+)[ \t]*(?:<[^>(]*>)?\(|(\w+)[ \t]*(?:<[^>(]*>)?\((?:[^()]|\([^()]*\))*\)\s*(?:=>|\{))', re.MULTILINE)
+WIDGET_CLASS = re.compile(r'^class\s+(\w+)(?:<[^{]*?>)?\s+extends\s+(?:StatelessWidget|StatefulWidget|ConsumerWidget|ConsumerStatefulWidget|HookWidget)\b', re.MULTILINE)
+NAVIGATOR = re.compile(r'(?<![\w.])Navigator\s*\.\s*(?:of\s*\((?:[^()]|\([^()]*\))*\)\s*\.\s*)?(\w+)\s*(?:<[^>(]*>)?\(')
 STATE_TEST = r'\w+\s+(?:is|case)\s+\w+\s*(?:\([^()]*\))?'
 
 
@@ -138,7 +145,7 @@ def class_file(project, path, text, name):
 
 def without_callbacks(code):
     kept, cursor = '', 0
-    for match in re.finditer(r'\bon[A-Z]\w*\s*:', code):
+    for match in re.finditer(r'\b(?:on[A-Z]\w*|listener|listenWhen|buildWhen|create)\s*:|\bTextEditingController\s*\((?=\s*text\s*:)', code):
         if match.start() >= cursor:
             kept += code[cursor:match.start()]
             cursor = match.end() + len(branch(code, match.end()))
@@ -171,6 +178,17 @@ def stale_constants(project, relative, text, code):
                         yield child.start(), child[1], data
 
 
+def has_words(literal):
+    kept, cursor = '', 0
+    while literal.interpolated and (value := re.compile(r'(?<!\\)\$(?:\{|\w+)').search(literal.text, cursor)):
+        kept += literal.text[cursor:value.start()] + ' '
+        cursor = expression_end(literal.text, value.end()) + 1 if value[0] == '${' else value.end()
+        if value[0] == '${':
+            inside = UNSEEN_STRING.sub('', literal.text[value.end():cursor - 1])
+            kept += ' '.join(re.sub(r'\$(?:\{[^}]*\}|\w+)', '', found[1]) for found in re.findall(r'''(['"])((?:(?!\1).)*)\1''', inside))
+    return bool(re.search(r'[^\W\d_]', re.sub(r'\\[nrtu]', ' ', kept + literal.text[cursor:])))
+
+
 def joins_values(literal):
     kept, cursor = '', 0
     while literal.interpolated and (value := re.compile(r'(?<!\\)\$(?:\{|\w+)').search(literal.text, cursor)):
@@ -179,14 +197,35 @@ def joins_values(literal):
     return cursor > 0 and bool(re.search(r'[·•→←–—]| - ', kept + literal.text[cursor:]))
 
 
+@lru_cache(maxsize=None)
+def navigation_methods(project):
+    for path in sorted((project / 'lib/core').rglob('*.dart')):
+        code = read_source(path)
+        match = re.search(r'\bextension\s+\w*Navigation\w*\s+on\s+BuildContext\s*\{', code)
+        if match:
+            body = code[match.end():closing(code, match.end() - 1)]
+            return frozenset(re.findall(r'^  (?:[\w<>?, ]+\s)?(\w+)\s*(?:<[^>(]*>)?\(', body, re.MULTILINE))
+    return frozenset()
+
+
 def hard_rule_findings(relative, code, strings):
     hits = []
 
     def add(rule, message, start):
         hits.append(finding(rule, 'review', message, relative, code.count('\n', 0, start) + 1))
 
-    for match in re.finditer(r'^[ \t]*(?:static[ \t]+)?(?:Widget|PreferredSizeWidget|List<Widget>)\??[ \t]+(?:get[ \t]+(_\w+)|(_\w+)[ \t]*(?:<[^>(]*>)?\()', code, re.MULTILINE):
-        add('widget_method', f'Extract {match[1] or match[2]} into a StatelessWidget class in its own file instead of a method or getter that returns a widget.', match.start())
+    is_shown = relative.startswith(('lib/feature/', 'lib/core/widgets/'))
+    for match in WIDGET_FUNCTION.finditer(code):
+        if match[3] and (not is_shown or match[3] == 'build' or re.search(r'@override\s*$', code[:match.start()])):
+            continue
+        add('widget_method', f'Extract {match[1] or match[2] or match[3]} into a StatelessWidget class in its own file instead of a method or getter that returns a widget.', match.start())
+    if is_shown and not relative.endswith('/space_widgets.dart'):
+        classes = list(WIDGET_CLASS.finditer(code))
+        own = Path(relative).stem.replace('_', '')
+        first = next((match for match in classes if match[1].lower() == own), classes[0] if classes else None)
+        for match in classes:
+            if match is not first:
+                add('widget_per_file', f'Give {match[1]} a file of its own: one widget class per file.', match.start())
     for start, name in static_only_constructors(code):
         add('static_constructor', f'{name} has only static members: declare it as sealed class {name} without a private constructor.', start)
     for match in re.finditer(r'(?<![\w.])sl\s*\(\s*\)', code):
@@ -222,6 +261,10 @@ def linked_findings(project, relative, text):
     hits = [finding('stale_const', 'review', f'{name} shows {data}, and Flutter does not rebuild a child that is the same const widget as before, so the old data stays. '
                     'Write it without const here, or give it its own BlocBuilder.', relative, code.count('\n', 0, start) + 1)
             for start, name, data in stale_constants(project, relative, text, code)]
+    if relative.startswith('lib/feature/'):
+        methods = navigation_methods(project)
+        hits.extend(finding('raw_navigator', 'review', f'Navigate with context.{match[1]}(…), from the Navigation extension of the project, instead of Navigator.', relative, code.count('\n', 0, match.start()) + 1)
+                    for match in NAVIGATOR.finditer(code) if match[1] in methods and 'rootNavigator' not in match[0])
     if (project / 'assets/translations/ar.json').is_file():
         hits.extend(finding('typed_digits', 'review', 'digitsOnly drops the ٠١٢ of an Arabic keyboard: put the formatter that turns them into 0-9 before it.',
                             relative, code.count('\n', 0, match.start()) + 1)
@@ -283,8 +326,10 @@ def text_findings(relative, text, role_layout=False):
             hits.append(finding('screen_body', 'review', 'Confirm a separate content-only ScreenBody; aliases or helper composition require manual inspection.', relative))
     if re.search(r'\b(?:TextEditingController|ScrollController|AnimationController|TabController)\s*\(', code):
         hits.append(finding('controller_lifecycle', 'review', 'Confirm controller ownership, prefill and cleanup; controllers must not be recreated in build.', relative))
+    outer = 0
     for literal in strings:
-        if not literal.text.strip():
+        is_inside, outer = literal.start < outer, max(outer, literal.end)
+        if is_inside or not has_words(literal) or re.match(r'\s*\.\s*(?:tr|plural)\b', code[literal.end:literal.end + 40]):
             continue
         prefix = code[max(0, literal.start - 160):literal.start]
         if re.search(r'\b(?:AppText|Text)\s*\(\s*$', prefix) or re.search(r'\b(?:text|labelText|hintText|tooltip|semanticLabel)\s*:\s*$', prefix):

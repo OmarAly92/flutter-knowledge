@@ -3,15 +3,21 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { openFindings } from './analysis.mjs';
+import { hashOf } from './app-build.mjs';
 import { logRules } from './feedback.mjs';
 import { WINDOWS, configFile, dartCommand, packageConfig, pathInside, readRecord, writeRecord } from './project.mjs';
+import { TestFiles } from './test-files.mjs';
+import { NOT_COMPILED } from './test-report.mjs';
 
 const CONVENTIONS = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'flutter-review', 'scripts', 'new_findings.py');
 const GENERATED = ['.g.dart', '.freezed.dart', '.mocks.dart', '.gr.dart', '.gen.dart'];
 const DESIGN_LIBRARY = /package:(?:material_ui\/material_ui|cupertino_ui\/cupertino_ui)\.dart instead/;
 const DESIGN_PACKAGE = /^ {2}(?:material_ui|cupertino_ui):/m;
 const MAX_LINES = 12;
+const MANY_CALLERS = 60;
 const TIME_LIMIT = 100000;
+const OPEN_SHARE = 0.5;
 const WORTH_WAITING = 2000;
 const STILL_RUNNING = 'The analysis of the changed files is still running. It comes with the next answer or the final review, so it needs none of your own.';
 
@@ -30,8 +36,18 @@ export function run(command, args, cwd, { timeout, signal } = {}) {
   }).catch(({ code }) => ({ failed: true, status: code, stdout: '', stderr: '' }));
 }
 
-export async function analysisFindings(root, files, options) {
+export async function analysisFindings(root, files, { withCallers = false, timeout = TIME_LIMIT, ...options } = {}) {
   if (!packageConfig(root)) return null;
+  const until = Date.now() + timeout;
+  const callers = withCallers ? new TestFiles(root).callers(files) : [];
+  const open = await openFindings(root, { ...options, timeout: timeout * OPEN_SHARE });
+  const isWhole = open !== null || callers.length > MANY_CALLERS;
+  const all = open ?? (await analyzed(root, isWhole ? ['.'] : [...files, ...callers], { ...options, timeout: Math.max(1, until - Date.now()) }));
+  const told = all?.map((finding) => ({ ...finding, isCaller: callers.includes(finding.path) }));
+  return told && told.filter(({ path, severity, isCaller }) => (isCaller ? severity === 'error' : !isWhole || files.includes(path)));
+}
+
+async function analyzed(root, files, options) {
   const { failed, stdout, stderr } = await run(dartCommand(root), ['analyze', '--format=machine', ...files], root, options);
   if (failed) return null;
   return `${stdout}\n${stderr}`.split('\n').flatMap((line) => {
@@ -85,14 +101,20 @@ export class SourceCheck {
   #root;
   #current;
   #told = {};
+  #seen = new Map();
 
   constructor(root) {
     this.#root = root;
   }
 
+  startNew(changed) {
+    this.start(changed.filter((file) => this.#seen.get(file) !== hashOf(join(this.#root, file))));
+  }
+
   start(changed) {
     const files = [...new Set([...(this.#current?.files ?? []), ...changed])].filter((file) => file.startsWith('lib/') && isAuthored(file) && existsSync(join(this.#root, file)));
-    if (files.length === 0) return;
+    if (files.length === 0 || (changed.length === 0 && this.#current)) return;
+    for (const file of files) this.#seen.set(file, hashOf(join(this.#root, file)));
     this.close();
     const stop = new AbortController();
     const checks = [analysisFindings, conventionFindings, untouchedLines];
@@ -113,7 +135,7 @@ export class SourceCheck {
     const { files, work, due } = this.#current;
     const isSoon = waits && due - Date.now() < WORTH_WAITING;
     const done = await Promise.race([work, sleep(isSoon ? WORTH_WAITING : 0, undefined, { ref: false })]);
-    if (!done) return waits ? STILL_RUNNING : '';
+    if (!done) return waits && !said.startsWith(NOT_COMPILED) ? STILL_RUNNING : '';
     this.#current = undefined;
     const [analysis, conventions, untouched] = done;
     const names = [analysis && 'Analysis', conventions && 'conventions'].filter(Boolean).join(' and ');
@@ -127,7 +149,7 @@ export class SourceCheck {
     const isOlder = (finding) => finding.severity === 'info' && untouched(finding);
     const older = fresh.filter(isOlder);
     const lines = fresh
-      .filter((finding) => !isOlder(finding) && !said.includes(`(${finding.path}:${finding.line}:${finding.column})`))
+      .filter((finding) => !isOlder(finding) && !said.includes(`${finding.path}:${finding.line}:${finding.column}`))
       .map(({ path, line, severity, rule, message }) => `- ${path}:${line} ${severity === 'error' ? 'error' : rule}: ${message}`);
     const elsewhere = older.length > 0 ? `On lines this change did not touch: ${amounts(older)}.` : '';
     if (lines.length > 0) {
@@ -135,7 +157,7 @@ export class SourceCheck {
       return [`${title}. Fix what your change caused, since the final review stops at it, and only name what is older:`, ...lines.slice(0, MAX_LINES), ...more, elsewhere].filter(Boolean).join('\n');
     }
     const left = found.filter((finding) => !isOlder(finding)).length;
-    if (left === 0) return `${title}: nothing to fix. ${elsewhere}`.trim();
+    if (left === 0) return said.startsWith(NOT_COMPILED) ? '' : `${title}: nothing to fix. ${elsewhere}`.trim();
     return fresh.length > older.length ? '' : `${title}: ${left} of the findings named before ${left === 1 ? 'is' : 'are'} still there.`;
   }
 }

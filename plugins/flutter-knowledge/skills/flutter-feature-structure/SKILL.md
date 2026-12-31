@@ -71,6 +71,15 @@ When the app has two or more **account roles that each get their own interface a
 
 **A subfolder exists only once it holds two or more files** — a lone helper or service sits loose in its parent (`helpers/app_assets.dart`, not `helpers/assets/app_assets.dart`). `test/core/` mirrors the same layout. A new shared file goes in the folder for what it is; do not recreate `config/`, `utils/` or `app_themes/`.
 
+## Move or rename
+
+```sh
+node "<skill-directory>/../../mcp/move.mjs" lib/feature/trips/presentation/trips_screen/ui/widgets/trip_card.dart lib/feature/trips/presentation/widget/trip_card.dart
+node "<skill-directory>/../../mcp/move.mjs" --name TripCard TripTile
+```
+
+Dart's own analyzer works out the edits, so every import in the project follows, also in the tests, and the answer names the errors that are new. It takes whole folders and several `<from> <to>` pairs in one call. Resolve `<skill-directory>` from the path of this `SKILL.md`. A move with `mv` and a script that rewrites the imports takes several calls and misses relative ones.
+
 ## Mirror an existing equivalent file
 
 Before writing each file, read the equivalent file from an existing feature in the current codebase and mirror its style and import order. Do not invent a different shape:

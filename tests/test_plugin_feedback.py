@@ -173,6 +173,15 @@ class TicketTests(FeedbackCase):
         self.assertEqual((page.count('- **Also noted as:** '), page.count('\n### ')), (2, 6))
         self.assertIn(': Trying again behind a confirm sheet sends nothing\n\n- **Where:** flutter-testing stories, bad day\n', page)
 
+    def test_a_call_that_was_turned_down_is_counted_by_its_reason(self):
+        after = ' The 3 steps after it did not run.'
+        said = [f'Step 1, `submit`: no field has the focus.{after}', 'Step 4, `submit`: no field has the focus.',
+                *(f'Step {number}, `tap {name}`: nothing on the screen has that text, and scrolling did not bring it up. The step after it did not run.' for number, name in ((1, 'Book'), (2, 'Leave without rating'), (7, 'Book'))),
+                f'Step 1, `tap Save #2`: only one thing matches `Save`.{after}']
+        self.js("const journal = new feedback.Journal(root, 'test'); for (const text of args) journal.refused('drive_app', text);", *said)
+        page = self.page().split('## Calls the tools turned down')[1]
+        self.assertEqual([re.search(rf'\| drive_app \| [^|]*{reason}[^|]*\| (\d+) \|', page)[1] for reason in ('no field has the focus', 'nothing on the screen', 'only one thing matches')], ['2', '3', '1'])
+
     def test_many_writers_at_once_lose_nothing(self):
         (self.app / LOGS).mkdir(parents=True)
         (self.app / LOGS / 'feedback.jsonl').write_text('{"id": "broken\n\n[]\nnull\n{"id": 7}\n{"id": "half')

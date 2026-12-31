@@ -9,11 +9,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
 SKILLS = Path(__file__).resolve().parents[2]
+TEST_RUNNER = SKILLS.parent / 'mcp/run-tests.mjs'
+ANALYZER = SKILLS.parent / 'mcp/analyze.mjs'
 sys.path.insert(0, str(SKILLS / 'flutter-init/scripts'))
 from init_config import ConfigError, declared_packages, read_mapping, yaml
 from project_folder import config_path, report_path
 from dart_source import GENERATED_SUFFIXES, authored_dart
-from affected_tests import affected_tests
 from checks import finding, inspect_scope
 from conventions import source_findings, translation_findings, package_findings
 from design_evidence import inspect_design
@@ -123,21 +124,6 @@ def dependency_changes(project, pubspec, changes):
             if current[name] != before[name]:
                 hits.append(finding('dependency_changed', 'review', f'Changed {section} package {name}. Inspect its source/version constraint and check compatibility.', 'pubspec.yaml'))
     return hits
-
-
-def local_packages_changed(project, pubspec):
-    declared = [value for section in ('dependencies', 'dev_dependencies', 'dependency_overrides')
-                for value in (pubspec.get(section) or {}).values()]
-    if pubspec.get('resolution') != 'workspace' and not any(isinstance(value, dict) and 'path' in value for value in declared):
-        return False
-    root = capture(['git', 'rev-parse', '--show-toplevel'], project)
-    if root.returncode:
-        return True
-    repo = Path(root.stdout.strip()).resolve()
-    if repo == project:
-        return False
-    others = capture(['git', 'status', '--porcelain', '--', '.', f':(exclude){project.relative_to(repo).as_posix()}'], repo)
-    return bool(others.returncode or others.stdout.strip())
 
 
 FAILED_TEST = re.compile(r'^(?:\d+:\d+\s+)?[^:]*-[1-9]\d*[^:]*:\s+(.+?)\s+\[E\]$')
@@ -332,35 +318,54 @@ def check_configuration(project, report):
     return read_mapping(config_path(project))
 
 
-def test_command(project, pubspec, changes):
-    if changes and local_packages_changed(project, pubspec):
-        changes = []
-    chosen, total = affected_tests(project, pubspec.get('name'), changes)
-    if total and not chosen:
-        return None, f'None of the {total} test files can reach the change'
-    every = len(chosen) == total
-    names = [] if every else [path.relative_to(project).as_posix() for path in chosen]
-    covered = '' if every else f'{len(chosen)} of {total} test files, the ones the change can reach; --all-tests runs every one'
-    return ['flutter', 'test', '--no-pub', *names, *QUIET_TESTS], covered
+def test_command(project, all_tests):
+    if shutil.which('node') is None or not TEST_RUNNER.is_file():
+        return ['flutter', 'test', '--no-pub', *QUIET_TESTS]
+    return ['node', str(TEST_RUNNER), '--project', str(project), '--json', *(['--all'] if all_tests else [])]
+
+
+def record_tests(command, completed, report):
+    try:
+        told = json.loads(completed.stdout) if command[0] == 'node' else None
+    except (AttributeError, TypeError, ValueError):
+        told = None
+    if told is None:
+        return record_check('tests', command, completed, report)
+    covered = '' if told['chosen'] == told['total'] else (
+        f"{told['chosen']} of {told['total']} test files, the ones the change can reach; --all-tests runs every one")
+    if not told['chosen']:
+        report['checks'].append({'name': 'tests', 'status': 'skipped', 'reason': f"None of the {told['total']} test files can reach the change"})
+        return None
+    plain = told.get('plain')
+    if plain:
+        output = record_check('tests', plain['call'], subprocess.CompletedProcess(plain['call'], plain['code'], plain['output'], ''), report)
+    else:
+        output = told['text']
+        check = {'name': 'tests', 'status': 'passed' if told['isGood'] else 'failed', 'command': command, 'exit_code': completed.returncode}
+        report['checks'].append(check)
+        retain_output('tests', output, report, check)
+        if not told['isGood']:
+            report['findings'].append(finding('tests', 'blocking', output))
+    known = 'they passed before, and nothing has changed since' if told.get('isKnown') else ''
+    if covered or known:
+        report['checks'][-1]['reason'] = '; '.join(filter(None, (covered, known)))
+    return output
 
 
 def run_tools(project, scope, config, skip_tests, keep_going, report, pubspec, all_tests=False):
     for tool in ('dart', 'flutter'):
         if shutil.which(tool) is None:
             raise ConfigError(f'Missing tool: {tool}')
-    commands = {'analysis': ['flutter', 'analyze', '--no-pub', '--fatal-infos']}
-    skipped, covered = {}, ''
+    has_node = shutil.which('node') is not None and ANALYZER.is_file()
+    commands = {'analysis': ['node', str(ANALYZER), '--project', str(project)] if has_node else ['flutter', 'analyze', '--no-pub', '--fatal-infos']}
+    skipped = {}
     runner = config['packages']['test_runner']
     if skip_tests:
         skipped['tests'] = 'Explicit --skip-tests'
     elif not any(authored_dart(path) for path in (project / 'test').rglob('*.dart')):
         skipped['tests'] = 'No authored test files'
     elif runner == 'flutter_test':
-        command, covered = test_command(project, pubspec, [] if all_tests else report['changed_files'])
-        if command:
-            commands['tests'] = command
-        else:
-            skipped['tests'] = covered
+        commands['tests'] = test_command(project, all_tests)
     if not keep_going and any(hit['severity'] == 'blocking' for hit in report['findings']):
         skipped = {'analysis': WAITING, 'tests': WAITING, **skipped}
         commands = {}
@@ -373,12 +378,10 @@ def run_tools(project, scope, config, skip_tests, keep_going, report, pubspec, a
     for name in ('analysis', 'tests'):
         if name in skipped:
             report['checks'].append({'name': name, 'status': 'skipped', 'reason': skipped[name]})
+        elif name == 'tests' and name in running:
+            record_tests(*running[name].result(), report)
         elif name in running:
-            output = record_check(name, *running[name].result(), report)
-            if name == 'tests' and covered:
-                report['checks'][-1]['reason'] = covered
-            if name == 'analysis':
-                weigh_analysis(output, pubspec, report)
+            weigh_analysis(record_check(name, *running[name].result(), report), pubspec, report)
         else:
             raise ConfigError(f'No verified review command for test_runner: {runner}')
 

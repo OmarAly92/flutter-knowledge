@@ -60,8 +60,8 @@ Future<void> expectScreenGolden(
     tester.view.padding = inset;
     tester.view.viewPadding = inset;
     addTearDown(tester.view.reset);
-    await tester.runAsync(() async {
-      await tester.pumpWidget(
+    await tester.runAsync(
+      () => tester.pumpWidget(
         EasyLocalization(
           supportedLocales: AppLocales.supported,
           path: AppLocales.path,
@@ -94,11 +94,13 @@ Future<void> expectScreenGolden(
             ),
           ),
         ),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await tester.pump();
-    await afterMount?.call();
+      ),
+    );
+    await pumpUntilLoaded(tester);
+    if (afterMount != null) {
+      await afterMount();
+      await pumpUntilLoaded(tester);
+    }
     for (var frame = 0; frame < 20; frame++) {
       await tester.pump(const Duration(milliseconds: 50));
     }
@@ -126,7 +128,7 @@ Why each part is there:
 - **`debugDisableShadows = false`** — `flutter test` turns shadows off by default (blur dropped, Material elevation drawn as an outline). The harness turns them on for the capture and restores the value before the test ends; they render the same on every run on one machine.
 - **The safe area** — `padding` and `viewPadding` give the screen a phone's status bar and home indicator: 44 top and 34 bottom at 375×812 (an iPhone X-class screen), 24 top on the small phone. `SafeArea` and `AppScaffold` then place content where a phone does — and where a phone-frame design draws it.
 - **`AppRouter`'s keys** — the app root mounts `AppRouter.navigationKey` and `AppRouter.scaffoldMessengerKey`, and the snackbar extension shows through the messenger key; mounted here too, a snackbar shown once the screen is up appears in its golden. A state emitted before the screen's `BlocListener` exists shows none, so run the action that causes it in `afterMount`, which is called once the screen is mounted.
-- **`runAsync` + fixed frames** — translations and SVGs load for real, then a fixed second of frames, enough for an entrance animation that starts a frame late. Not `pumpAndSettle`: a spinner never settles, and a fixed time gives the same frame every run.
+- **`pumpUntilLoaded` + fixed frames** — translations and pictures load in real time, which only `runAsync` gives a test, so this waits until the app is up and no image is still being decoded: some milliseconds, instead of a fixed wait that each picture pays and a slow computer still outruns. Then comes a fixed second of frames, enough for an entrance animation that starts a frame late. Not `pumpAndSettle`: a spinner never settles, and a fixed time gives the same frame every run. A project harness that waits with `Future.delayed` for each picture gets this in its place, and its pictures stay the same.
 - **`find.byType(MaterialApp)`** — the whole screen, 750×1624, the same size as a design reference.
 
 

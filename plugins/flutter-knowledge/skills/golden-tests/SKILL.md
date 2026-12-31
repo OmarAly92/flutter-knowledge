@@ -155,7 +155,7 @@ void main() {
 
 ## Efficient inspection
 
-Capture required variants together where practical and keep full logs local. Triage every changed/new PNG through an overview, then open originals at full resolution when details cannot be assessed. Inspect narrow + Arabic + large-text interaction, keyboard and shared-consumer variants where relevant. An overview is not a weaker acceptance test; ambiguous/uninspected details block approval.
+Capture required variants together where practical and keep full logs local. Triage every changed/new PNG on [one sheet](../visual-verification/SKILL.md#reuse-and-concise-evidence), then open originals at full resolution when details cannot be assessed. Inspect narrow + Arabic + large-text interaction, keyboard and shared-consumer variants where relevant. An overview is not a weaker acceptance test; ambiguous/uninspected details block approval.
 
 ## The matrix
 
@@ -173,9 +173,9 @@ The full cross-product is too many images to review. A variant that throws `A Re
 
 ## Regenerating
 
-Capture intended changes into per-attempt candidate paths with the existing runner, inspect them, and follow [the inspected handoff](references/coverage-handoff.md#promote-check-recover). `--update-goldens` is a camera operation; it can overwrite approved expectations when aimed at them and never proves fidelity or regression correctness.
+Capture intended changes into per-attempt candidate paths with the existing runner, inspect them, and follow [the inspected handoff](references/coverage-handoff.md#promote-check-recover). `--update-goldens`, or `"pictures": "take"` in `run_tests`, is a camera operation; it can overwrite approved expectations when aimed at them and never proves fidelity or regression correctness.
 
-- A failing golden needs an intended-change decision. Open the PNGs written to `failures/` next to the test and retain the failed check.
+- A failing golden needs an intended-change decision. [`run_tests`](../flutter-knowledge/references/dart-mcp.md#each-tool-at-its-best) says what changed in it, by the widget behind it, with before and after side by side in `build/picture_changes/`. Without the tool, open the PNGs that `flutter test` writes to `failures/` next to the test. Retain the failed check.
 - Intended: take every changed PNG through that handoff. An unexplained change blocks approval.
 - After a Flutter upgrade, regenerate deliberately on the same OS and inspect the changed pixels before approval.
 

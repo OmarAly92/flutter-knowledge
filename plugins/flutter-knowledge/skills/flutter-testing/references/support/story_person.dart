@@ -87,6 +87,50 @@ abstract class _Turn {
 
 class _Enough implements Exception {}
 
+class _Drawn {
+  static int frames = 0;
+  static bool _isWatched = false;
+  static List<Element>? _elements;
+  static final _names = <Type, String>{};
+  static final _fitting = <RegExp, Map<Type, bool>>{};
+
+  static void begins() {
+    frames++;
+    _elements = null;
+    if (_isWatched) return;
+    _isWatched = true;
+    WidgetsBinding.instance.addPersistentFrameCallback((_) {
+      frames++;
+      _elements = null;
+    });
+  }
+
+  static List<Element> get elements =>
+      _elements ??= [...find.byElementPredicate((_) => true).evaluate()];
+
+  static String nameOf(Type type) => _names[type] ??= '$type';
+
+  static bool isOf(RegExp kind, Widget widget) =>
+      (_fitting[kind] ??= {})[widget.runtimeType] ??= kind.hasMatch(
+        nameOf(widget.runtimeType),
+      );
+}
+
+class _Shown extends MatchFinder {
+  _Shown(this._fits);
+
+  final bool Function(Element one) _fits;
+
+  @override
+  String get description => 'what a person sees';
+
+  @override
+  Iterable<Element> get allCandidates => _Drawn.elements;
+
+  @override
+  bool matches(Element candidate) => _fits(candidate);
+}
+
 const _tick = Duration(milliseconds: 100);
 const _moment = Duration(milliseconds: 1200);
 
@@ -126,10 +170,13 @@ class Person {
     r'|^[a-z]\w*(\.\w+)*\.\w{5,}$',
   );
   static final _working = RegExp(
-    'progressindicator|activityindicator|shimmer|skeleton|loader|loading|spinner|spinkit',
+    '^[^<]*(progressindicator|activityindicator|shimmer|skeleton|loader|loading|spinner|spinkit)',
     caseSensitive: false,
   );
-  static final _still = RegExp('shimmer|skeleton', caseSensitive: false);
+  static final _still = RegExp(
+    '^[^<]*(shimmer|skeleton)',
+    caseSensitive: false,
+  );
   static final _digits = [
     TextInputType.number.index,
     TextInputType.phone.index,
@@ -156,6 +203,7 @@ class Person {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     rootBundle.clear();
     await tester.runAsync(_loadFonts);
+    _Drawn.begins();
     await _does(() => 'opens the app', () async {
       await tester.pumpWidget(const SizedBox());
       rootBundle.clear();
@@ -163,9 +211,9 @@ class Person {
       server.isDrawn = () => tester.binding.endOfFrame;
       _isGivenAPhone();
       await tester.pumpWidget(theApp(locale));
-      for (var one = 0; one < 10 && _look().isEmpty; one++) {
+      for (var one = 0; one < 12 && _look().isEmpty; one++) {
         await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          () => Future<void>.delayed(Duration(milliseconds: 1 << one ~/ 2)),
         );
         await tester.pump();
       }
@@ -239,7 +287,7 @@ class Person {
   Finder _aimed(Finder usual) {
     final path = _turn?.aimOf(_acts.length);
     if (path == null) return usual;
-    final there = find.byElementPredicate((one) => _isAt(one, path));
+    final there = _Shown((one) => _isAt(one, path));
     final isElsewhere = there.evaluate().isEmpty && usual.evaluate().isNotEmpty;
     return isElsewhere ? usual : there;
   }
@@ -253,7 +301,7 @@ class Person {
   Future<void> taps(Pattern text, {bool last = false}) {
     final meant = _meant(text);
     final target = _aimed(
-      find.byElementPredicate(
+      _Shown(
         (one) =>
             (_says(one.widget, meant) || _isNamed(one, meant)) && _isOnTop(one),
       ),
@@ -459,7 +507,7 @@ class Person {
   Element? get _canRefresh {
     Element? list;
     for (final one in _here(
-      (widget) => _refreshes.hasMatch('${widget.runtimeType}'),
+      (widget) => _Drawn.isOf(_refreshes, widget),
     ).evaluate()) {
       _hasInside(one, (child) {
         if (_isAList(child)) list ??= child;
@@ -535,10 +583,12 @@ class Person {
 
   static bool _fits(String shown, Pattern text) =>
       shown.isNotEmpty &&
-      (text is String ? shown == text : shown.contains(text));
+      (text is String
+          ? shown == text || '[$shown]' == text
+          : shown.contains(text));
 
   static Finder _here(bool Function(Widget widget) fits) =>
-      find.byElementPredicate((one) => fits(one.widget) && _isOnTop(one));
+      _Shown((one) => fits(one.widget) && _isOnTop(one));
 
   static bool _isOnTop(Element one) {
     Element? at = one;
@@ -810,7 +860,9 @@ class Person {
 
   Future<void> _noticesClocks(List<_Seen> seen) async {
     final now = _linesOf(seen);
+    final last = _Drawn.frames;
     await tester.pump(const Duration(milliseconds: 1100));
+    if (_Drawn.frames == last) return;
     final later = _linesOf(_look());
     final same = {for (final line in _without(later, now)) _numberless(line)};
     _ticking.addAll(_without(now, later).map(_numberless).where(same.contains));
@@ -833,7 +885,7 @@ class Person {
     if (seen.isEmpty) return false;
     var isOne = _pageOf(seen.first) == null;
     seen.first.visitAncestorElements((parent) {
-      isOne = isOne || _passing.hasMatch('${parent.widget.runtimeType}');
+      isOne = isOne || _Drawn.isOf(_passing, parent.widget);
       return !isOne && parent.widget is! Overlay;
     });
     return isOne;
@@ -1067,23 +1119,28 @@ class Person {
     return hit.contains(box) || hit.contains(_itself(one).button?.renderObject);
   }
 
-  String get _icons => find
-      .byWidgetPredicate((widget) => _icon.hasMatch('${widget.runtimeType}'))
-      .evaluate()
-      .where(_isSeen)
-      .map((element) => '${element.widget}')
-      .join('\n');
+  static final _drawings = Expando<String>();
+  String _iconsSeen = '';
+  int _iconsSeenAt = -1;
 
-  bool get _isWorking => find
-      .byWidgetPredicate((widget) {
-        final name = '${widget.runtimeType}'.split('<').first;
-        return _working.hasMatch(name) &&
-            _read(widget, (one) => one.value) == null &&
-            _read(widget, (one) => one.enabled) != false &&
-            (tester.hasRunningAnimations || _still.hasMatch(name));
-      })
-      .evaluate()
-      .any(_isSeen);
+  String get _icons {
+    if (_iconsSeenAt == _Drawn.frames) return _iconsSeen;
+    _iconsSeenAt = _Drawn.frames;
+    return _iconsSeen = [
+      for (final one in _Drawn.elements)
+        if (_Drawn.isOf(_icon, one.widget) && _isSeen(one))
+          _drawings[one.widget] ??= '${one.widget}',
+    ].join('\n');
+  }
+
+  bool get _isWorking => _Drawn.elements.any(
+    (one) =>
+        _Drawn.isOf(_working, one.widget) &&
+        _read(one.widget, (one) => one.value) == null &&
+        _read(one.widget, (one) => one.enabled) != false &&
+        (tester.hasRunningAnimations || _Drawn.isOf(_still, one.widget)) &&
+        _isSeen(one),
+  );
 
   static Object? _read(Widget widget, Object? Function(dynamic one) field) {
     try {
@@ -1219,19 +1276,23 @@ class Person {
     }
   }
 
-  bool get _hasKeyToClose => !find
-      .byWidgetPredicate(
-        (widget) =>
-            widget is EditableText &&
-            widget.focusNode.hasFocus &&
-            _digits.contains(widget.keyboardType.index) &&
-            widget.keyboardType.signed != true,
-      )
-      .evaluate()
-      .any(_isSeen);
+  bool get _hasKeyToClose => !_Drawn.elements.any(
+    (one) => switch (one.widget) {
+      EditableText(:final focusNode, :final keyboardType) =>
+        focusNode.hasFocus &&
+            _digits.contains(keyboardType.index) &&
+            keyboardType.signed != true &&
+            _isSeen(one),
+      _ => false,
+    },
+  );
 
-  Element? _at(String path) =>
-      find.byElementPredicate((one) => _isAt(one, path)).evaluate().firstOrNull;
+  Element? _at(String path) {
+    final depth = '.'.allMatches(path).length + 2;
+    return _Drawn.elements
+        .where((one) => one.depth == depth && _pathOf(one) == path)
+        .firstOrNull;
+  }
 
   bool _isChosenAt(String path) {
     final one = _at(path);
@@ -1253,7 +1314,7 @@ class Person {
         _isOnTop(one) &&
         _wordsIn(one) == said &&
         _kindOf(one) == kind;
-    return find.byElementPredicate(isCopy).evaluate().firstOrNull;
+    return _Drawn.elements.where(isCopy).firstOrNull;
   }
 
   Future<bool> _entersAt(String path) async {
@@ -1300,9 +1361,7 @@ class Person {
     return (
       now: [...now.difference(was)],
       was: [...was.difference(now)],
-      besides: [
-        ...wordsOf(rivals).difference(was).difference(now),
-      ],
+      besides: [...wordsOf(rivals).difference(was).difference(now)],
     );
   }
 
@@ -1363,7 +1422,7 @@ class Person {
     final kinds = <String>[];
     final page = _pageOf(button);
     button.visitAncestorElements((parent) {
-      kinds.add('${parent.widget.runtimeType}');
+      kinds.add(_Drawn.nameOf(parent.widget.runtimeType));
       return kinds.length < 60 && parent != page;
     });
     return kinds.join('>');
@@ -1409,7 +1468,7 @@ class Person {
   static bool _isInside(Element one, RegExp kind) {
     var isOne = false;
     one.visitAncestorElements((parent) {
-      isOne = kind.hasMatch('${parent.widget.runtimeType}');
+      isOne = _Drawn.isOf(kind, parent.widget);
       return !isOne;
     });
     return isOne;
@@ -1553,8 +1612,12 @@ class Person {
       .replaceAll(RegExp(r'[\s\u00a0\u2009\u202f]+'), ' ')
       .trim();
 
+  static final _texts = Expando<String>();
+
   static String? _textOf(Widget widget) => widget is RichText
-      ? _plain(widget.text.toPlainText(includeSemanticsLabels: false))
+      ? _texts[widget] ??= _plain(
+          widget.text.toPlainText(includeSemanticsLabels: false),
+        )
       : null;
 
   static String _typedIn(Widget widget) =>
@@ -1583,9 +1646,13 @@ class Person {
     return '${_plain(whole.substring(0, end))}…';
   }
 
-  static List<_Link> _linksOf(Widget widget) {
+  static final _knownLinks = Expando<List<_Link>>();
+
+  static List<_Link> _linksOf(Widget widget) =>
+      widget is RichText ? _knownLinks[widget] ??= _linksIn(widget) : const [];
+
+  static List<_Link> _linksIn(RichText widget) {
     final links = <_Link>[];
-    if (widget is! RichText) return links;
     var at = 0;
     widget.text.visitChildren((part) {
       final text = part is TextSpan ? part.text ?? '' : ' ';
@@ -1644,10 +1711,12 @@ class Person {
     return isSeen;
   }
 
+  static bool _isTap(Type type) => _Drawn.nameOf(type).contains('Tap');
+
   bool _isButton(Element element) {
     final widget = element.widget;
     if (widget is! RawGestureDetector) return false;
-    if (!widget.gestures.keys.any((type) => '$type'.contains('Tap'))) {
+    if (!widget.gestures.keys.any(_isTap)) {
       return false;
     }
     final size = element.size ?? _whole;
@@ -1661,7 +1730,7 @@ class Person {
   static bool _isMarkOfRow(Element mark) {
     var isOne = false;
     mark.visitAncestorElements((parent) {
-      isOne = '${parent.widget.runtimeType}' == 'ListTile';
+      isOne = _Drawn.nameOf(parent.widget.runtimeType) == 'ListTile';
       final isInner = switch (parent.widget) {
         Semantics(:final properties) => properties.selected != null,
         _ => false,
@@ -1742,7 +1811,11 @@ class Person {
     return name.isEmpty ? 'a button without a name' : name;
   }
 
+  List<_Seen> _seen = const [];
+  int _seenAt = -1;
+
   List<_Seen> _look() {
+    if (_seenAt == _Drawn.frames) return _seen;
     _Seen see(Element element, String shown) {
       final (:button, :chosen) = _itself(element);
       return (
@@ -1755,12 +1828,13 @@ class Person {
     }
 
     final seen = [
-      for (final one in find.byElementPredicate(_hasText).evaluate())
-        if (_isSeen(one)) see(one, _shownIn(one)!),
-      for (final one in find.byElementPredicate(_isWordless).evaluate())
-        if (_isSeen(one)) see(one, _nameOf(one)),
+      for (final one in _Drawn.elements)
+        if (_hasText(one) && _isSeen(one)) see(one, _shownIn(one)!),
+      for (final one in _Drawn.elements)
+        if (_isWordless(one) && _isSeen(one)) see(one, _nameOf(one)),
     ];
-    return seen..sort(_byPlace(0));
+    _seenAt = _Drawn.frames;
+    return _seen = seen..sort(_byPlace(0));
   }
 
   static int Function(_Seen one, _Seen other) _byPlace(double top) =>

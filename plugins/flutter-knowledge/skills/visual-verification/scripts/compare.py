@@ -48,16 +48,16 @@ def load(path: str, label: str) -> Image.Image:
         die(f"{label} image could not be read ({path}): {exc}")
 
 
-def parse_region(text: str) -> tuple[int, int, int, int]:
+def parse_region(text: str, option: str = "--ignore-region") -> tuple[int, int, int, int]:
     parts = text.split(",")
     if len(parts) != 4:
-        die(f"--ignore-region wants x,y,w,h — got {text!r}")
+        die(f"{option} wants x,y,w,h — got {text!r}")
     try:
         x, y, w, h = (int(p) for p in parts)
     except ValueError:
-        die(f"--ignore-region values must be integers — got {text!r}")
+        die(f"{option} values must be integers — got {text!r}")
     if w <= 0 or h <= 0:
-        die(f"--ignore-region width and height must be positive — got {text!r}")
+        die(f"{option} width and height must be positive — got {text!r}")
     return x, y, w, h
 
 
@@ -171,6 +171,14 @@ def main() -> int:
         "dynamic content such as a status bar clock.",
     )
     p.add_argument(
+        "--only-region",
+        action="append",
+        default=[],
+        metavar="X,Y,W,H",
+        help="Compare only what lies in this rectangle. Repeatable. Use for a sheet or a "
+        "dialog over a page that has a design of its own.",
+    )
+    p.add_argument(
         "--allow-resize",
         action="store_true",
         help="Rescale the reference when the sizes differ instead of failing. Off by "
@@ -211,6 +219,12 @@ def main() -> int:
     for region in args.ignore_region:
         x, y, w, h = parse_region(region)
         mask[max(0, y) : y + h, max(0, x) : x + w] = False
+    if args.only_region:
+        kept = np.zeros_like(mask)
+        for region in args.only_region:
+            x, y, w, h = parse_region(region, "--only-region")
+            kept[max(0, y) : max(0, y + h), max(0, x) : max(0, x + w)] = True
+        mask &= kept
     if args.ignore_region and not args.json:
         print(f"Ignoring {len(args.ignore_region)} region(s) of {width}x{height}")
 
@@ -238,7 +252,8 @@ def main() -> int:
             'size': {'width': width, 'height': height},
             'settings': {'threshold': args.threshold, 'max_cluster': args.max_cluster,
                          'tolerance': args.tolerance, 'shift': args.shift,
-                         'ignored_regions': args.ignore_region, 'allow_resize': args.allow_resize},
+                         'ignored_regions': args.ignore_region, 'allow_resize': args.allow_resize,
+                         **({'only_regions': args.only_region} if args.only_region else {})},
             'artifacts': {'actual': args.actual, 'expected': args.expected, 'diff': args.output},
             'bounds': bounding_box(mask), 'worst_region_bounds': cluster_box,
             'inspection_required': True,

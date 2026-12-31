@@ -1,10 +1,13 @@
 import argparse
+import collections
+import concurrent.futures
 import json
 import os
 from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import sys
+import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,12 +25,13 @@ SUITES = {
         'compare', 'design_cache', 'verification_runner', 'stage_usage',
         'golden_handoff', 'html_to_theme', 'layout_tree', 'benchmark_grade', 'core_references',
         'stop_hook', 'generated_guard', 'package_guard', 'running_app', 'weak_tests',
-        'plugin_feedback', 'project_folder', 'web_pages', 'ios_windows',
+        'plugin_feedback', 'project_folder', 'web_pages', 'ios_windows', 'run_tests', 'open_analysis',
+        'pictures', 'app_truth', 'app_explore', 'real_use',
     )
 }
 SUITES['calibration'] = SKILLS + 'visual-verification/tests/test_calibration.py'
 INIT = {'flutter_init', 'flutter_init_bootstrap', 'flutter_core', 'flutter_review'}
-HOOKS_AND_SERVER = {'stop_hook', 'generated_guard', 'package_guard', 'running_app', 'plugin_feedback', 'project_folder'}
+HOOKS_AND_SERVER = {'stop_hook', 'generated_guard', 'package_guard', 'running_app', 'plugin_feedback', 'project_folder', 'run_tests', 'open_analysis', 'app_truth', 'app_explore'}
 BROWSER = {'layout_tree', 'html_to_theme', 'web_pages'}
 VISUAL = {'compare', 'design_cache', 'verification_runner', 'calibration', 'golden_handoff'}
 GROUPS = {
@@ -44,12 +48,12 @@ GROUPS = {
 KNOWN_HELPERS = {
     'flutter-init': {'dart_source.py', 'empty_project.py', 'init_config.py', 'project_discovery.py', 'project_folder.py'},
     'flutter-core': {'inspect_core.py'},
-    'flutter-review': {'affected_tests.py', 'checks.py', 'conventions.py', 'design_evidence.py', 'new_findings.py', 'review.py'},
-    'flutter-app-theme': {'token_audit.py'},
+    'flutter-review': {'checks.py', 'conventions.py', 'design_evidence.py', 'new_findings.py', 'review.py'},
+    'flutter-app-theme': {'project_tokens.py', 'token_audit.py'},
     'golden-tests': {'golden_handoff.py', 'state_coverage.py'},
     'flutter-testing': {'weak_tests.py'},
     'flutter-knowledge': {'plugin_feedback.mjs'},
-    'html-to-widget': {'capture_html.py', 'layout-tree.js', 'page_outline.py', 'read-page.js', 'symbol_font.py'},
+    'html-to-widget': {'board-runtime.js', 'boards.py', 'capture_html.py', 'layout-tree.js', 'page_boxes.py', 'page_outline.py', 'page_states.py', 'read-page.js', 'small-phone.js', 'still-page.js', 'symbol_font.py'},
     'set-theme-from-html': {'audit_fonts.py', 'audit_handoff.py', 'foundation-snapshot.js', 'import_assets.py'},
 }
 DEPENDENCIES = {
@@ -60,12 +64,30 @@ DEPENDENCIES = {
 UNITTEST_RUNNER = '''import pathlib, sys, unittest
 path = pathlib.Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(path.parent))
-suite = unittest.defaultTestLoader.discover(str(path.parent), pattern=path.name)
+if sys.argv[2:]:
+    suite = unittest.defaultTestLoader.loadTestsFromNames(sys.argv[2:])
+else:
+    suite = unittest.defaultTestLoader.discover(str(path.parent), pattern=path.name)
 result = unittest.TextTestRunner(verbosity=2).run(suite)
 if result.skipped:
     print('Required checks skipped:', result.skipped, file=sys.stderr)
 sys.exit(0 if result.wasSuccessful() and not result.skipped and result.testsRun else 1)
 '''
+TEST_NAMES = '''import pathlib, sys, unittest
+path = pathlib.Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(path.parent))
+def names(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from names(item)
+        else:
+            yield item.id()
+print(*names(unittest.defaultTestLoader.discover(str(path.parent), pattern=path.name)), sep=chr(10))
+'''
+ONE_BY_ONE = {'running_app'}
+IN_ONE_PIECE = {'compare', 'token_audit', *BROWSER}
+TESTS_AT_ONCE = 10
+LONGEST_JOB = 900
 
 
 def select(paths):
@@ -98,8 +120,14 @@ def select(paths):
         ):
             manual.add('Run python3 tests/check_state_references.py with Flutter on PATH and cached recipe dependencies; '
                        'changed Dart recipes are not analyzed or exercised by this CI.')
-        real_app = path.startswith('tests/fixtures/running-app/') or path == 'tests/check_running_app.py'
-        if real_app or path.startswith('plugins/flutter-knowledge/mcp/'):
+        faster_tests = path.startswith(('tests/fixtures/run-tests/', 'plugins/flutter-knowledge/mcp/tests/', 'plugins/flutter-knowledge/mcp/test-')) or path in {
+            'tests/check_run_tests.py', *(f'plugins/flutter-knowledge/mcp/{name}.mjs' for name in ('run-tests', 'analysis-keeper', 'analysis', 'analyze', 'move', 'links', 'engines')),
+        }
+        if faster_tests:
+            manual.add('Run python3 tests/check_run_tests.py with Flutter and Node on PATH; '
+                       'this CI has stand-ins for the compiler, the tester and the analyzer.')
+        real_app = path.startswith(('tests/fixtures/running-app/', 'tests/fixtures/run-tests/')) or path in {'tests/check_running_app.py', 'tests/check_run_tests.py'}
+        if not faster_tests and (real_app or path.startswith('plugins/flutter-knowledge/mcp/')):
             manual.add('Run python3 tests/check_running_app.py with Flutter and Node on PATH; '
                        'this CI answers for the running app itself, so the Dart that the tools send to it is not compiled.')
         if path.startswith('.github/workflows/') or path in {
@@ -122,10 +150,16 @@ def select(paths):
             if path.startswith(('plugins/flutter-knowledge/hooks/', 'plugins/flutter-knowledge/mcp/',
                                 'plugins/flutter-knowledge/.claude-plugin/', 'plugins/flutter-knowledge/.codex-plugin/')):
                 selected.update(HOOKS_AND_SERVER)
+            if faster_tests:
+                selected.add('flutter_review')
             if name == 'app-web.mjs':
                 selected.add('web_pages')
             if name == 'ios-window.mjs':
                 selected.add('ios_windows')
+        elif path == 'scripts/real_use.py':
+            selected.add('real_use')
+        elif path == 'benchmark/known_faults.py':
+            selected.add('flutter_review')
         elif path in {'benchmark/skill_selection.py', 'benchmark/selection_cases.json'}:
             selected.add('skill_selection')
         elif path.startswith('tests/fixtures/layout-tree/'):
@@ -134,6 +168,8 @@ def select(paths):
             selected.add('web_pages')
         elif path.startswith('tests/fixtures/ios-windows/'):
             selected.add('ios_windows')
+        elif path.startswith('tests/fixtures/round-button/'):
+            selected.add('pictures')
         elif path.startswith('tests/fixtures/html-to-theme/'):
             selected.add('html_to_theme')
         elif path.startswith(SKILLS):
@@ -151,7 +187,9 @@ def select(paths):
                 if skill == 'visual-verification':
                     if name == 'stage_usage.py':
                         selected.add('stage_usage')
-                    elif name in {'compare.py', 'design_cache.py', 'calibrate.py', 'run_verification.py'}:
+                    elif name in {'box_check.py', 'sheet.py'}:
+                        selected.update({'pictures', 'running_app' if name == 'box_check.py' else 'generated_guard'})
+                    elif name in {'compare.py', 'design_cache.py', 'calibrate.py', 'calibration_probe.dart', 'run_verification.py'}:
                         selected.update(VISUAL)
                         selected.add('html_to_theme')
                         if name == 'compare.py':
@@ -163,6 +201,8 @@ def select(paths):
                     selected.update(GROUPS[skill])
                     if name == 'dart_source.py':
                         selected.add('stop_hook')
+                    if name == 'project_tokens.py':
+                        selected.add('layout_tree')
                     if name == 'project_folder.py':
                         selected.add('project_folder')
                 else:
@@ -230,7 +270,7 @@ def event_files():
 
 
 def require_runtimes(plan):
-    for suite, tools in {**dict.fromkeys(('stop_hook', 'running_app', 'plugin_feedback', 'project_folder'), ('node', 'git')), 'generated_guard': ('node',), 'package_guard': ('node',)}.items():
+    for suite, tools in {**dict.fromkeys(('stop_hook', 'running_app', 'plugin_feedback', 'project_folder', 'run_tests', 'open_analysis'), ('node', 'git')), 'generated_guard': ('node',), 'package_guard': ('node',)}.items():
         for tool in tools:
             if suite in plan['suites'] and not shutil.which(tool):
                 raise RuntimeError(f'Required {tool} runtime is unavailable')
@@ -258,14 +298,49 @@ def require_runtimes(plan):
         os.environ['CHROME_EXECUTABLE'] = chrome
 
 
-def execute(plan):
+def pieces(name, command):
+    if command[:2] != [sys.executable, '-c'] or command[2] != UNITTEST_RUNNER or name in IN_ONE_PIECE:
+        return [command]
+    listed = subprocess.run([sys.executable, '-c', TEST_NAMES, command[3]], cwd=ROOT, capture_output=True, text=True)
+    tests = listed.stdout.split()
+    if listed.returncode or not tests or any('_FailedTest' in test for test in tests):
+        return [command]
+    size = 1 if name in ONE_BY_ONE else TESTS_AT_ONCE
+    return [[*command, *tests[at:at + size]] for at in range(0, len(tests), size)]
+
+
+def run_piece(name, command):
+    begun = time.monotonic()
+    try:
+        done = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', timeout=LONGEST_JOB)
+        code, output = done.returncode, done.stdout
+    except subprocess.TimeoutExpired as error:
+        code, output = 124, f'{error.output or b""}\nStopped after {LONGEST_JOB} seconds.'
+    return name, command, code, output, time.monotonic() - begun
+
+
+def execute(plan, workers=None):
     require_runtimes(plan)
-    for name, command in zip(plan['suites'], plan['commands']):
-        print(f'Running {name}', flush=True)
-        result = subprocess.run(command, cwd=ROOT)
-        if result.returncode:
-            return result.returncode if result.returncode > 0 else 128 - result.returncode
-    return 0
+    workers = workers or int(os.environ.get('FOCUSED_WORKERS') or os.cpu_count() or 1)
+    named = sorted(zip(plan['suites'], plan['commands']), key=lambda suite: suite[0] not in ONE_BY_ONE)
+    jobs = [(name, piece) for name, command in named for piece in pieces(name, command)]
+    left = collections.Counter(name for name, _ in jobs)
+    spent, failed = collections.Counter(), []
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+        for done in concurrent.futures.as_completed([pool.submit(run_piece, *job) for job in jobs]):
+            name, command, code, output, took = done.result()
+            left[name] -= 1
+            spent[name] += took
+            if code:
+                failed.append((name, code))
+                print(f'FAILED {name} {" ".join(command[4:])}\n{output}', flush=True)
+            if left[name] == 0:
+                print(f'{"FAILED" if any(name == other for other, _ in failed) else "ok"} {name}, {spent[name]:.0f} s of work', flush=True)
+    if not failed:
+        return 0
+    print('Failed: ' + ', '.join(sorted({name for name, _ in failed})), flush=True)
+    code = failed[0][1]
+    return code if code > 0 else 128 - code
 
 
 def main(argv=None):

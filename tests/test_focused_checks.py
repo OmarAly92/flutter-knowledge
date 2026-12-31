@@ -1,4 +1,6 @@
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -28,11 +30,11 @@ class FocusedCheckSelectionTests(unittest.TestCase):
             'flutter-knowledge/scripts/plugin_feedback.mjs': {'plugin_feedback'},
             'flutter-knowledge/references/project-folder.md': {'harness_compatibility', 'plugin_feedback'},
             'flutter-core/scripts/inspect_core.py': {'flutter_core'},
-            'flutter-review/scripts/affected_tests.py': {'flutter_review', 'stop_hook'},
             'flutter-review/scripts/checks.py': {'flutter_review', 'stop_hook'},
             'flutter-testing/scripts/weak_tests.py': {'weak_tests'},
             'flutter-review/scripts/new_findings.py': {'flutter_review', 'stop_hook'},
             'flutter-app-theme/scripts/token_audit.py': {'token_audit', 'flutter_review', 'stop_hook'},
+            'flutter-app-theme/scripts/project_tokens.py': {'token_audit', 'flutter_review', 'stop_hook', 'layout_tree'},
             'golden-tests/references/new-notes.md': {'harness_compatibility'},
             'golden-tests/scripts/state_coverage.py': {'golden_handoff'},
             'html-to-widget/scripts/layout-tree.js': {'layout_tree', 'html_to_theme', 'calibration'},
@@ -43,6 +45,8 @@ class FocusedCheckSelectionTests(unittest.TestCase):
             'set-theme-from-html/scripts/audit_fonts.py': {'html_to_theme', 'calibration'},
             'visual-verification/SKILL.md': {'harness_compatibility', 'skill_selection', 'layout_tree'},
             'visual-verification/scripts/stage_usage.py': {'stage_usage'},
+            'visual-verification/scripts/box_check.py': {'pictures', 'running_app'},
+            'visual-verification/scripts/sheet.py': {'pictures', 'generated_guard'},
             'visual-verification/scripts/compare.py': CHECKS.VISUAL | {'html_to_theme', 'running_app'},
             'visual-verification/scripts/design_cache.py': CHECKS.VISUAL | {'html_to_theme'},
         }
@@ -50,6 +54,11 @@ class FocusedCheckSelectionTests(unittest.TestCase):
             with self.subTest(path=relative):
                 plan = CHECKS.select([CHECKS.SKILLS + relative])
                 self.assertEqual(set(plan['suites']), expected)
+
+    def test_no_script_of_a_skill_starts_every_suite(self):
+        scripts = [path.relative_to(ROOT).as_posix() for path in (ROOT / CHECKS.SKILLS).glob('*/scripts/*.*') if path.suffix != '.pyc']
+        self.assertGreater(len(scripts), 20)
+        self.assertEqual([path for path in scripts if CHECKS.select([path])['fallback']], [])
 
     def test_every_harness_entry_point_is_covered(self):
         paths = [
@@ -75,7 +84,7 @@ class FocusedCheckSelectionTests(unittest.TestCase):
         }
         for path in sorted({*paths, *hook_paths}):
             with self.subTest(path=path):
-                expected = ['generated_guard', 'harness_compatibility', 'package_guard', 'plugin_feedback', 'project_folder', 'running_app', 'stop_hook'] if path in hook_paths else ['harness_compatibility']
+                expected = ['app_explore', 'app_truth', 'generated_guard', 'harness_compatibility', 'open_analysis', 'package_guard', 'plugin_feedback', 'project_folder', 'run_tests', 'running_app', 'stop_hook'] if path in hook_paths else ['harness_compatibility']
                 self.assertEqual(CHECKS.select([path])['suites'], expected)
         self.assertIn('harness_compatibility', CHECKS.select(['package.json'])['suites'])
         self.assertEqual(CHECKS.select(['tests/test_stop_hook.py'])['suites'], ['stop_hook'])
@@ -163,6 +172,15 @@ class FocusedCheckSelectionTests(unittest.TestCase):
                 self.assertEqual(('running_app' in plan['suites'], plan['fallback']), (suites, []))
                 self.assertIn('tests/check_running_app.py', plan['required_manual_checks'][0])
 
+    def test_a_change_to_the_faster_tests_asks_for_the_check_with_flutter(self):
+        for path, suites in {'plugins/flutter-knowledge/mcp/test-engine.mjs': {'run_tests', 'flutter_review', 'running_app'}, 'plugins/flutter-knowledge/mcp/tests/runner.dart': {'run_tests'},
+                             'tests/check_run_tests.py': set(), 'tests/fixtures/run-tests/lib/core/app_text.dart': set()}.items():
+            with self.subTest(path=path):
+                plan = CHECKS.select([path])
+                self.assertLessEqual(suites, set(plan['suites']))
+                self.assertEqual((bool(plan['suites']), plan['fallback'], len(plan['required_manual_checks'])), (bool(suites), [], 1))
+                self.assertIn('tests/check_run_tests.py', plan['required_manual_checks'][0])
+
     def test_core_reference_edits_select_packaging_and_require_flutter_verification(self):
         paths = [
             CHECKS.SKILLS + 'flutter-core/assets/reference-implementations/shared_preferences/cache_helper.dart',
@@ -243,12 +261,17 @@ class FocusedCheckSelectionTests(unittest.TestCase):
     def test_failed_or_skipped_child_checks_cannot_succeed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            marker = root / 'should-not-run'
+            marker = root / 'runs-all-the-same'
             plan = {'suites': ['failure', 'later'], 'browser': False,
-                    'commands': [[sys.executable, '-c', 'import sys; sys.exit(7)'],
+                    'commands': [[sys.executable, '-c', 'import sys; print("why it failed"); sys.exit(7)'],
                                  [sys.executable, '-c', f'from pathlib import Path; Path({str(marker)!r}).touch()']]}
-            self.assertEqual(CHECKS.execute(plan), 7)
-            self.assertFalse(marker.exists())
+            told = io.StringIO()
+            with contextlib.redirect_stdout(told):
+                self.assertEqual(CHECKS.execute(plan, workers=2), 7)
+            self.assertTrue(marker.exists())
+            self.assertIn('why it failed', told.getvalue())
+            self.assertIn('ok later', told.getvalue())
+            self.assertTrue(told.getvalue().endswith('Failed: failure\n'))
             skipped = root / 'test_skipped.py'
             skipped.write_text("import unittest\nclass Required(unittest.TestCase):\n"
                                "    @unittest.skip('missing required runtime')\n"
@@ -256,6 +279,25 @@ class FocusedCheckSelectionTests(unittest.TestCase):
             result = subprocess.run(CHECKS.suite_command(str(skipped)), capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('Required checks skipped', result.stderr)
+
+    def test_the_tests_of_a_suite_run_side_by_side_and_each_one_counts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, tests in {'test_good.py': range(25), 'test_bad.py': range(12)}.items():
+                body = ''.join(f"    def test_{number}(self):\n        (ran / '{name}-{number}').touch()\n        self.assertNotEqual('{name}', 'test_bad.py' if {number} == 11 else '')\n" for number in tests)
+                (root / name).write_text(f'import unittest\nfrom pathlib import Path\nran = Path({str(root / "ran")!r})\nclass Some(unittest.TestCase):\n{body}')
+            (root / 'broken.py').write_text('import nothing_like_it\n')
+            (root / 'ran').mkdir()
+            good, bad, broken = (CHECKS.suite_command(str(root / name)) for name in ('test_good.py', 'test_bad.py', 'broken.py'))
+            self.assertEqual([len(CHECKS.pieces(name, command)) for name, command in (('good', good), ('running_app', good), ('layout_tree', good), ('broken', broken))], [3, 25, 1, 1])
+            told = io.StringIO()
+            with contextlib.redirect_stdout(told):
+                code = CHECKS.execute({'suites': ['good', 'bad', 'broken'], 'browser': False, 'commands': [good, bad, broken]}, workers=4)
+            self.assertNotEqual(code, 0)
+            self.assertEqual(len(list((root / 'ran').iterdir())), 37)
+            self.assertIn('Failed: bad, broken\n', told.getvalue())
+            self.assertIn('FAIL: test_11 (test_bad.Some.test_11)', told.getvalue())
+            self.assertIn("No module named 'nothing_like_it'", told.getvalue())
 
     def test_missing_designated_runtime_fails_before_checks(self):
         with patch.dict(os.environ, {'PATH': ''}):

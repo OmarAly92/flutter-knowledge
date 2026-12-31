@@ -6,7 +6,6 @@ main and cross are the alignments of a row or col, cross is stretch when it is n
 A text has its size/weight, color, ls (letter spacing) and lh (line height). Without lh it has the line height of the font itself, which is kTextHeightNone in Flutter.
 like @a @b is an element at b with the layout and styles of the one at a, and the texts that follow.'''
 ALIGN = {'space-between': 'between', 'space-around': 'around', 'space-evenly': 'evenly', 'flex-end': 'end', 'flex-start': 'start', 'flow-start': 'start', 'flow-end': 'end', 'self-start': 'start', 'self-end': 'end'}
-SCROLLS = {'hidden': 'clips', 'clip': 'clips', 'auto': 'scrolls', 'scroll': 'scrolls'}
 LOOKS = ('bg', 'bgImage', 'border', 'radius', 'shadow', 'padding', 'opacity', 'transform', 'effects')
 FIELDS = ('input', 'textarea', 'select')
 MADE = ('before', 'after')
@@ -132,11 +131,11 @@ def described(node, icons, place=True):
         words += borders(node['border']) if 'border' in node else []
         words += [f"r:{sides(node['radius']) if isinstance(node['radius'], list) else number(node['radius'])}"] if 'radius' in node else []
         words += [f"shadow:{shadows(node['shadow'])}"] if 'shadow' in node else []
-        words += [SCROLLS[node['overflow']]] if node.get('overflow') in SCROLLS and node['tag'] not in FIELDS else []
+        words += ['scrolls' if re.search('auto|scroll', node['overflow']) else 'clips'] if 'overflow' in node and node['tag'] not in FIELDS else []
     words += [f'{key}:{number(node[key])}' for key in ('opacity', 'transform', 'z') if key in node]
     words += [f"{name}:{shadows(value) if name == 'text-shadow' else value}" for name, value in node.get('effects', {}).items()]
     if 'hint' in node:
-        words += [f'"{node[key]}" {face(dict(node["hint"], **({} if key == "placeholder" else {"color": node["color"]})))}{" (hint)" if key == "placeholder" else ""}' for key in ('value', 'placeholder') if key in node]
+        words += [f'"{node[key]}" {face(dict(node["hint"], **({} if key == "placeholder" else {"color": node.get("color") or "#00000000"})))}{" (hint)" if key == "placeholder" else ""}' for key in ('value', 'placeholder') if key in node]
     words += [f"label:{node['label']}"] if 'label' in node else []
     return ' '.join(words)
 
@@ -150,7 +149,7 @@ def whole(node):
 
 
 def parts(node):
-    return [child for child in node.get('children', []) if not whole(node) or not plain(child)]
+    return [child for child in node.get('children', []) if not whole(node) or not plain(child.get('at', child))]
 
 
 def lines_of(node, icons, depth=0, place=True):
@@ -203,8 +202,32 @@ def outline(tree, icons):
     return lines_of(folded(tree, icons), icons)
 
 
-def counted(counts, order):
-    return ', '.join(f'{value} x{times}' if times > 1 else str(value) for value, times in sorted(counts.items(), key=order))
+def tokens_for(kind, value, tokens, run):
+    color = re.fullmatch(r'#[0-9a-f]{6,8}', value.split(',')[-1])
+    if kind in COLORED:
+        return tokens.color(color[0], COLORED[kind]) if color else None
+    if kind == 'Text styles':
+        return tokens.text(run['size'], run['weight'], run.get('spacing', 0), run.get('height'), run.get('font', ''))
+    if kind == 'Shadows':
+        shadow = re.fullmatch(r'(-?[\d.]+),(-?[\d.]+),([\d.]+)(?:,(-?[\d.]+))?,(#[0-9a-f]+)', value)
+        return tokens.shadow(*(float(length or 0) for length in shadow.groups()[:4]), shadow[5]) if shadow else None
+    upper = re.fullmatch(r'([\d.]+),\1,0,0', value) if kind == 'Radii' else None
+    if upper:
+        return tokens.upper_radius(float(upper[1]))
+    if kind in ('Radii', 'Gaps and padding'):
+        return (tokens.radius if kind == 'Radii' else tokens.space)(float(value)) if re.fullmatch(r'[\d.]+', value) else None
+    return None
+
+
+def counted(kind, counts, order, tokens, runs):
+    told = []
+    for value, times in sorted(counts.items(), key=order):
+        names = tokens_for(kind, value, tokens, runs.get(value)) if tokens else None
+        told.append(f"{value}{f' x{times}' if times > 1 else ''}{'' if names is None else ' = ' + (' / '.join(names) or 'new')}")
+    return ', '.join(told)
+
+
+COLORED = {'Text colors': 'text', 'Backgrounds': 'fill', 'Borders': 'line'}
 
 
 def by_count(item):
@@ -219,14 +242,15 @@ def by_value(item):
     return float(re.match(r'[\d.]+', item[0])[0])
 
 
-def summary(trees):
+def summary(trees, tokens=None):
     orders = {'Fonts': by_count, 'Text styles': by_size, 'Text colors': by_count, 'Backgrounds': by_count, 'Borders': by_count, 'Radii': by_value, 'Shadows': by_count, 'Gaps and padding': by_value}
-    found = {name: Counter() for name in orders}
+    found, runs = {name: Counter() for name in orders}, {}
 
     def visit(node, told=False):
         for run in [] if told else node.get('runs', []):
             size, _, *rest = face({**run, 'color': '-'}).split(' ')
             found['Text styles'][' '.join([size, *rest])] += 1
+            runs[' '.join([size, *rest])] = run
             found['Text colors'][run['color']] += 1
             found['Fonts'][run['family']] += 1
         if node['tag'] != 'svg':
@@ -241,4 +265,7 @@ def summary(trees):
 
     for tree in trees:
         visit(tree)
-    return [f'{name}: {counted(counts, orders[name])}' for name, counts in found.items() if counts]
+    if tokens:
+        tokens.drawn_in([value.split(',')[-1] for kind in COLORED for value in found[kind]], next((name for name, _ in found['Fonts'].most_common(1)), ''))
+    lines = [f'{name}: {counted(name, counts, orders[name], tokens, runs)}' for name, counts in found.items() if counts]
+    return [*([f'After = stands the token of this project with that value, the most used first, and new where none has it. Colors are those of {tokens.skin}.'] if tokens else []), *lines]

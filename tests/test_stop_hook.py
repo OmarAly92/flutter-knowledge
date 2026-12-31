@@ -302,6 +302,7 @@ class StopHookTests(unittest.TestCase):
         self.write(self.FORM.replace('home_form', 'home_count'), 'class HomeCubit {\n  int count = 0;\n}\n\nclass HomeCount extends StatelessWidget {\n'
                    '  Widget build(BuildContext context) => AppText(context.read<HomeCubit>().count);\n}\n')
         self.write('assets/translations/ar.json', '{}')
+        self.write('lib/core/helpers/extensions/router_extensions.dart', 'extension Navigation on BuildContext {\n  void pop<T>([T? result]) => Navigator.pop(this, result);\n}\n')
         self.write('pubspec.yaml', 'name: app\ndependencies:\n  material_ui: ^1.0.0\n')
         samples = {
             'widget_method': (self.FORM, 'class HomeForm {\n  Widget _buildNew() => const AppText();\n}\n'),
@@ -315,6 +316,8 @@ class StopHookTests(unittest.TestCase):
             'typed_digits': (self.FORM, 'final field = AppTextField(textInputAction: next, inputFormatters: [FilteringTextInputFormatter.digitsOnly]);\n'),
             'material_ui_texts': ('lib/my_app.dart', 'final app = MaterialApp(localizationsDelegates: context.localizationDelegates);\n'),
             'untyped_locator': ('lib/feature/home/home_injection.dart', 'void registerHome() => sl.registerFactory<XCubit>(() => XCubit(sl()));\n'),
+            'raw_navigator': (self.FORM, 'void close() => Navigator.pop(context);\n'),
+            'widget_per_file': (self.FORM, 'class HomeForm extends StatelessWidget {}\n\nclass _HomeRow extends StatelessWidget {}\n'),
             'token': (self.FORM, 'final padding = EdgeInsets.all(16);\n'),
             'print': (self.FORM, 'void show() => print(name);\n'),
             'error_boundary': (logic + 'home_cubit.dart', 'void load() {\n  throw StateError(message);\n}\n'),

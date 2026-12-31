@@ -2,6 +2,7 @@ import { gunzipSync } from 'node:zlib';
 import { sendGet } from './app-dio.mjs';
 import { isSecret, withoutKeys } from './secrets.mjs';
 
+const ONLY_COUNTS = /(?:^|\/)(?:analytics|events?|stat(?:istic)?s|track(?:ing)?|telemetry|metrics|logs?|beacons?|heartbeats?|ping|presence|devices?|(?:push|fcm|device)[-_]?tokens?)(?:\/|$)/i;
 const NOT_RECORDED = 'The requests of this app cannot be recorded. That works for apps with dart:io, so not on the web.';
 const MAX_KEPT = 200;
 const MAX_LISTED = 30;
@@ -52,7 +53,7 @@ export function address(uri) {
   return withoutKeys(`${url.host}${url.pathname}${query ? `?${query}` : ''}`);
 }
 
-function typeOf(headers = {}) {
+export function typeOf(headers = {}) {
   return Object.entries(headers).find(([name]) => name.toLowerCase() === 'content-type')?.[1]?.join(';') ?? '';
 }
 
@@ -69,6 +70,14 @@ function isJson(text) {
   } catch {
     return false;
   }
+}
+
+export function onlyCounts(path) {
+  return ONLY_COUNTS.test(path);
+}
+
+export function isChange({ method }) {
+  return !['GET', 'HEAD', 'OPTIONS'].includes(method);
 }
 
 function isCheck({ method, response = {} }) {
@@ -93,11 +102,19 @@ export function shownBody(text, isBrief) {
   }
 }
 
+function unzipped(bytes) {
+  const raw = Buffer.from(bytes ?? []);
+  return raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw;
+}
+
+export function bodyOf(bytes) {
+  return unzipped(bytes).toString();
+}
+
 function bodyText(bytes, headers) {
   const type = typeOf(headers);
-  const raw = Buffer.from(bytes ?? []);
-  if (raw.length === 0) return 'empty';
-  const body = raw[0] === 0x1f && raw[1] === 0x8b ? gunzipSync(raw) : raw;
+  const body = unzipped(bytes);
+  if (body.length === 0) return 'empty';
   const text = body.toString();
   if (isJson(text)) return shownBody(text);
   if (type.includes('urlencoded')) return JSON.stringify(shorten(Object.fromEntries(new URLSearchParams(text))));
@@ -149,6 +166,14 @@ export class AppRequests {
 
   async #all() {
     return (await this.#ask('getHttpProfile')).requests;
+  }
+
+  async recorded() {
+    return this.possible ? this.#all() : [];
+  }
+
+  whole({ id }) {
+    return this.#ask('getHttpProfileRequest', { id });
   }
 
   async failed(since, most) {

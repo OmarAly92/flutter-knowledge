@@ -14,7 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,6 +30,7 @@ LONGEST_OF_THE_APP = 20000
 class Backend(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     changed = []
+    cars = [{'id': 1, 'name': 'Kia Sportage', 'seats': 3, 'load': 60}, {'id': 2, 'name': 'Toyota Corolla', 'seats': 3, 'load': 50}]
 
     def answer(self, status, body):
         data = json.dumps(body).encode()
@@ -44,15 +45,32 @@ class Backend(BaseHTTPRequestHandler):
             return self.answer(200, {'data': [{'id': 1}, {'id': 2}, {'id': 3}]})
         if self.path.startswith('/mine'):
             return self.answer(200, {'data': [{'id': 1, 'stops': [1, 2]}, {'id': 2, 'stops': []}], 'page': 1})
+        if self.path == '/cars':
+            return self.answer(200, {'data': self.cars})
         if self.path == '/gone':
             return self.answer(404, {'message': 'No such picture'})
+        if self.path == '/me':
+            isKnown = self.headers.get('authorization') == 'Bearer new'
+            return self.answer(200 if isKnown else 401, {'name': 'Mona Ali'} if isKnown else {'message': 'Too old'})
         time.sleep(1.5)
         self.answer(200, {'data': [{'id': number, 'note': None if number > 2 else 'x'} for number in range(5)]})
 
     def do_POST(self):
         self.changed.append(self.path)
-        self.rfile.read(int(self.headers.get('content-length', 0)))
+        self.rfile.read(int(self.headers.get('content-length', 0)) or -1) if self.headers.get('content-length') else self.chunks()
+        if self.path == '/session/extend':
+            return self.answer(200, {'token': 'new'})
         self.answer(422, {'message': 'Wrong phone', 'access_token': 'answer-secret'})
+
+    def chunks(self):
+        while (size := int(self.rfile.readline() or b'0', 16)):
+            self.rfile.read(size + 2)
+        self.rfile.readline()
+
+    def do_PATCH(self):
+        car = next(car for car in self.cars if self.path == f"/cars/{car['id']}")
+        car.update(json.loads(self.rfile.read(int(self.headers.get('content-length', 0)))))
+        self.answer(200, car)
 
     def log_message(self, *_):
         pass
@@ -171,6 +189,7 @@ def drive(check, project):
     check('shortens a list and names its empty fields', 'http_requests', '…3 more. Null or missing in some of the 5: note', find='/trips')
     states(check, steps)
     again(steps)
+    truth(steps)
     _, *pictures = steps('takes a picture', 'back', 'tap Count 0', 'tap Count 1', picture=True)
     size = [int.from_bytes(picture[start:start + 4], 'big') for picture in pictures for start in (16, 20)]
     check.that('gives it the size of the screen', size == [800, 600], size)
@@ -186,7 +205,7 @@ def drive(check, project):
     source.write_text(source.read_text().replace("'Sum $count'", "'Total $count' +"))
     steps('names the error in code that does not compile', 'tap Dead', expect=('still runs the old code, because the project does not compile:\n- ', 'lib/counter.dart:17:'), absent=('On the screen now:',))
     source.write_text(source.read_text().replace("'Total $count' +", "'Total $count'"))
-    check('restarts', 'hot_restart', 'Hot restarted the app.')
+    check('restarts', 'hot_reload', 'Hot restarted the app.', restart=True)
     steps('starts again', expect=('"Total 0"',))
     new_assets(check, project, source, steps)
     steps('opens the first screen again', 'tap Total 0', 'tap Add trip', 'reopen', expect=('- "Trips"\n', '"Total 0"', '"Trip 1"'), absent=('New trip',))
@@ -203,7 +222,7 @@ def drive(check, project):
 def first_change(check, project, steps):
     main, sent = project / 'lib/main.dart', [*Backend.changed]
     main.write_text(main.read_text().replace('  GetIt.instance.registerLazySingleton(() => api);\n', ''))
-    check('restarts an app that registers no client', 'hot_restart', 'Hot restarted the app.')
+    check('restarts an app that registers no client', 'hot_reload', 'Hot restarted the app.', restart=True)
     book = '`POST /mine/*/book`'
     steps('shows the states of a change before the app has a client', 'states POST /mine/*/book: tap Mine then tap Book', 'tap Again', expect=(
         f'{book}, offline:\n- icon "Back", button\n- "My trips"\n- "2 trips"\n- "Not booked"\n', '- "connectionError"\n', f'{book}, loading', '"Booking"', f'{book}, failed with a 500', '"badResponse"',
@@ -446,13 +465,29 @@ def match(steps):
     def drawn(text, x, y, right, line=20, size=14, weight=400, lines=1):
         return {'text': text, 'x': x, 'y': y, 'right': right, 'bottom': y + 16, 'lines': lines, 'size': size, 'weight': weight, 'color': '', 'line': line}
 
-    def shows(*texts):
-        design.with_suffix('.json').write_text(json.dumps({'width': 390, 'height': 844, 'scale': 2, 'texts': texts}))
+    def shows(*texts, **more):
+        design.with_suffix('.json').write_text(json.dumps({'width': 390, 'height': 844, 'scale': 2, 'texts': texts, **more}))
 
     shows(drawn('Mona 4.9 · 3 orders', 0, 0, 10, size=30, weight=700), drawn('Nothing here', 0, 0, 10), drawn('We go', 120, 300, 148, lines=2))
     steps('finds the same screen again and names what is off', 'match design/tight.png', 'look', expect=(
         ', 0.00 % of the pixels differ', ' still to fix', 'Space above "Mona 4.9 · 3 orders": ', '- "Mona 4.9 · 3 orders": size 14 instead of 30, weight 400 instead of 700',
         '- "We go": 1 lines instead of 2\n- Not on the screen: "Nothing here"\nNow: the screen looks the same as before.\n'))
+    picture = Image.open(design).convert('RGB')
+    fill = '%02x%02x%02x' % picture.getpixel((390, 1510))
+    ImageDraw.Draw(picture).rectangle((0, 1488, 779, 1687), fill='#0f766e')
+    picture.save(design)
+    code = (project / 'lib/tight.dart').read_text()
+    line = code[:code.index('FilledButton(')].count('\n') + 1
+    shows(drawn('We go', 120, 300, 148, lines=2), boxes=[{'kind': 'box', 'x': 0, 'y': 744, 'w': 390, 'h': 100, 'fill': '#0f766e', 'radius': [50] * 4}])
+    steps('names a box in another color with its line in the code', 'match design/tight.png', expect=(f'- Box 390x100 at 0,744 (lib/tight.dart:{line}): fill #{fill} instead of #0f766e',))
+    steps('draws a sheet over a page', 'back', 'tap Filter', 'match design/tight.png', expect=('`match design/tight.png`: ',))
+    sheet = Image.open(project / 'build/visual_diff/tight.png').convert('RGB')
+    ImageDraw.Draw(sheet).rectangle((0, 200, 779, 900), fill='#b91c1c')
+    sheet.save(design)
+    page = {**drawn('Trips', 200, 400, 240, size=30), 'behind': True}
+    shows(page, drawn('Only mine', 16, 790, 80), front=[[0, 780, 390, 844]], sheet=[0, 700, 390, 844], boxes=[{'kind': 'box', 'x': 0, 'y': 780, 'w': 390, 'h': 64, 'fill': '#ffffff'}], barrier='#0f172a73')
+    steps('compares only what lies over the page', 'match design/tight.png', 'back', 'tap Tight', expect=(
+        ', 0.00 % of the pixels differ', '- Only what lies over the page was compared, from 0,780 to 390,844: the page behind has a design of its own.\n', '- "Only mine": ', '- What lies over the page is 390x', ' instead of 390x144 at 0,700\n', '- The page behind is dimmed with #0000008a instead of #0f172a73\n'), absent=('"Trips": ', '"Trips" ', 'of the page behind is dimmed, not all'))
 
 
 def states(check, steps):
@@ -507,6 +542,14 @@ def again(steps):
     steps('takes back a choice before each state', 'states /stops?kind=Metro: tap Metro', expect=shown('/stops?kind=Metro', metro=', selected'))
 
 
+def truth(steps):
+    old = '/cars` has `seats` 2 instead of 3 for "Kia Sportage", and the app has not asked again.'
+    steps('names what the screen before still shows after a change', 'back', 'open cars-screen', 'tap Kia Sportage', 'enter Seats: 2', 'enter Load: 80.4', 'tap Save', expect=(
+        '- "Kia Sportage", "3 seats"', 'Typed "80.4" into "Load", and PATCH 127.0.0.1:', '/cars/1 sent `load: 804`.', 'This screen is older than `PATCH 127.0.0.1:', old))
+    steps('says it once', 'look', absent=('This screen is older',))
+    steps('is content once the app asked again', 'tap Reload', 'tap Toyota Corolla', 'enter Seats: 4', 'enter Load: 80', 'tap Save', 'tap Reload', 'back', expect=('- "Trips"\n',), absent=('This screen is older', 'Typed "'))
+
+
 def start(project, env, log):
     app = subprocess.Popen(
         ['flutter', '--show-test-device', 'run', '--no-pub', '-d', 'flutter-tester', f"--dart-define=SERVER={env['BACKEND']}"],
@@ -522,7 +565,8 @@ def start(project, env, log):
 
 
 def running(project):
-    return subprocess.run(['pgrep', '-f', str(project)], capture_output=True, text=True).stdout.split()
+    found = subprocess.run(['pgrep', '-fl', str(project)], capture_output=True, text=True).stdout.splitlines()
+    return [line for line in found if 'analysis-keeper' not in line]
 
 
 def launch(check, project, env):
@@ -537,6 +581,35 @@ def launch(check, project, env):
     check('uses the one it started', 'drive_app', '"Early 1"', absent=('Started the app',), steps=['tap Early 0'])
     check('restarts an app that would get its closed state owner back', 'drive_app', '`reopen` restarted the app, because opening this app again closes `VisitsCubit`', '"Early 0"', steps=['reopen', 'look'])
     check('goes on in it', 'drive_app', '"Early 1"', absent=('restarted',), steps=['tap Early 0'])
+    run = f"run -d flutter-tester --dart-define SERVER={env['BACKEND']} --dart-define SHARES=true"
+    saved = ('tap Kia Sportage', 'enter Seats: 5', 'enter Load: 60', 'tap Save')
+    old = 'by driver: `GET 127.0.0.1:'
+    check('gives a second person a phone of their own', 'drive_app', 'As driver, on Flutter test device:', '\nAs passenger, on Flutter test device:\nStarted the app on Flutter test device', steps=['as driver: open cars-screen', f'as passenger: {run}', 'open cars-screen'])
+    check('says when the screen of the other stays old', 'drive_app', 'Nothing changed here by itself within 4 seconds of `PATCH', 'This screen is older than `PATCH', old, '`seats` 5 instead of', steps=[f'as driver: {saved[0]}', *saved[1:], 'as passenger: look'])
+    check('and when it changes by itself', 'drive_app', 'By itself, after `PATCH', '"Kia Sportage", "7 seats"', absent=(old,), steps=['as passenger: tap Follow', f'as driver: {saved[0]}', 'enter Seats: 7', *saved[2:], 'as passenger: look'])
+    code = source.read_text()
+    source.write_text(code.replace("'Early $count'", "'Soon $count'"))
+    check('also when the same call brings in new code', 'drive_app', 'Hot reloaded the app', 'By itself, after `PATCH', '"Kia Sportage", "6 seats"', steps=[f'as driver: {saved[0]}', 'enter Seats: 6', *saved[2:], 'as passenger: look'])
+    source.write_text(code)
+    check('goes on alone on the first phone', 'drive_app', '"Early 1"', steps=['back', 'back', 'look'])
+    changed = list(Backend.changed)
+    check('goes round the app alone', 'drive_app', '- error after `tap Wide` on "Trips": A RenderFlex overflowed', 'lib/main.dart:', '`tap Dead` on "Trips"', 'held back with a made-up refusal', '- seen: "Trips"', absent=('reached the server',), steps=['explore 2 minutes'])
+    check.that('and sends none of its changes to the server', Backend.changed == changed, Backend.changed)
+    check('lets the app renew its session on the way', 'drive_app', '`explore 5 s`: ', 'no change to hold back', absent=('sign in',), steps=['open me-screen', 'explore 5 s'])
+    check.that('with the request that it has for this', {*Backend.changed[len(changed):]} == {'/session/extend'}, Backend.changed)
+    text = source.read_text()
+    breaks = threading.Timer(4, lambda: source.write_text(text.replace("'Early", "WRONG 'Early")))
+    breaks.start()
+    check('keeps what it found when the code is broken at the end', 'drive_app', '- seen: "', 'it could not start the app anew: the app has to be restarted to open it again, and it refused that because the project does not compile: ', steps=['explore 8 s'])
+    breaks.join()
+    source.write_text(text)
+    check('and starts it anew before anything else', 'drive_app', '`explore` had left the app cut off from its server, so this started it anew first.', '"Early 0"', steps=['look'])
+    changed = list(Backend.changed)
+    check('closes an app that keeps a change for later', 'drive_app', 'which sends `POST /shares`', 'the app keeps what it could not send and tries again as soon as it starts: `POST /notes`', 'So the app is closed now.', steps=['open notes-screen', 'explore 5 s'])
+    check('and says so before it starts it again', 'drive_app', '`explore` closed this app', '`POST /notes`', steps=['look'])
+    check.that('without sending it until then, nor what an isolate of the app sent', Backend.changed == changed, Backend.changed)
+    check('and then starts it as it is', 'drive_app', 'Started the app', '- "Trips"', steps=['look'])
+    check.that('which sends what it kept', {*Backend.changed[len(changed):]} == {'/notes'}, Backend.changed)
     code = main.read_text()
     main.write_text(code.replace('  WidgetsFlutterBinding.ensureInitialized();', "  WidgetsFlutterBinding.ensureInitialized();\n  Future<void>.delayed(const Duration(milliseconds: 500), () => throw StateError('No key was found'));"))
     check('names the reason when the app closes', 'drive_app', 'The app closed by itself. `drive_app` starts it again.', 'Exception: Bad state: No key was found', steps=['look'])

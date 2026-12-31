@@ -669,7 +669,7 @@ python3 benchmark/skill_selection.py prepare --root . --out benchmark/out/select
 ```
 
 Freeze both source trees before preparing. Each output contains a catalog, body
-hashes and the same 50 requests in `prompt.txt`, without expected answers. Give
+hashes and the same 51 requests in `prompt.txt`, without expected answers. Give
 only that prompt to a fresh agent per repetition and save its JSON decisions.
 Use the same provider, model and reasoning settings for both variants, with five
 independent repetitions each; record those settings with the results. Do not load

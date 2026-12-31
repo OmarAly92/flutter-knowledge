@@ -1,11 +1,19 @@
 async function readPage(page, run, blank) {
   const { document } = page;
-  if (run) await page.eval(`(async () => { ${run} })()`);
-  await document.fonts.ready;
+  const splash = await readied(page, run);
   const round = (value) => Math.round(value * 10) / 10;
   const styleOf = (element, pseudo) => page.getComputedStyle(element, pseudo);
+  const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+  const painted = (color) => {
+    if (!color || !page.CSS.supports('color', color)) return [];
+    const [, alpha = '1'] = /\/\s*([\d.]+)\)$/.exec(color) ?? [];
+    pen.clearRect(0, 0, 1, 1);
+    pen.fillStyle = color.replace(/\s*\/\s*[\d.]+\)$/, ')');
+    pen.fillRect(0, 0, 1, 1);
+    return [undefined, ...[...pen.getImageData(0, 0, 1, 1).data].slice(0, 3), alpha];
+  };
   const hex = (color) => {
-    const [, red, green, blue, alpha = '1'] = /rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?/.exec(color) ?? [];
+    const [, red, green, blue, alpha = '1'] = /rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?/.exec(color) ?? painted(color);
     return red === undefined ? '' : '#' + [red, green, blue, Math.round(alpha * 255)].map((part) => Number(part).toString(16).padStart(2, '0')).join('');
   };
   const short = (color) => hex(color).replace(/ff$/, '');
@@ -38,12 +46,16 @@ async function readPage(page, run, blank) {
     }
   };
   const MOST_DASHES = 2000;
-  const pointsOf = (shape, from, to) => {
+  const LEAST = 0.05;
+  const strokesOf = (shape, from, to) => {
     const at = (part) => shape.getPointAtLength(from + (to - from) * part);
     const [first, last] = [at(0), at(1)];
     const bent = [0.25, 0.5, 0.75].some((part) => Math.hypot(at(part).x - first.x - (last.x - first.x) * part, at(part).y - first.y - (last.y - first.y) * part) > 0.02);
+    if (!bent) return [[first, last]];
+    if (to - from < LEAST) return [[first], [last]];
     const middle = (from + to) / 2;
-    return bent ? [...pointsOf(shape, from, middle), ...pointsOf(shape, middle, to).slice(1)] : [first, last];
+    const [before, after] = [strokesOf(shape, from, middle), strokesOf(shape, middle, to)];
+    return [...before.slice(0, -1), [...before.at(-1), ...after[0].slice(1)], ...after.slice(1)];
   };
   const dashesOf = (shape, style) => {
     const length = shape.getTotalLength();
@@ -51,13 +63,14 @@ async function readPage(page, run, blank) {
     const once = style.strokeDasharray.split(/[\s,]+/).map((part) => parseFloat(part) * scale);
     const pattern = once.length % 2 ? [...once, ...once] : once;
     const period = pattern.reduce((sum, part) => sum + part, 0);
-    if (!(period > 0) || style.strokeDasharray.includes('%') || length / period > MOST_DASHES) return '';
+    const offset = (parseFloat(style.strokeDashoffset) * scale) % period;
+    if (!(period > 0) || style.strokeDasharray.includes('%') || length / period > MOST_DASHES || (offset === 0 && pattern[0] >= length)) return '';
     const parts = [];
-    for (let at = -((parseFloat(style.strokeDashoffset) * scale) % period) - period; at < length; at += period) {
+    for (let at = -offset - period; at < length; at += period) {
       let start = at;
       pattern.forEach((part, index) => {
         const [from, to] = [Math.max(start, 0), Math.min(start + Math.max(part, 0.01), length)];
-        if (index % 2 === 0 && to > from) parts.push(`M${pointsOf(shape, from, to).map(({ x, y }) => `${Number(x.toFixed(2))} ${Number(y.toFixed(2))}`).join('L')}`);
+        if (index % 2 === 0 && to > from) parts.push(...strokesOf(shape, from, to).filter((line) => line.length > 1).map((line) => `M${line.map(({ x, y }) => `${Number(x.toFixed(2))} ${Number(y.toFixed(2))}`).join('L')}`));
         start += part;
       });
     }
@@ -249,10 +262,35 @@ async function readPage(page, run, blank) {
   const nodes = [];
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   while (walker.nextNode()) nodes.push(walker.currentNode);
+  const clear = new Map();
+  const isClear = (element) => {
+    if (!element) return false;
+    if (!clear.has(element)) clear.set(element, Number(styleOf(element).opacity) === 0 || isClear(element.parentElement));
+    return clear.get(element);
+  };
+  const { right: wide, bottom: high } = document.body.getBoundingClientRect();
+  const coversAll = ({ left, top, right, bottom }) => left <= 1 && top <= 1 && right >= Math.min(page.innerWidth, wide) - 1 && bottom >= Math.min(page.innerHeight, high) - 1;
+  const opacityOf = (element) => (element ? Number(styleOf(element).opacity) * opacityOf(element.parentElement) : 1);
+  const dims = (element) => {
+    const color = hex(styleOf(element).backgroundColor);
+    const share = color ? (parseInt(color.slice(7), 16) / 255) * opacityOf(element) : 0;
+    return share > 0.1 && share < 0.95;
+  };
+  const barriers = [...document.body.querySelectorAll('*')].filter((element) => coversAll(element.getBoundingClientRect()) && dims(element));
+  const touches = document.createElement('style');
+  touches.textContent = '* { pointer-events: auto !important; }';
+  if (barriers.length > 0) document.head.append(touches);
+  const isBehind = (element, { left, top, width, height }) => {
+    if (barriers.length === 0) return false;
+    const inset = Math.min(4, width / 2);
+    const layers = [left + width / 2, left + inset, left + width - inset].map((across) => document.elementsFromPoint(across, top + height / 2)).find((all) => all.includes(element));
+    const above = layers?.findIndex((one) => barriers.includes(one));
+    return !layers || (above >= 0 && above < layers.indexOf(element) && !layers[above].contains(element));
+  };
   for (const node of nodes) {
     if (!node.data.trim() || node.parentElement.closest('script, style, noscript, svg')) continue;
     const style = styleOf(node.parentElement);
-    if (style.visibility === 'hidden' || node.parentElement.getClientRects().length === 0) continue;
+    if (style.visibility === 'hidden' || isClear(node.parentElement) || node.parentElement.getClientRects().length === 0) continue;
     symbolsIn(node.data, style, node.parentElement);
     const letters = [...node.data.matchAll(/[\p{L}\p{N}]/gu)];
     if (letters.length === 0) continue;
@@ -275,8 +313,10 @@ async function readPage(page, run, blank) {
       text: clean(node.data).trim(),
       x: rects[0].left, y: rects[0].top, right: rects[0].right, bottom: rects[0].bottom, lines: tops.length,
       size, weight: Number(style.fontWeight), color: hex(style.color), line: Math.round(Math.max(line, strut) * 100) / 100,
+      ...(isBehind(node.parentElement, rects[0]) && { behind: true }),
     });
   }
+  touches.remove();
 
   const hidden = [...document.body.querySelectorAll('*')].filter((element) => !/^(script|style|template|noscript|br)$/i.test(element.tagName) && styleOf(element).display === 'none' && styleOf(element.parentElement).display !== 'none' && !element.closest('svg'));
   const named = (element) => `${element.tagName.toLowerCase()}${element.id ? `#${element.id}` : [...element.classList].slice(0, 2).map((name) => `.${name}`).join('')}`;
@@ -290,5 +330,6 @@ async function readPage(page, run, blank) {
       if (unit === 'px' && more > 0) boxes.add(`${side} ${value} is ${value + more}`);
     }
   }
-  return { texts, tree, icons, metrics, symbols: [...symbols.values()], hidden: hidden.map((element) => `${named(element)} "${clean(element.textContent).trim().slice(0, 40)}"`), boxes: [...boxes], lower: [...lower], taller: [...taller] };
+  const { left, top } = document.body.getBoundingClientRect();
+  return { texts, tree, splash, failures: [...(page.boardFailures ?? [])], at: [round(left), round(top)], icons, metrics, symbols: [...symbols.values()], hidden: hidden.map((element) => `${named(element)} "${clean(element.textContent).trim().slice(0, 40)}"`), boxes: [...boxes], lower: [...lower], taller: [...taller] };
 }

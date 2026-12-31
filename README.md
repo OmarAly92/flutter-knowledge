@@ -47,8 +47,9 @@ In Claude Code, Codex and OpenCode the plugin also connects a small MCP server n
 
 | Tool | What the agent gets |
 | --- | --- |
-| `hot_reload`, `hot_restart` | Your running app with the new code, the runtime errors that follow, and what analysis and the conventions find in the changed files |
-| `drive_app` | Your app, started when it isn't running, with the new code after a whole flow of taps, texts and scrolls in one call: what each screen shows, new errors, what analysis and the conventions find in the changed files, the requests it sent and, on request, pictures and the widgets that were rebuilt. One kind of step shows a screen on a small phone with large text and in the app's other languages, and names what breaks with the text twice as large. Another compares it with the picture of its design and names each text that is off. Another shows it in every state, loading, empty, failed and offline, by answering its `dio` request with made-up replies. Steps also open any screen by the name of its route, answer the app with a photo, a face check, a scanned code, a place or a push, and work in the windows that the phone opens itself: a permission, a share sheet, a file picker or the page of a sign-in |
+| `hot_reload` | Your running app with the new code, restarted when that is asked for, the runtime errors that follow, and what analysis and the conventions find in the changed files |
+| `drive_app` | Your app, started when it isn't running, with the new code after a whole flow of taps, texts and scrolls in one call: what each screen shows, new errors, what analysis and the conventions find in the changed files, the requests it sent and, on request, pictures and the widgets that were rebuilt. One kind of step shows a screen on a small phone with large text and in the app's other languages, and names what breaks with the text twice as large. Another compares it with the picture of its design and names each text, box and icon that is off, with its line in the code. Another shows it in every state, loading, empty, failed and offline, by answering its `dio` request with made-up replies. Another goes round the app alone and names what breaks, while no change reaches the server. Steps also open any screen by the name of its route, answer the app with a photo, a face check, a scanned code, a place or a push, and work in the windows that the phone opens itself: a permission, a share sheet, a file picker or the page of a sign-in. Two people, such as a driver and a passenger, can use the app at once, each on a phone of their own. One step goes round the app alone and names errors, dead buttons and what breaks, without changing anything on your server. After a saved change the answer names what a screen still shows although the server says otherwise |
+| `run_tests` | The tests that your changes can touch, in seconds instead of most of a minute, or all of them: what failed with its line, and what changed in a golden picture in words, with the widget behind it. Works with your tests as they are, and leaves what it can't run to `flutter test` |
 | `get_runtime_errors` | Exceptions, overflows and logged errors in the running app, one line each with file and line |
 | `http_requests` | What the running app sent and what the server answered, with passwords, tokens and other secrets hidden, and the reply to a GET that no screen sends yet |
 | `widget_inspector` | The widgets on the current screen, with the file and line that creates each |
@@ -67,6 +68,13 @@ last builds, the app is up within seconds instead of being built again, also in 
 worktree and for a first start without its old data.
 In a project with several flavors or run configurations the agent takes the one for
 development and keeps to it.
+
+The first test run and the first analysis of a day start as they always did. When the agent
+asks again soon, the compiler of the tests stays open for a minute and Dart's analyzer for
+two, so the next answer comes in one to five seconds. On a project with 250,000 lines and
+2,150 golden pictures all tests took 2 minutes instead of 11. Both close by themselves, at
+once when memory runs short, and the analyzer takes 1 to 1.6 GB while it is open. Set
+`FLUTTER_KNOWLEDGE_OPEN_ANALYSIS=0` to keep the analyzer closed.
 
 The server uses the Dart SDK's own `dart mcp-server`, so it needs Dart 3.13 or newer, and
 `node` like the hooks. Nothing is added to your app. In Gemini CLI, Cursor, Kimi and Pi,
@@ -115,6 +123,11 @@ A third one, in Claude Code only, refuses a `cat > file` that has nothing to rea
 command with a heredoc Claude Code keeps the input open, so such a `cat` waits until the
 command runs out of time. Agents wrote one in 10 of 116 benchmark runs, and most of those
 stood still for two minutes or more. Set `FLUTTER_KNOWLEDGE_INPUT_GUARD=0` to turn it off.
+
+Two more, in Claude Code only, answer what the tools do faster: a `flutter test` typed by hand
+is refused with the `run_tests` call to make instead, twice in a session at most, and a plain
+`flutter analyze` gets its findings from the open analyzer. Set `FLUTTER_KNOWLEDGE_TEST_GUARD=0`
+or `FLUTTER_KNOWLEDGE_OPEN_ANALYSIS=0` to turn them off.
 
 The last one, in Claude Code only, writes a crash of one of the plugin's own scripts into
 [its log](#the-plugins-folder-in-your-project).
@@ -189,6 +202,12 @@ You can use an ordinary request instead:
 
 ```text
 Build the login and signup screens from ./design/app.html.
+```
+
+Boards of Claude Design (`.dc.html`) work the same way, one of them or their whole folder:
+
+```text
+Build the trips flow from the boards in ./design/trips/.
 ```
 
 Name the screens or feature you want implemented. The agent uses the existing core, selected packages and conventions, then captures Flutter output, compares supplied design states and reports measured differences. It also checks applicable behavior and regression variants, inspects candidate images, and runs ordinary golden tests after local baseline approval. States without a supplied design reference are reported separately from source-verified states. You do not need to select the verification skills yourself.
@@ -314,7 +333,7 @@ to select affected suites and compare skill discovery on identical requests.
 | **flutter-init** | Detect packages and create or refresh `.flutter-knowledge/config.yaml`; explicit empty-starter initialization also adds/resolves selected dependencies. | On request or config-only discovery before package-dependent work when config is absent |
 | **flutter-core** | Create/complete the full foundation explicitly or in a fresh app; fill only task-required core gaps in existing apps, preserving working equivalents. | Explicit setup or automatic readiness during implementation; never read-only planning/review |
 | **flutter-knowledge** | The map: always-on hard rules plus which skill to invoke before writing each kind of code. | Host hook/context loading or task-based discovery as described above |
-| **flutter-feature-structure** | Feature folder tree, `_screen` suffix, the `lib/core/` folders, mirroring an existing equivalent file. | On demand, via `flutter-knowledge` or `/flutter-feature-structure` |
+| **flutter-feature-structure** | Feature folder tree, `_screen` suffix, the `lib/core/` folders, mirroring an existing equivalent file, and moving or renaming with every import. | On demand, via `flutter-knowledge` or `/flutter-feature-structure` |
 | **flutter-data-layer** | Models, params, remote data sources, repositories, `EndPoints`, `Failure`. | On demand, via `flutter-knowledge` or `/flutter-data-layer` |
 | **flutter-state-management** | Cubit + state classes, per-method state naming, data and controller lifecycle. | On demand, via `flutter-knowledge` or `/flutter-state-management` |
 | **flutter-screen-ui** | Screen/Body split, widget structure, core wrappers, design tokens through `context.tokens`, localization, navigation. | On demand, via `flutter-knowledge` or `/flutter-screen-ui` |
@@ -340,8 +359,8 @@ conventions above. The Figma, verification and golden skills were adapted from [
 | --- | --- |
 | **figma-to-widget** | Turns a Figma frame into widgets: Auto Layout to `Row`/`Column`, gaps to `VerticalSpace`, variables and styles to `context.tokens`, component instances to existing core widgets, `Stack` only where layers overlap. |
 | **set-theme-from-html** | Applies the whole HTML design after automatic core readiness when needed: original assets/fonts, all seven theme groups and component mappings, with scoped source-backed checks. Invoke `/set-theme-from-html <html-design-path>` before later screen implementation. |
-| **html-to-widget** | Turns an HTML prototype into widgets: reads the computed CSS with `scripts/layout-tree.js`, then maps flex to `Row`/`Column`, gaps to `VerticalSpace`, values to `context.tokens`, and JS-toggled states to cubit states. |
-| **visual-verification** | Requires per-screen reference/Flutter/diff evidence and overall/worst-region percentages. Captures at matching viewport/DPR (default 750×1624), diffs them with `scripts/compare.py`, and fixes until it matches — four rounds of guesses, then only fixes whose cause is known. |
+| **html-to-widget** | Turns an HTML prototype or boards of Claude Design into widgets: one command prints the computed layout, your project's own token beside each value and what no design shows on a small phone, then it maps flex to `Row`/`Column`, gaps to `VerticalSpace`, values to `context.tokens`, and JS-toggled states to cubit states. |
+| **visual-verification** | Requires per-screen reference/Flutter/diff evidence and overall/worst-region percentages. Captures at matching viewport/DPR (default 750×1624), diffs them with `scripts/compare.py`, checks every box and icon with `scripts/box_check.py`, and fixes until it matches — four rounds of guesses, then only fixes whose cause is known. |
 | **golden-tests** | Locks the matched screen in plain `flutter_test` goldens through a shared harness (the app's theme, real fonts and shadows), across the other skin, Arabic, 2× text and a small phone. |
 
 These skills ship with `flutter-knowledge` on every supported harness.

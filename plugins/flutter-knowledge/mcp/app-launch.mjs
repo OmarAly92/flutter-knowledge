@@ -1,15 +1,14 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isLocked } from './android-phone.mjs';
 import { afterBuild, bundleInputs, changedByBuild, codeOf, dateAnew, differences, dropBuild, filesOfBuild, findBuild, isStored, leftOut, named, nativeInputs, needsBothArchitectures, onlyForThisMac, preparedInputs, resolvePackages, stampsOf, storeBuild, useBuild } from './app-build.mjs';
-import { allowAhead, isCalled, isOpenedHere, leaveDevice, noteInstalled, onDevice, openDevice, pickDevice, removeApp, runsHere } from './devices.mjs';
-import { changedAfter, eachLine, flutterCall, packageName, packagesOf, readRecord, writeRecord } from './project.mjs';
+import { TEST_DEVICE, allowAhead, isMeant, isOpenedHere, leaveDevice, noteInstalled, onDevice, openDevice, pickDevice, removeApp, runsHere } from './devices.mjs';
+import { LAUNCHES, changedAfter, claim, datedApps, eachLine, flutterCall, packageName, packagesOf, readRecord, release, writeRecord } from './project.mjs';
 import { Refusal } from './refusal.mjs';
-import { overload } from './shell.mjs';
+import { endWithAll, overload } from './shell.mjs';
 import { parseRun, runArgs } from './run-config.mjs';
 import { VmLine, isNear } from './vm-line.mjs';
 
-const LISTS_WITHIN = 3000;
 const WAIT = 200000;
 const STOP_WAIT = 10000;
 const LOST_WAIT = 1500;
@@ -25,11 +24,15 @@ const BROKEN = /\.dart:\d+:\d+: Error: /;
 const NOT_OPENED = /Activity class \S+ does not exist/;
 const OTHER_ARCHITECTURE = 'x86_64';
 const NO_FLUTTER = '`flutter` is not on the PATH of these tools. A `pub get` with the Flutter of this project, such as `fvm flutter pub get`, tells them where it is.';
+const OPENS_WITHIN = 90000;
 const COMPILES = /^Running (?:Xcode build|Gradle task)/;
 const IN_KEYCHAIN = new Set(['flutter_secure_storage', 'firebase_auth']);
 const STACK_LINES = 40;
 const UNUSED = 60 * 60000;
 const HELD = new Map();
+const BUILDS = ['this computer', 'build'];
+const LONGEST_LINE = 10 * 60000;
+const LOOKS_AGAIN = 500;
 const LOG_MARK = /^(?:flutter: |[VDIWEF]\/flutter\s*\(\s*\d+\): )|(?:\u001b|\\\^\[)\[[\d;]*m/g;
 const CHATTER = new RegExp(
   `^(?:${[
@@ -65,20 +68,6 @@ export function closed(during, of = '') {
   return `The app${of} closed by itself${during ? ` during ${during}` : ''}. \`drive_app\` starts it again.`;
 }
 
-function endWithAll(child) {
-  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
-  const { stdout } = spawnSync('ps', ['-Ao', 'pid=,ppid='], { encoding: 'utf8', timeout: LISTS_WITHIN, killSignal: 'SIGKILL' });
-  const all = [...(stdout ?? '').matchAll(/^ *(\d+) +(\d+) *$/gm)].map(([, ...ids]) => ids.map(Number));
-  const below = (id) => all.filter(([, parent]) => parent === id).flatMap(([pid]) => [pid, ...below(pid)]);
-  const started = below(child.pid);
-  child.kill();
-  for (const pid of started) {
-    try {
-      process.kill(pid);
-    } catch {}
-  }
-}
-
 function eventIn(line) {
   if (!line.startsWith('[{')) return null;
   try {
@@ -109,6 +98,41 @@ async function slowedBy({ uri }) {
   return `${held || ''}${overload()}`;
 }
 
+let lastInLine = Promise.resolve();
+
+async function turnToBuild(now) {
+  const until = Date.now() + LONGEST_LINE;
+  const isOver = () => now.left || Date.now() > until;
+  const before = lastInLine;
+  let leave;
+  lastInLine = new Promise((done) => {
+    leave = done;
+  });
+  let [isFirst, waited] = [false, false];
+  before.then(() => {
+    isFirst = true;
+  });
+  await sleep(0);
+  while (!(isFirst && claim(...BUILDS)) && !isOver()) {
+    waited = true;
+    now.doing = 'waiting for another build on this computer';
+    await sleep(LOOKS_AGAIN);
+  }
+  let isFree = false;
+  const free = () => {
+    if (isFree) return;
+    isFree = true;
+    release(...BUILDS);
+    leave();
+  };
+  return { waited, free };
+}
+
+function startsEmpty({ ours, simulator, emulator, name }) {
+  if (ours) return '`fresh`';
+  return simulator || emulator ? `\`run -d ${name}\` and then \`fresh\`` : undefined;
+}
+
 export class AppLaunch {
   #root;
   #package;
@@ -118,18 +142,22 @@ export class AppLaunch {
   #args;
   #changed = [];
   #devices = new Set();
+  #last;
   #turn = Promise.resolve();
   #calls = 0;
   #used = 0;
+  #kept = new Map();
   #check;
   #closed = false;
   #storing;
   #follow;
+  #record;
 
-  constructor(root, name, follow) {
+  constructor(root, name, follow, record = LAUNCHES[0]) {
     this.#root = root;
     this.#package = packageName(root);
     this.#follow = follow;
+    this.#record = record;
     this.#of = name ? ` of \`${name}\`` : '';
     this.#check = setInterval(() => this.rest(), 60000);
     this.#check.unref();
@@ -151,6 +179,15 @@ export class AppLaunch {
   get own() {
     const { up, ended, uri, device } = this.#now ?? {};
     return up && !ended ? { uri, device: device.name, exact: true } : null;
+  }
+
+  async closeWith(app, kept) {
+    if (!this.owns(app)) return undefined;
+    const { device } = this.#now;
+    const empty = startsEmpty(device);
+    this.#kept.set(device.id, { requests: kept, empty });
+    await this.#end();
+    return `So the app is closed now. ${empty ? `${empty} starts it without its old data, and a` : 'A'} usual start sends what it kept.`;
   }
 
   use(work) {
@@ -210,7 +247,7 @@ export class AppLaunch {
       const kept = step === undefined || started ? undefined : 'The app was already running, so this went on from the screen it was on. `reopen` starts it at its first one.';
       return { device: wanted.device && there.device, started, kept };
     }
-    const goesOn = this.#isBuilding() && !other && (!wanted.device || isCalled(before.device, wanted.device));
+    const goesOn = this.#isBuilding() && !other && (!wanted.device || (await isMeant(this.#root, before.device, wanted.device)));
     if (before?.problem && step === undefined && changedAfter(this.#root, before.begun).length === 0) {
       this.#toldFailure();
       return { answer: before.problem };
@@ -291,8 +328,8 @@ export class AppLaunch {
     const { device: last, up, ended } = this.#now ?? {};
     const goesOn = up && !ended && (wanted ? [last.id, last.name].includes(wanted) : !fresh || last.ours);
     if (!goesOn) await makeRoom?.();
-    const isHeld = (id) => HELD.has(id) && HELD.get(id) !== this;
-    const device = goesOn ? { ...last, open: true, installed: undefined } : await pickDevice(this.#root, wanted, { last: [...this.#devices].at(-1), isHeld, fresh });
+    const isHeld = (id) => id !== TEST_DEVICE.id && HELD.has(id) && HELD.get(id) !== this;
+    const device = goesOn ? { ...last, open: true, installed: undefined } : await pickDevice(this.#root, wanted, { last: this.#last, isHeld, fresh });
     const holder = isHeld(device.id) ? HELD.get(device.id) : null;
     HELD.set(device.id, this);
     const reason = await this.#reasonAgainst(device, args, { fresh, goesOn, holder, elsewhere: wanted && elsewhere });
@@ -301,10 +338,12 @@ export class AppLaunch {
       else if (!this.#devices.has(device.id)) this.#leave(device.id);
       throw new Refusal(reason);
     }
+    for (const [id, unsent] of this.#kept) if (id !== device.id || fresh) unsent.isTold = false;
     await holder?.#giveUp(device.id);
     await this.#stop();
     for (const id of this.#devices) if (id !== device.id) this.#leave(id);
     this.#devices.add(device.id);
+    this.#last = device.id;
     const [asleep, lost, kept = fresh && last && last.id !== device.id && !last.ours && ` The app on ${last.name} was there before, so it keeps its data.`] = because;
     const now = { device, args, fresh, because: [asleep, lost, kept], begun: Date.now(), doing: 'opening the simulator', console: [], asked: new Map() };
     this.#now = now;
@@ -320,6 +359,11 @@ export class AppLaunch {
     if (fresh && device.platform && !device.simulator && !device.emulator) return `\`fresh\` takes the app and its data off the phone, and ${device.name} is a real one.`;
     if (holder?.#calls > 0 || holder?.#isBuilding()) return `the app${holder.#of || ' of this session'} is in use on ${device.name} right now. Without \`-d\` this one opens on a free simulator.`;
     if (goesOn) return null;
+    const unsent = fresh ? undefined : this.#kept.get(device.id);
+    if (unsent && !unsent.isTold) {
+      unsent.isTold = true;
+      return `\`explore\` closed this app, since it keeps what it could not send, here ${unsent.requests.map((one) => `\`${one}\``).join(', ')}, and sends it at its next start. ${unsent.empty ? `Put ${unsent.empty} first to start without its old data, or send` : 'Send'} the same call again, and the server gets it.`;
+    }
     const folder = elsewhere && (await runsHere(this.#root, device)) && (await elsewhere(device.name));
     if (folder) return `the app of \`${folder}\` is open on ${device.name}, started by another \`flutter run\`. Give that folder as \`project\` to use it, or take another simulator for this one.`;
     const { main, files = [] } = (await leftOut(this.#root, args, device.platform)) ?? {};
@@ -339,14 +383,28 @@ export class AppLaunch {
       now.allowed = [await allowAhead(this.#root, now.device.id, false)];
     }
     if (now.left) return;
-    if (build) {
-      await this.#openLast(now, build).catch(async (error) => {
-        await this.#endChild(now);
-        if (now.console.some(({ line }) => BROKEN.test(line))) throw error;
-        now.unopened = true;
-      });
-    }
+    if (build) await this.#tryLast(now, build);
     if (now.up || now.left) return;
+    const { waited, free } = await turnToBuild(now);
+    now.built = () => setTimeout(free, OPENS_WITHIN).unref();
+    try {
+      const made = waited && !now.unopened && isStored(now.device) ? findBuild(this.#root, now.args, now.device) : {};
+      if (made.build && !now.left) await this.#tryLast(now, made.build);
+      if (!now.up && !now.left) await this.#buildAnew(now, made.reasons ?? reasons);
+    } finally {
+      Promise.resolve(this.#storing).finally(free);
+    }
+  }
+
+  async #tryLast(now, build) {
+    await this.#openLast(now, build).catch(async (error) => {
+      await this.#endChild(now);
+      if (now.console.some(({ line }) => BROKEN.test(line))) throw error;
+      now.unopened = true;
+    });
+  }
+
+  async #buildAnew(now, reasons) {
     const before = await filesOfBuild(this.#root);
     await this.#build(now, reasons);
     if (now.left) return;
@@ -409,10 +467,12 @@ export class AppLaunch {
   }
 
   #markUp(now, up = Date.now()) {
+    this.#kept.delete(now.device.id);
     Object.assign(now, { up: true, after: afterBuild(this.#root, now, nativeInputs(this.#root, now.device.platform)) });
     noteInstalled(this.#root, now.device).catch(() => {});
-    writeRecord(this.#root, { uri: now.uri, args: now.args, begun: now.begun, up }, 'launch');
-    writeRecord(this.#root, { ...readRecord(this.#root), at: now.begun });
+    writeRecord(this.#root, { uri: now.uri, args: now.args, begun: now.begun, up }, this.#record);
+    const { by, ...record } = readRecord(this.#root);
+    writeRecord(this.#root, { ...record, at: Math.max(record.at ?? 0, now.begun), by: datedApps(by, now.uri, now.begun) });
   }
 
   async #launch(now, more, settings) {
@@ -455,7 +515,10 @@ export class AppLaunch {
       this.#follow(now.uri);
     }
     if (event === 'app.progress' && params.message) now.doing = params.message.replace(/\.+$/, '');
-    if (event === 'app.progress' && COMPILES.test(params.message)) this.#compiles(now);
+    if (event === 'app.progress' && COMPILES.test(params.message)) {
+      this.#compiles(now);
+      now.compiling = params.id;
+    } else if (event === 'app.progress' && params.finished && params.id === now.compiling) now.built?.();
     return event;
   }
 
@@ -502,7 +565,7 @@ export class AppLaunch {
   }
 
   async rest(after = UNUSED) {
-    const at = Math.max(this.#used, readRecord(this.#root).at ?? 0);
+    const at = Math.max(this.#used, (this.#record === LAUNCHES[0] && readRecord(this.#root).at) || 0);
     if (this.#now?.up && this.#calls === 0 && Date.now() - at > after) await this.#end();
   }
 

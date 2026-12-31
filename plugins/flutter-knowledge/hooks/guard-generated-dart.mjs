@@ -2,11 +2,20 @@
 
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { elsewhere, projectFolder, readRecord, writeRecord } from '../mcp/project.mjs';
 
 const GENERATED = ['.g.dart', '.freezed.dart', '.mocks.dart', '.gr.dart', '.gen.dart'];
-const GENERATOR = /\b(?:dart|pub) run\b|\b(?:build_runner|fluttergen|slang|make|melos|just|task|git)\b|\.sh\b/;
+const GENERATOR = /\b(?:dart|pub)['", ]+run\b|\b(?:build_runner|gen-l10n|fluttergen|slang|make|melos|just|task|git)\b|\.sh\b/;
+const KEYS = 'locale_keys.g.dart';
+const TEXTS = ['assets/translations', 'assets/lang', 'assets/langs', 'assets/l10n', 'assets/locales', 'assets/i18n'];
+const FORMS = new Set(['few', 'many', 'one', 'other', 'two', 'zero', 'male', 'female']);
 const STARTED = Date.now() - process.uptime() * 1000;
+const PLUGIN = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const SHEET = join(PLUGIN, 'skills/visual-verification/scripts/sheet.py');
+const MOVE = join(PLUGIN, 'mcp/move.mjs');
+const MOVED = /\b(?:git\s+)?mv\s[^\n;|&]*\blib\/[^\n;|&]*/;
+const REWRITES = /\bsed\s+-\S*i|\.(?:replace|write_text|sub)\(|perl\s+-\S*i/;
 const PATCH_TARGET = /^[ \t]*\*\*\* (?:Add File|Update File|Move to): (.+?)\s*$/gm;
 
 function readInput() {
@@ -36,13 +45,33 @@ function rewrittenByHand(root, { tool_input: toolInput, duration_ms: duration })
     return readdirSync(join(root, folder), { recursive: true })
       .filter((path) => isGenerated(path) && command.includes(basename(path)))
       .map((path) => join(root, folder, path))
-      .filter((file) => statSync(file).mtimeMs > STARTED - duration - 1000);
+      .filter((file) => statSync(file).mtimeMs > STARTED - duration - 1000)
+      .filter((file) => !(basename(file) === KEYS && holdsTheKeys(root, file)));
   });
+}
+
+function pathsIn(texts, path = '') {
+  return Object.entries(texts).flatMap(([key, value]) => {
+    const inside = value && typeof value === 'object' ? pathsIn(value, `${path}${key}.`) : [];
+    return FORMS.has(key) ? inside : [{ path: path + key, isText: inside.length === 0 }, ...inside];
+  });
+}
+
+function holdsTheKeys(root, file) {
+  try {
+    const folder = TEXTS.map((place) => join(root, place)).find((place) => existsSync(place));
+    const texts = readdirSync(folder).filter((name) => name.endsWith('.json')).flatMap((name) => pathsIn(JSON.parse(readFileSync(join(folder, name), 'utf8'))));
+    const keys = new Set([...readFileSync(file, 'utf8').matchAll(/^\s*static const (\w+)\s*=\s*(['"])(.+?)\2;$/gm)].filter(([, name, , path]) => name === path.replaceAll('.', '_')).map(([, , , path]) => path));
+    const known = new Set(texts.map(({ path }) => path));
+    return keys.size > 0 && [...keys].every((path) => known.has(path)) && texts.every(({ path, isText }) => !isText || keys.has(path));
+  } catch {
+    return false;
+  }
 }
 
 function regenerate(root, file) {
   const path = relative(root, file).split(sep).join('/');
-  const locale = basename(file) === 'locale_keys.g.dart';
+  const locale = basename(file) === KEYS;
   const source = locale
     ? 'Change the keys in both en.json and ar.json'
     : 'Change the source it is generated from';
@@ -96,11 +125,27 @@ function inAnotherCheckout(cwd, session) {
   return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext } };
 }
 
+function picturesByHand(cwd, { session_id: session, agent_id: agent = '', tool_input: { command = '' } = {} }) {
+  const key = `${session}\n${agent}`;
+  if (!session || !/\bImage\.new\(/.test(command) || !/\.paste\(/.test(command) || !projectFolder(cwd) || readRecord(key, 'sheet').told) return null;
+  writeRecord(key, { told: true }, 'sheet');
+  const additionalContext = `A script for this is there already: \`python3 "${SHEET}" <pictures or folders>\` puts pictures side by side with their names, small enough to read at once. \`--changed\` shows each picture that git calls changed before and now, with the places marked, \`--beside design/reference\` the design beside the app, and \`--crop x,y,width,height\` one part enlarged.`;
+  return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext } };
+}
+
+function movedByHand(cwd, { session_id: session, agent_id: agent = '', tool_input: { command = '' } = {} }) {
+  const key = `${session}\n${agent}`;
+  if (!session || !MOVED.test(command) || !REWRITES.test(command) || !projectFolder(cwd) || readRecord(key, 'move').told) return null;
+  writeRecord(key, { told: true }, 'move');
+  const additionalContext = `A script for this is there already: \`node "${MOVE}" <from> <to>\` moves Dart files or whole folders and lets Dart itself bring every import along, also in the tests, and \`--name <Old> <New>\` renames a class everywhere. Both name the errors that are new.`;
+  return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext } };
+}
+
 function main() {
   if (process.env.FLUTTER_KNOWLEDGE_GENERATED_GUARD === '0') return;
   const input = readInput();
   const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
-  const answer = input.hook_event_name === 'PostToolUse' ? (afterCommand(cwd, input) ?? inAnotherCheckout(cwd, input.session_id)) : beforeEdit(cwd, input);
+  const answer = input.hook_event_name === 'PostToolUse' ? (afterCommand(cwd, input) ?? inAnotherCheckout(cwd, input.session_id) ?? picturesByHand(cwd, input) ?? movedByHand(cwd, input)) : beforeEdit(cwd, input);
   if (answer) process.stdout.write(JSON.stringify(answer));
 }
 

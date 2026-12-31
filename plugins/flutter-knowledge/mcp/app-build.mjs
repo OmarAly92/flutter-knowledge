@@ -33,7 +33,7 @@ const hashes = new Map();
 const bundling = new Map();
 
 const timeOf = (...path) => statSync(join(...path), { throwIfNoEntry: false })?.mtimeMs ?? 0;
-const digest = (content) => createHash('sha256').update(content).digest('base64url').slice(0, 22);
+export const digest = (content) => createHash('sha256').update(content).digest('base64url').slice(0, 22);
 const slashed = (path) => path.split(sep).join('/');
 
 function filesIn(folder, options) {
@@ -52,7 +52,7 @@ function sources(folder, isWanted = () => true) {
   });
 }
 
-function filesUnder(folder) {
+export function filesUnder(folder) {
   return filesIn(folder, { withFileTypes: true }).flatMap((entry) => {
     const path = join(folder, entry.name);
     if (entry.name.startsWith('.')) return [];
@@ -60,11 +60,11 @@ function filesUnder(folder) {
   });
 }
 
-function ownFolders(root) {
+export function ownFolders(root) {
   return [resolve(root), ...packagesOf(root).filter(({ isOwn }) => isOwn).map(({ folder }) => folder)];
 }
 
-function hashOf(file) {
+export function hashOf(file) {
   const { mtimeMs, ctimeMs, size } = statSync(file, { throwIfNoEntry: false }) ?? {};
   if (size === undefined) return undefined;
   const stamp = `${mtimeMs} ${ctimeMs} ${size}`;
@@ -121,7 +121,7 @@ export function nativeInputs(root, platform) {
   return Object.assign(Object.fromEntries(plugins), ...ownFolders(root).map((folder) => hashed(root, builtIn(folder, platform))));
 }
 
-function engineOf(root) {
+export function engineOf(root) {
   try {
     return readFileSync(join(fileURLToPath(packageConfig(root).flutterRoot), 'bin/cache/engine.stamp'), 'utf8').trim();
   } catch {

@@ -2,6 +2,7 @@ import base64
 import fcntl
 import hashlib
 import http.server
+import io
 import itertools
 import json
 import os
@@ -18,7 +19,7 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -258,9 +259,10 @@ else:
         if given.get('scope') == {'state': 'objects/banner'}:
             log('banner', 'shown')
             return answer
-        if 'getBoxesForSelection' in code and 'double)>[' in code:
-            log('texts', code.split('double)>[')[1].split(']) {')[0])
-            answer['valueAsString'] = '\x1e'.join('\x1f'.join(map(str, line)) for line in app['measured'])
+        if 'getBoxesForSelection' in code and 'int, int)>[' in code:
+            log('texts', code.split('int, int)>[')[1].split(']) {')[0])
+            barrier = app.get('barrier', '') and f"{app['barrier']}\x1f390\x1f{app.get('dims', 844)}" if 'if (true && dims' in code else ''
+            answer['valueAsString'] = '\x1e'.join([barrier, *('\x1f'.join(map(str, line)) for line in app['measured'])])
             return answer
         if 'toByteData' in code:
             return {'type': '@Instance', 'id': 'objects/picture' if 'png' in code else 'objects/pixels'}
@@ -1122,12 +1124,12 @@ class ServerTests(RunningAppCase):
                                           {'method': 'server/discover'}, {'method': 'tools/list'})
         self.assertEqual((start['protocolVersion'], start['capabilities']), ('2025-06-18', {'tools': {}}))
         self.assertEqual(unknown['code'], -32601)
-        names = ['hot_reload', 'hot_restart', 'drive_app', 'get_runtime_errors', 'http_requests', 'widget_inspector', 'package_source', 'pub_dev_search', 'plugin_feedback']
+        names = ['hot_reload', 'drive_app', 'run_tests', 'get_runtime_errors', 'http_requests', 'widget_inspector', 'package_source', 'pub_dev_search', 'plugin_feedback']
         self.assertEqual([tool['name'] for tool in tools['tools']], names)
         self.assertTrue(all(tool['_meta'] == {'anthropic/alwaysLoad': True} for tool in tools['tools']))
         self.assertEqual([tool['name'] for tool in tools['tools'] if tool['annotations']['readOnlyHint']], names[3:-1])
         self.assertEqual([tool['name'] for tool in tools['tools'] if tool['annotations'].get('destructiveHint')], ['drive_app'])
-        self.assertLess(len(json.dumps(tools)), 7500)
+        self.assertLess(len(json.dumps(tools)), 8300)
         plain = self.base / 'plain'
         plain.mkdir()
         self.assertEqual(self.talk({'method': 'tools/list'}, cwd=plain), [{'tools': []}])
@@ -1209,7 +1211,7 @@ class ServerTests(RunningAppCase):
         self.write('pubspec.yaml', 'name: app\nflutter: {}\n')
         for path in ('assets/fonts/New.ttf', 'assets/icons/new.svg'):
             self.write(path, 'new')
-        self.assertEqual(self.ask('hot_restart'), 'Hot restarted the app. No runtime errors.')
+        self.assertEqual(self.ask('hot_reload', {'restart': True}), 'Hot restarted the app. No runtime errors.')
         self.assertEqual(self.calls('hot_reload', 'hot_restart', 'analyze'), ['analyze', 'hot_restart', 'hot_reload'])
         self.assertEqual([path for path in self.sent() if 'old' not in path.lower()], ['assets/fonts/New.ttf', 'assets/icons/new.svg', 'pubspec.yaml'])
         self.assertEqual(sorted(path.name for path in (self.project / 'assets').rglob('*')), ['New.ttf', 'en.json', 'fonts', 'icons', 'new.svg', 'translations'])
@@ -1223,7 +1225,7 @@ class ServerTests(RunningAppCase):
         self.write('assets/fonts/New.ttf', 'new')
         self.state['analyze'] = f"ERROR|COMPILE_TIME_ERROR|X|{self.project / SCREEN}|4|2|3|Undefined name 'trip'.\n"
         self.save()
-        self.assertIn("because the project does not compile:\n- Undefined name 'trip'.", self.ask('hot_restart'))
+        self.assertIn("because the project does not compile:\n- Undefined name 'trip'.", self.ask('hot_reload', {'restart': True}))
         self.assertEqual(self.calls('hot_reload', 'hot_restart'), [])
 
     def test_an_asset_that_a_failed_reload_lost_is_sent_again(self):
@@ -1244,7 +1246,7 @@ class ServerTests(RunningAppCase):
     def test_a_restart_that_fails_for_a_deleted_asset_is_tried_again(self):
         self.bundle('assets/icons/old.svg')
         self.write('assets/icons/new.svg', 'new')
-        self.assertEqual(self.ask('hot_restart'), 'Hot restarted the app. No runtime errors.')
+        self.assertEqual(self.ask('hot_reload', {'restart': True}), 'Hot restarted the app. No runtime errors.')
         self.assertEqual(self.calls('hot_reload', 'hot_restart', 'analyze'), ['hot_restart', 'analyze', 'hot_restart'])
         self.assertEqual(self.sent(), ['assets/icons/new.svg'])
 
@@ -1953,20 +1955,20 @@ class ServerTests(RunningAppCase):
         return base64.b64encode((folder / 'trips.png').read_bytes()).decode()
 
     def test_match_compares_a_screen_with_its_design_and_puts_the_phone_back(self):
-        texts = [('Trips', 20, 60), ('Cairo', 20, 100), ('Luxor', 20, 140), ('Aswan', 20, 180), ('Map', 200, 300)]
+        texts = [('Trips', 20, 60), ('Cairo', 20, 100), ('Luxor', 20, 140), ('Aswan', 20, 180), ('Map', 200, 300), ('9:41', 30, 14)]
         same = self.design((780, 1688), 'white', *texts)
         exact = [20, 60, 60, 80, 1, 14, 700, '102030ff']
-        measured = [exact, [20, 102, 60, 122, 1, 14, 700, '102030ff'], [20, 142, 60, 162, 1, 14, 700, '102030ff'], [23, 180, 63, 200, 1, 13, 600, 'ff0000ff'], []]
+        measured = [exact, [20, 102, 60, 122, 1, 14, 700, '102030ff'], [20, 142, 60, 162, 1, 14, 700, '102030ff'], [23, 180, 63, 200, 1, 13, 600, 'ff0000ff'], [], []]
         home, trips = screen(('text', 'Home')), screen(('text', 'Trips'))
         self.update(screens=[home, trips, trips, trips, trips], png=same, measured=measured)
         self.assertEqual(self.ask('drive_app', {'steps': ['tap Home', 'match design/reference/trips.png']}).splitlines(), [
-            '`match design/reference/trips.png`: under the limit, but 3 texts are still to fix, 0.00 % of the pixels differ and 0.00 % in the worst place, at 0,0. Insets 47/34. Pictures: build/visual_diff/trips.png and build/visual_diff/trips-diff.png:',
+            '`match design/reference/trips.png`: under the limit, but 4 texts are still to fix, 0.00 % of the pixels differ and 0.00 % in the worst place, at 0,0. Insets 47/34. Pictures: build/visual_diff/trips.png and build/visual_diff/trips-diff.png:',
             '- Space above "Cairo": 2 px too much', '- Space above "Aswan": 2 px too little', '- The other rows follow the one above them as in the design.',
             '- "Aswan": size 13 instead of 14, weight 600 instead of 700, color #ff0000 instead of #102030, 3 px too far right',
             '- Not on the screen: "Map"', 'No new runtime errors.'])
         found = [json.loads(line) for line in (self.fake / 'calls.log').read_text().splitlines()]
         self.assertEqual([call for call in found if call[0] in ('fit', 'banner')], [['fit', 'small'], ['banner', 'hidden'], ['banner', 'shown'], ['fit', 'own size']])
-        self.assertIn('("Trips", 20.00, 60.00)', next(call[1] for call in found if call[0] == 'texts'))
+        self.assertIn('("Trips", 20.00, 60.00, 0, 1)', next(call[1] for call in found if call[0] == 'texts'))
         self.design((780, 1688), 'black', *texts[:1])
         self.update(screens=[home] * 4, png=same, measured=[exact])
         answer, = self.talk({'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': ['match design/reference/trips.png 59/20'], 'picture': True}}})
@@ -1976,7 +1978,84 @@ class ServerTests(RunningAppCase):
         self.assertIn('- Every text is in its place, with its size, weight and color.', text)
         self.assertEqual(picture['data'], base64.b64encode((self.project / 'build/visual_diff/trips-diff.png').read_bytes()).decode())
         self.update(screens=[home])
-        self.assertIn('Step 1, `match design/none.png`: there is no picture at design/none.png.', self.ask('drive_app', {'steps': ['match design/none.png']}))
+        for name in ('design/none.png', 'design/my trips.png'):
+            self.assertIn(f'Step 1, `match {name}`: there is no picture at {name}.', self.ask('drive_app', {'steps': [f'match {name}']}))
+
+    def test_match_names_each_box_and_icon_that_is_off_with_its_line_in_the_code(self):
+        def page(card='#f0fdfa', corner=20, dot='#22c55e', bell='#6b7280', button=0):
+            picture = Image.new('RGB', (780, 1688), '#ffffff')
+            draw = ImageDraw.Draw(picture)
+            draw.rounded_rectangle((40, 200, 739, 439), radius=2 * corner, fill=card)
+            draw.ellipse((640, 240, 659, 259), fill=dot)
+            if bell:
+                draw.rectangle((60, 300, 91, 311), fill=bell)
+                draw.rectangle((70, 312, 81, 331), fill=bell)
+            draw.rectangle((40, 1000, 239, 1099 - button), fill='#0f766e')
+            data = io.BytesIO()
+            picture.save(data, 'PNG')
+            return data.getvalue()
+
+        self.design((780, 1688), 'white', ('Trips', 100, 150))
+        folder = self.project / 'design/reference'
+        (folder / 'trips.png').write_bytes(page())
+        facts = json.loads((folder / 'trips.json').read_text())
+        boxes = [{'kind': 'box', 'x': 20, 'y': 100, 'w': 350, 'h': 120, 'fill': '#f0fdfa', 'radius': [20] * 4}, {'kind': 'box', 'x': 320, 'y': 120, 'w': 10, 'h': 10, 'fill': '#22c55e', 'radius': [5] * 4},
+                 {'kind': 'icon', 'name': 'bell.svg', 'x': 28, 'y': 148, 'w': 20, 'h': 20, 'color': '#6b7280'}, {'kind': 'box', 'x': 20, 'y': 500, 'w': 100, 'h': 50, 'fill': '#0f766e'}]
+        (folder / 'trips.json').write_text(json.dumps({**facts, 'boxes': boxes}))
+        places = [[20, 100, 350, 120, 0, 'lib/core/card.dart:9', 'lib/trips.dart:30'], [320, 120, 10, 10, 0, 'lib/trips.dart:41'], [0, 0, 390, 844, 0, 'lib/main.dart:3']]
+        for changes, expected in (
+            ({}, ['- Every text is in its place, with its size, weight and color, and no box or icon is off.']),
+            ({'card': '#ffffff'}, ['- Box around "Trips" at 20,100 (lib/trips.dart:30): fill #ffffff instead of #f0fdfa']),
+            ({'corner': 8}, ['- Box around "Trips" at 20,100 (lib/trips.dart:30): radius 8 instead of 20']),
+            ({'dot': '#ef4444', 'bell': ''}, ['- Box 10x10 at 320,120 (lib/trips.dart:41): fill #ef4444 instead of #22c55e', '- Icon bell.svg at 28,148: is missing']),
+            ({'bell': '#111827', 'button': 8}, ['- Icon bell.svg at 28,148: color #111827 instead of #6b7280', '- Box 100x50 at 20,500: height 46 instead of 50']),
+        ):
+            with self.subTest(changes=changes):
+                self.update(screens=[screen(('text', 'Trips'))] * 3, png=base64.b64encode(page(**changes)).decode(), measured=[[100, 150, 140, 170, 1, 14, 700, '102030ff']],
+                            libraries={**READ_EXACTLY, 'package:flutter/src/widgets/widget_inspector.dart': 'parts/inspector'}, answers={'parts(false)': '\u001e'.join('\u001f'.join(map(str, place)) for place in places)})
+                first, *rest = self.ask('drive_app', {'steps': ['match design/reference/trips.png']}).splitlines()
+                self.assertEqual(rest[:-1], expected)
+                self.assertIn({'': '`: matches, ', 'dot bell': 'under the limit, but 2 boxes or icons are still to fix, ', 'corner': 'under the limit, but 1 box or icon is still to fix, '}.get(' '.join(changes), ''), first)
+        (folder / 'trips.json').write_text(json.dumps({**facts, 'boxes': [{'kind': 'box'}]}))
+        self.update(screens=[screen(('text', 'Trips'))] * 3, png=base64.b64encode(page()).decode(), measured=[[100, 150, 140, 170, 1, 14, 700, '102030ff']])
+        told = self.ask('drive_app', {'steps': ['match design/reference/trips.png']}).splitlines()
+        self.assertEqual(told[1:3], ['- Every text is in its place, with its size, weight and color.', "- Its boxes and icons could not be checked: KeyError: 'x'"])
+
+    def test_match_looks_only_at_what_lies_over_the_page(self):
+        def page(behind, sheet='#ffffff', top=500):
+            picture = Image.new('RGB', (780, 1688), (100, 110, 120))
+            draw = ImageDraw.Draw(picture)
+            draw.rectangle((0, 0, 779, 700), fill=behind)
+            draw.rectangle((0, 2 * top, 779, 1687), fill=sheet)
+            data = io.BytesIO()
+            picture.save(data, 'PNG')
+            return data.getvalue()
+
+        self.design((780, 1688), 'white', ('Trips', 20, 60), ('Cairo', 20, 540))
+        folder = self.project / 'design/reference'
+        facts = json.loads((folder / 'trips.json').read_text())
+        facts['texts'][0]['behind'] = True
+        boxes = [{'kind': 'box', 'x': 20, 'y': 100, 'w': 200, 'h': 60, 'fill': '#ff0000', 'behind': True}, {'kind': 'box', 'x': 0, 'y': 500, 'w': 390, 'h': 344, 'fill': '#ffffff'}]
+        (folder / 'trips.json').write_text(json.dumps({**facts, 'boxes': boxes, 'front': [[0, 500, 390, 844]], 'sheet': [0, 500, 390, 844], 'barrier': '#0f172a73'}))
+        (folder / 'trips.png').write_bytes(page('#336699'))
+        over = '- Only what lies over the page was compared, from 0,500 to 390,844: the page behind has a design of its own.'
+        fine = '- Every text is in its place, with its size, weight and color, and no box or icon is off.'
+        title, city = [20, 160, 60, 180, 1, 14, 700, '102030ff'], [20, 540, 60, 560, 1, 14, 700, '102030ff']
+        for name, changes, more, expected in (
+            ('scrolled behind', {'behind': '#993366'}, {}, ['matches', over, fine]),
+            ('another sheet', {'behind': '#993366', 'sheet': '#fff7ed'}, {}, ['does not match', over, '- Box around "Cairo" at 0,500: fill #fff7ed instead of #ffffff']),
+            ('a sheet that is too high', {'behind': '#993366', 'top': 420}, {'answers': {'parts(true)': '0\x1f420\x1f390\x1f424\x1f1\x1flib/core/sheet.dart:9\x1flib/sheet.dart:4\x1e20\x1f520\x1f350\x1f300\x1f1\x1flib/card.dart:2'}},
+                ['does not match', over, '- What lies over the page is 390x424 at 0,420 (lib/sheet.dart:4) instead of 390x344 at 0,500']),
+            ('a bar beside a right sheet', {'behind': '#993366'}, {'answers': {'parts(true)': '0\x1f500\x1f390\x1f344\x1f1\x1flib/sheet.dart:4\x1e0\x1f0\x1f390\x1f350\x1f1\x1flib/bar.dart:2'}}, ['does not match', over, fine]),
+            ('a missing text', {'behind': '#993366'}, {'measured': [[]]}, ['under the limit, but 1 text is still to fix', over, '- Not on the screen: "Cairo"']),
+            ('a bar beside the shade', {'behind': '#993366'}, {'dims': 780}, ['under the limit, but 1 box or icon is still to fix', over, '- Only 390x780 of the page behind is dimmed, not all 390x844']),
+            ('another shade', {'behind': '#993366'}, {'barrier': '#0000008a'}, ['under the limit, but 1 box or icon is still to fix', over, '- The page behind is dimmed with #0000008a instead of #0f172a73']),
+            ('nothing over it', {'behind': '#993366'}, {'barrier': '', 'measured': [title, city]}, ['does not match', '- Space above "Trips": 100 px too much', '- Space above "Cairo": 100 px too little', '- The other rows follow the one above them as in the design.', '- Box 200x60 at 20,100: fill #993366 instead of #336699'])):
+            with self.subTest(name):
+                self.update(screens=[screen(('text', 'Cairo'))] * 5, png=base64.b64encode(page(**changes)).decode(), libraries={**READ_EXACTLY, 'package:flutter/src/widgets/widget_inspector.dart': 'parts/inspector'},
+                            **{'answers': {'parts(true)': '', 'parts(false)': ''}, 'barrier': '#0f172a73', 'dims': 844, 'measured': [city], **more})
+                first, *rest = self.ask('drive_app', {'steps': ['match design/reference/trips.png']}).splitlines()
+                self.assertEqual([re.search(r'png`: (.*?), [\d.]+ %', first)[1], *rest[:-1]], expected)
 
     def compared(self, rows, line=None):
         picture = self.design((780, 1688), 'white', *[(text, x, y) for text, x, y, *_ in rows], line=line)
@@ -2453,7 +2532,7 @@ class ServerTests(RunningAppCase):
 
     def test_a_restarted_app_is_recorded_from_its_first_request(self):
         with self.on_this_computer(screens=[screen(('text', 'Home'))], requests=[request(1, 'GET', '/home', 200)], recording=True):
-            restarted, sent = self.talk(*({'method': 'tools/call', 'params': {'name': name}} for name in ('hot_restart', 'http_requests')))
+            restarted, sent = self.talk(*({'method': 'tools/call', 'params': {'name': name, 'arguments': given}} for name, given in (('hot_reload', {'restart': True}), ('http_requests', {}))))
         self.assertIn('Hot restarted the app.', restarted['content'][0]['text'])
         self.assertIn('- GET api.example.invalid/home 200', sent['content'][0]['text'])
 
@@ -2469,11 +2548,11 @@ class ServerTests(RunningAppCase):
             self.update(requests=[request(2, 'GET', '/trips', 200)], screens=[screen(('text', 'Cairo'))], Extension=[broken])
 
         broken = self.error('Null check operator used on a null value', SCREEN + ':8:9')
-        for tool, wanted in (('drive_app', 'On the screen now:\n- "Cairo"'), ('hot_restart', 'Null check operator used on a null value')):
+        for tool, given, wanted in (('drive_app', {}, 'On the screen now:\n- "Cairo"'), ('hot_reload', {'restart': True}, 'Null check operator used on a null value')):
             with self.subTest(tool), self.on_this_computer(**json.loads(json.dumps(start))):
                 self.write('lib/app_injection.dart', f'{tool}\n')
                 threading.Thread(target=reply, daemon=True).start()
-                self.assertIn(wanted, self.ask(tool))
+                self.assertIn(wanted, self.ask(tool, given))
                 log.unlink()
 
     def test_an_app_that_a_debugger_holds_or_that_was_restarted_says_so(self):
@@ -3243,6 +3322,43 @@ final class GetTripSuccessState extends TripState {
         '''), ['the Dart MCP server stopped answering. The next call starts it again'])
         self.assertIn("state['stop']()", self.logged('fake')[-1][1])
 
+    def test_two_people_use_the_app_on_a_phone_each(self):
+        cairo, waiting, accepted = screen(('text', 'Cairo', 'button')), screen(('text', 'Cairo'), ('text', 'Waiting')), screen(('text', 'Cairo'), ('text', 'Accepted'))
+        self.state['apps'] = {'ws://app': self.app(screens=[waiting], recording=True), 'ws://pixel': self.app(device='Pixel 11', isolate='isolates/4', screens=[cairo], recording=True)}
+        self.save()
+
+        def change(address, **values):
+            self.state = json.loads((self.fake / 'state.json').read_text())
+            self.state['apps'][address].update({'later': None, 'seen': None, **values})
+            self.save()
+
+        def driver_accepts(number, shown, **passenger):
+            now = int(time.time() * 1000000)
+            change('ws://pixel', screens=[cairo, cairo], **{'after requests': [request(number, 'POST', '/trips/1/accept', 200, startTime=now, response={'statusCode': 200, 'startTime': now, 'endTime': now + 1000, 'headers': {}})]})
+            change('ws://app', screens=[shown], **passenger)
+
+        def walk(*steps, **more):
+            return {'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': list(steps), **more}}}
+
+        both = walk('as driver: tap Cairo', 'as passenger: look')
+        reload = {'method': 'tools/call', 'params': {'name': 'hot_reload', 'arguments': {}}}
+        answers = self.talk(walk('as passenger: look', 'as driver: look'), lambda: driver_accepts(1, waiting, later=[0.6, accepted]), walk('as driver: tap Cairo', 'as passenger:'), lambda: driver_accepts(2, accepted), both,
+                            lambda: driver_accepts(3, waiting), walk('as driver: tap Cairo'), reload, lambda: change('ws://app', screens=[accepted]), walk('as passenger: look'), walk('look', device='Pixel'),
+                            walk('as Driver: tap Nowhere', 'as passenger: look', 'look'), walk('look', 'as driver: look'), walk('as driver: look', device='Pixel'), walk('as drivr: look'), walk('as c: look'), walk('as d: look'))
+        first, moved, still, _, _, reloaded, theirs, failed, unnamed, named, typo, _, many = [answer['content'][0]['text'].splitlines() for answer in answers]
+        people = lambda told: [line for line in told if line.startswith('As ')]
+        self.assertEqual(people(first), ['As passenger, on Test Phone:', 'As driver, on Pixel 11:'])
+        self.assertEqual(moved[moved.index('As passenger, on Test Phone:') + 1:][:3], ['By itself, after `POST api.example.invalid/trips/1/accept` by driver:', '- "Cairo"', '- "Accepted"'])
+        self.assertNotIn('undefined', ' '.join(moved))
+        self.assertIn('Nothing changed here by itself within 4 seconds of `POST api.example.invalid/trips/1/accept` by driver.', still)
+        self.assertEqual(reloaded[:3], ['As passenger, on Test Phone:', 'On the screen now:', '- "Cairo"'], 'what the reload of the tool changed came not by itself')
+        self.assertEqual(theirs[:2], ['On the screen now:', '- "Cairo", button'], 'a phone that somebody has is theirs, also by its name')
+        self.assertEqual((people(failed), failed[1].split(':')[0], failed[-1]), (['As Driver, on Pixel 11:'], 'Step 1, `tap Nowhere`', 'The 2 steps after that did not run.'))
+        self.assertIn('the first one has to as well', unnamed[0])
+        self.assertIn('so name it in a step', named[0])
+        self.assertIn('there is no `drivr` here, only `driver`.', typo[0])
+        self.assertIn('3 phones at once are the most, and passenger, driver, c have one each.', many[0])
+
     def test_drives_one_app_when_it_runs_on_several_devices(self):
         self.state['apps']['ws://tablet'] = self.app(device='Big Tablet', screens=[screen(('text', 'Two panes'))])
         self.state['apps']['ws://app']['screens'] = [screen(('text', 'One pane'))]
@@ -3252,6 +3368,19 @@ final class GetTripSuccessState extends TripState {
         self.assertIn('- "One pane"', answer)
         self.assertEqual(self.ask('drive_app', {'device': 'tablet'}).splitlines()[1], '- "Two panes"')
         self.assertIn('there is no device named "watch". There are', self.ask('drive_app', {'device': 'watch'}))
+
+    def test_a_walk_names_what_was_sent_as_another_value_and_what_stayed_old(self):
+        def trips(seats):
+            return {'data': [{'id': 1, 'name': 'Cairo', 'seats': seats}]}
+
+        form = screen(('field', 'Load', '', '10', '20'), ('text', 'Save', 'button'))
+        listed = screen(('text', 'Cairo', 'tappable', '10', '20', '', '5'), ('text', '3 seats', '', '10', '40', '', '5'))
+        sent = [request(1, 'GET', '/trips', 200, received=trips(3)), request(2, 'PATCH', '/trips/1', 200, sent={'seats': 2, 'load': 804, 'password': 'own-secret'}), request(50, 'GET', '/trips', 200, received=trips(2))]
+        self.update(screens=[form, form, listed], recording=True, requests=sent)
+        told = self.ask('drive_app', {'steps': ['enter Load: 80.4', 'tap Save']}).splitlines()
+        self.assertIn('Typed "80.4" into "Load", and PATCH api.example.invalid/trips/1 sent `load: 804`.', told)
+        self.assertIn('This screen is older than `PATCH api.example.invalid/trips/1`: `GET api.example.invalid/trips` has `seats` 2 instead of 3 for "Cairo", which the app has received already.', told)
+        self.assertEqual(told[-1], 'No new runtime errors.')
 
     def test_requests_show_their_bodies_and_no_secrets(self):
         self.assertIn('from now on. Repeat what sends the request', self.ask('http_requests'))
@@ -4180,7 +4309,7 @@ class RestTests(unittest.TestCase):
         self.assertWaits('''
             answers.push(await appThat((at) => ({ drawn: at > 900 }))());
             answers.push(await appThat(() => ({ drawn: false }))());
-        ''', (900, 'Home'), (4000, 'the app draws nothing any more, so an error has stopped it. `hot_restart` starts it again.'))
+        ''', (900, 'Home'), (4000, 'the app draws nothing any more, so an error has stopped it. `hot_reload` with `restart` starts it again.'))
 
     def test_a_flutter_that_names_no_parts_is_watched_from_outside(self):
         self.assertWaits('''
@@ -4235,7 +4364,8 @@ class LaunchTests(RunningAppCase):
     def runs(self):
         log = self.fake / 'calls.log'
         deadline = time.time() + 5
-        while time.time() < deadline and not any(word in log.read_text().splitlines()[-1] for word in ('"stopped"', '"killed"', '"failed"')) and '"run"' in log.read_text():
+        count = lambda *words: sum(any(f'"{word}"' in line for word in words) for line in log.read_text().splitlines())
+        while time.time() < deadline and count('stopped', 'killed', 'failed') < count('run'):
             time.sleep(0.05)
         found = [json.loads(line) for line in log.read_text().splitlines()]
         log.unlink()
@@ -4301,16 +4431,21 @@ class LaunchTests(RunningAppCase):
         self.write('packages/own/ios/Classes/Own.swift', 'old')
         self.write('ios/Runner/AppDelegate.swift', 'old')
         self.write('.flutter-plugins-dependencies', json.dumps({'plugins': {'ios': [{'name': 'camera', 'native_build': True}, {'name': 'http', 'native_build': False}]}}))
-        flags = '--dart-define-from-file=stage.json'
-        self.write('.vscode/launch.json', json.dumps({'configurations': [{'name': 'Staging', 'type': 'dart', 'toolArgs': [flags]}]}))
+        flags = ['--dart-define-from-file', 'stage.json', '--flavor', 'stage']
+
+        def launch(*given):
+            self.write('.vscode/launch.json', json.dumps({'configurations': [{'name': 'Staging', 'type': 'dart', 'toolArgs': given}]}))
+
+        launch('--flavor=stage', '--dart-define-from-file=stage.json')
         self.age_files()
         self.drive(['look'])
-        self.assertEqual(self.runs(), [['boot', 'SIM-2'], ['run', 'SIM-2', flags], ['stopped']])
+        self.assertEqual(self.runs(), [['boot', 'SIM-2'], ['run', 'SIM-2', *flags], ['stopped']])
         current, restarted, built = [['last build'], []], [['last build'], [['restarted']]], [[], []]
         texts, swift, project = 'assets/translations/en.json', 'ios/Runner/AppDelegate.swift', 'ios/Runner.xcodeproj/project.pbxproj'
         for reason, change, how, why in (
             ('nothing is new', lambda: None, current, ''),
             ('the same code with a new date', lambda: [os.utime(self.project / file) for file in (SCREEN, texts, swift, 'stage.json')], current, ''),
+            ('the same flags written another way', lambda: launch(*flags, '-t', 'lib/main.dart'), current, ''),
             ('Dart code', lambda: self.write(SCREEN, 'new\n'), restarted, ''),
             ('Dart code of an own package', lambda: self.write('packages/own/lib/own.dart', 'new\n'), restarted, ''),
             ('a text', lambda: self.write(texts, '{}'), restarted, ''),
@@ -4341,15 +4476,15 @@ class LaunchTests(RunningAppCase):
                 change()
                 answer, = self.drive(['look'])
                 because = f' It had to be built again, since this changed: {why}.' if why else ''
-                self.assertEqual(answer.splitlines()[0], f'Started the app on iPhone Two, a simulator without a window with `{flags}`.{because}')
+                self.assertEqual(answer.splitlines()[0], f'Started the app on iPhone Two, a simulator without a window with `{" ".join(flags)}`.{because}')
                 self.assertNotIn('Hot re', answer)
                 resolved = [['pub get']] if why == '`pubspec.yaml`' else []
-                self.assertEqual(self.runs(), [*resolved, ['run', *how[0], 'SIM-2', flags], *how[1], ['stopped']])
+                self.assertEqual(self.runs(), [*resolved, ['run', *how[0], 'SIM-2', *flags], *how[1], ['stopped']])
         self.change(run={'last build fails': True})
         self.assertIn('Its last build did not open, so it was built again.', self.drive(['look'])[0])
-        self.assertEqual(self.runs(), [['run', 'last build', 'SIM-2', flags], ['failed'], ['run', 'SIM-2', flags], ['stopped']])
-        self.assertIn('this changed: the arguments.', self.drive(['run --flavor stage', 'look'])[0])
-        self.assertEqual(self.runs()[0], ['run', 'SIM-2', '--flavor', 'stage'])
+        self.assertEqual(self.runs(), [['run', 'last build', 'SIM-2', *flags], ['failed'], ['run', 'SIM-2', *flags], ['stopped']])
+        self.assertIn('this changed: the arguments.', self.drive(['run --flavor other', 'look'])[0])
+        self.assertEqual(self.runs()[0], ['run', 'SIM-2', '--flavor', 'other'])
 
     def test_a_copy_of_the_project_opens_the_same_build(self):
         self.drive(['look'])
@@ -4377,6 +4512,7 @@ class LaunchTests(RunningAppCase):
         self.write('ios/Runner.xcodeproj/project.pbxproj', 'path = Flutter/Debug.xcconfig; PRODUCT_BUNDLE_IDENTIFIER = com.example.app;\n')
         for path in ('stage.json', '.env', secrets, 'ios/Flutter/Secrets-old.xcconfig', 'ios/Podfile.lock', 'build/notes.txt'):
             self.write(path, '{}')
+        self.write('.vscode/launch.json', json.dumps({'configurations': [{'name': 'Staging', 'type': 'dart', 'toolArgs': ['='.join(flags)]}]}))
         self.git('init', '-q')
         self.git('add', '-A')
         self.git('commit', '-qm', 'base')
@@ -4393,7 +4529,7 @@ class LaunchTests(RunningAppCase):
                 shutil.copy2(self.project / path, tree / path)
 
         nowhere, missing, first, same, home, there = self.drive(
-            {'project': 'nowhere', 'steps': ['look']}, {'project': name, 'steps': ['look']}, fetch, {'project': str(tree), 'steps': ['look']}, ['look'],
+            {'project': 'nowhere', 'steps': ['look']}, {'project': name, 'steps': ['look']}, fetch, {'project': str(tree), 'steps': ['run staging', 'look']}, ['look'],
             {'project': '.', 'steps': ['look']}, {'project': name + '/lib', 'steps': ['look']})
         self.assertEqual(nowhere, 'drive_app failed: `project` is the folder of a Flutter project, and `nowhere` has no pubspec.yaml.')
         self.assertEqual(missing, f'drive_app failed: git ignores `stage.json`, `.env`, `{secrets}`, so this worktree came without them. Copy them from `{self.project}`, then send the same steps again.')
@@ -4439,11 +4575,56 @@ class LaunchTests(RunningAppCase):
         both = self.drive((['look'], {**other, 'steps': ['look']}))
         self.assertEqual({re.search(r'Started the app.* on (iPhone \w+),', answer)[1] for answer in both}, {'iPhone One', 'iPhone Two'})
         self.assertEqual([answer.count('- "Trips"') for answer in both], [1, 1])
-        self.runs()
+        self.assertEqual(sorted(call[:-1] for call in self.runs() if call[0] == 'run'), [['run'], ['run', 'last build']])
         self.change(run={'takes': 1.5})
         _, refused = self.drive(['run -d iPhone Two'], {**other, 'steps': ['run -d iPhone Two', 'look']})
         self.assertEqual(refused, 'drive_app failed: the app of this session is in use on iPhone Two right now. Without `-d` this one opens on a free simulator.')
         self.assertEqual([call[-1] for call in self.runs() if call[0] == 'run'], ['SIM-2'])
+
+    def test_each_person_keeps_their_phone(self):
+        both = ['as driver: look', 'as passenger: look']
+        first, named, again = self.drive(both, {'steps': ['look'], 'device': 'iPhone One'}, both)
+        people = lambda told: re.findall(r'As \w+, on iPhone \w+', told)
+        self.assertEqual(people(first), ['As driver, on iPhone Two', 'As passenger, on iPhone One'])
+        self.assertNotIn('Started', named + again)
+        self.assertEqual(people(again), people(first))
+        self.assertEqual([call for call in self.runs() if call[0] != 'boot'], [['run', 'SIM-2'], ['run', 'last build', 'SIM-1'], ['stopped'], ['stopped']])
+
+    def test_after_a_rest_each_person_gets_the_phone_of_before(self):
+        code = '''
+          const { utimesSync } = await import('node:fs');
+          const { OpenProject } = await import(process.argv[1] + '/open-project.mjs');
+          const project = new OpenProject(process.cwd(), '', 'test');
+          const [driver, passenger] = ['driver', 'passenger'].map((person) => project.as(person).launch);
+          const start = async (launch) => (await launch.use(() => launch.open(async () => [], { walks: true }))).started?.split(',')[0];
+          const told = [await start(driver), await start(passenger)];
+          await new Promise((done) => setTimeout(done, 300));
+          await start(driver);
+          await passenger.rest(200);
+          told.push(passenger.own, driver.own !== null);
+          await Promise.all([driver.rest(0), passenger.rest(0)]);
+          utimesSync(process.argv[2], new Date(), new Date());
+          told.push(await start(driver), await start(passenger));
+          project.close();
+          console.log(JSON.stringify(told));
+          setTimeout(() => process.exit(0), 1500);
+        '''
+        self.install('SIM-1', 'com.example.app', age=500)
+        newest = self.fake / 'Devices/SIM-1/data/Containers/Bundle/Application/com.example.app/.com.apple.mobile_container_manager.metadata.plist'
+        done = subprocess.run([NODE, '--no-warnings', '--input-type=module', '-e', code, SERVER.parent.as_uri(), str(newest)], cwd=self.project, env=self.env, capture_output=True, encoding='utf-8', timeout=60)
+        self.assertEqual(done.stderr, '')
+        self.assertEqual(json.loads(done.stdout), ['Started the app on iPhone Two', 'Started the app on iPhone One', None, True, 'Started the app on iPhone Two', 'Started the app on iPhone One'])
+
+    def test_a_build_waits_for_the_one_of_another_session(self):
+        other = subprocess.Popen(['sleep', '60'])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        self.record('build', 'this computer').write_text(json.dumps({'pid': other.pid}))
+        starting, waiting, started = self.drive(['run'], lambda: time.sleep(2), {'steps': ['run', 'look'], 'device': 'nothing like it'}, lambda: other.kill() or other.wait(), ['look'])
+        self.assertIn('Starting the app on iPhone Two', starting)
+        self.assertNotIn('Started', waiting)
+        self.assertIn('Started the app on iPhone Two', started)
+        self.assertEqual([call for call in self.runs() if call[0] == 'run'], [['run', 'SIM-2']])
 
     def test_a_start_is_told_once_also_when_it_was_up_before_the_next_call(self):
         self.change(run={'then': ['flutter: [ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled Exception: Bad state: No key', f'#0      load (package:app/{SCREEN[4:]}:7:3)', 'fine']})
@@ -4592,6 +4773,77 @@ class LaunchTests(RunningAppCase):
         self.change(fails='uninstall')
         self.assertEqual(self.drive(steps)[0].splitlines()[0], 'The app could not be taken off the phone, so `fresh` has not run:')
         self.assertEqual([call for call in self.runs() if call[0] == 'run'], [])
+
+    def test_an_app_that_was_closed_with_unsent_changes_starts_only_on_a_second_word(self):
+        self.change(simulators={f'SIM-{index}': {'name': f'iPhone {name}', 'state': 'Shutdown'} for index, name in enumerate(('One', 'Two', 'Two Pro'), 1)})
+        done = subprocess.run([NODE, '--input-type=module', '-e', '''
+            const [mcp, root] = process.argv.slice(1);
+            const { AppLaunch } = await import(`${mcp}/app-launch.mjs`);
+            const launch = new AppLaunch(root, undefined, () => {});
+            const answers = [];
+            const starts = async (step, more = {}) => {
+              const { started, problem } = await launch.open(async () => (launch.own ? [launch.own] : []), { step, walks: true, ...more }).catch(({ message }) => ({ started: `refused: ${message}` }));
+              answers.push([(started ?? problem ?? '').split('\\n')[0], launch.own?.device]);
+            };
+            const closes = async (app = launch.own) => answers.push((await launch.closeWith(app, ['POST /notes'])) ?? null);
+            await starts('-d iPhone Two');
+            await closes({ uri: 'ws://of-another' });
+            await closes();
+            await starts();
+            await starts();
+            await closes();
+            await starts(undefined, { fresh: true });
+            await starts('-d iPhone Two');
+            await starts('-d iPhone Two', { fresh: true });
+            await closes();
+            await starts('-d iPhone One');
+            await starts('-d iPhone Two', { fresh: true });
+            await starts('-d iPhone One');
+            await starts('-d iPhone Two');
+            await closes();
+            await starts('-d iPhone Two Pro');
+            await starts('-d iPhone Two');
+            await starts('-d iPhone One');
+            await starts('-d iPhone Two');
+            await starts('-d iPhone Two');
+            await launch.close();
+            console.log(JSON.stringify(answers));
+            process.exit(0);
+        ''', SERVER.parent.as_uri(), str(self.project)], env=self.env, capture_output=True, encoding='utf-8', timeout=60)
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        first, foreign, theirs, refused, second, _, spared, reminded, emptied, ours, elsewhere, anew, _, usual, _, *others = json.loads(done.stdout)
+        self.assertEqual((first[1], foreign), ('iPhone Two', None), 'an app that was not started here stays open')
+        self.assertEqual([theirs, ours], [f'So the app is closed now. {call} starts it without its old data, and a usual start sends what it kept.' for call in ('`run -d iPhone Two` and then `fresh`', '`fresh`')])
+        told = 'refused: `explore` closed this app, since it keeps what it could not send, here `POST /notes`, and sends it at its next start.'
+        self.assertEqual(refused, [f'{told} Put `run -d iPhone Two` and then `fresh` first to start without its old data, or send the same call again, and the server gets it.', None])
+        self.assertEqual(second[1], 'iPhone Two')
+        self.assertEqual([one[1] for one in (spared, reminded, emptied)], ['iPhone One', 'iPhone One', 'iPhone Two'], 'the copy that was there before goes only when its phone is named')
+        self.assertIn(told, reminded[0])
+        self.assertEqual([one[1] for one in (elsewhere, anew, usual)], ['iPhone One', 'iPhone Two', 'iPhone Two'], 'nothing is left to say after a start without the old data')
+        self.assertEqual([told in one[0] or one[1] for one in others], ['iPhone Two Pro', True, 'iPhone One', True, 'iPhone Two'], 'the word is for the phone that keeps something, right before its start')
+
+    def test_a_start_without_the_old_data_that_fails_leaves_the_word_about_unsent_changes(self):
+        self.change(fails='uninstall')
+        done = subprocess.run([NODE, '--input-type=module', '-e', '''
+            const [mcp, root] = process.argv.slice(1);
+            const { AppLaunch } = await import(`${mcp}/app-launch.mjs`);
+            const launch = new AppLaunch(root, undefined, () => {});
+            const starts = (more = {}) => launch.open(async () => (launch.own ? [launch.own] : []), { walks: true, ...more }).then(({ started, answer }) => started ?? answer, ({ message }) => message);
+            const first = await starts({ step: '-d iPhone One' });
+            await launch.closeWith(launch.own, ['POST /notes']);
+            const answers = [first];
+            for (const fresh of [false, true, false, false]) answers.push(await starts({ fresh }));
+            await launch.close();
+            console.log(JSON.stringify(answers.map((answer) => answer.split('\\n')[0])));
+            process.exit(0);
+        ''', SERVER.parent.as_uri(), str(self.project)], env=self.env, capture_output=True, encoding='utf-8', timeout=60)
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        first, told, failed, again, last = json.loads(done.stdout)
+        self.assertIn('Started the app on iPhone One', first)
+        self.assertIn('could not be taken off the phone', failed)
+        self.assertIn('`explore` closed this app', told)
+        self.assertEqual(again, told)
+        self.assertIn('Started the app on iPhone One', last)
 
     def test_only_a_first_start_gives_the_permissions_that_the_app_names(self):
         keys = ('Microphone', 'PhotoLibrary', 'PhotoLibraryAdd', 'Camera', 'LocationWhenInUse')
@@ -4836,8 +5088,8 @@ syncBuiltinESMExports();
         question, = self.drive(['look'])
         self.assertIn('this project runs in several ways: `run Live`, `run Staging`.', question)
         self.assertIn('never the one for production unless the user says so', question)
-        chosen = ['--flavor', 'stage', '--dart-define=KEY=secret', '--dart-define-from-file=stage.json']
-        self.assertIn('Started the app on iPhone Two, a simulator without a window with `--flavor stage --dart-define=KEY --dart-define-from-file=stage.json`.', self.drive(['run staging', 'look'])[0])
+        chosen = ['--dart-define', 'KEY=secret', '--dart-define-from-file', 'stage.json', '--flavor', 'stage']
+        self.assertIn('Started the app on iPhone Two, a simulator without a window with `--dart-define KEY --dart-define-from-file stage.json --flavor stage`.', self.drive(['run staging', 'look'])[0])
         self.assertIn('Started the app', self.drive(['look'])[0])
         self.assertEqual([call for call in self.runs() if call[0] == 'run'], [['run', 'SIM-2', *chosen], ['run', 'last build', 'SIM-2', *chosen]])
         unknown, wrong = self.drive(['run dev', 'look'], ['run --release', 'look'])
@@ -4850,7 +5102,7 @@ syncBuiltinESMExports();
         question, = self.drive(['look'])
         self.assertIn('`run --flavor dev`, `run --flavor prod`, `run --flavor dev --target lib/main_dev.dart`, `run --flavor prod --target lib/main_dev.dart`', question)
         self.assertIn('Started the app', self.drive(['run --flavor dev -t lib/main_dev.dart --dart-define "A=b c"', 'look'])[0])
-        self.assertIn(['run', 'SIM-2', '--flavor', 'dev', '--target', 'lib/main_dev.dart', '--dart-define', 'A=b c'], self.runs())
+        self.assertIn(['run', 'SIM-2', '--dart-define', 'A=b c', '--flavor', 'dev', '--target', 'lib/main_dev.dart'], self.runs())
 
     def test_it_takes_no_simulator_that_is_in_use(self):
         simulators = self.state['simulators']
@@ -5375,6 +5627,15 @@ class ReloadHookTests(RunningAppCase):
         self.assertIsNone(self.finish_turn())
         self.assertEqual(self.calls(), ['format', 'analyze'])
 
+    def test_each_app_of_the_folder_gets_the_change(self):
+        self.state['apps']['ws://tablet'] = self.app(device='Big Tablet', isolate='isolates/4')
+        self.save()
+        self.write(SCREEN, 'changed\n')
+        self.assertIsNone(self.finish_turn())
+        self.assertEqual(self.calls('hot_reload'), ['hot_reload', 'hot_reload'])
+        self.assertIsNone(self.finish_turn())
+        self.assertEqual(self.calls('hot_reload'), [])
+
     def test_it_checks_the_checkout_the_tools_moved_to_as_well(self):
         other = self.open_other_checkout()
         self.ask('drive_app', {'project': str(other), 'steps': ['look']}, env={'CLAUDE_CODE_SESSION_ID': 'one'})
@@ -5402,6 +5663,17 @@ class ReloadHookTests(RunningAppCase):
                 else:
                     self.assertIsNone(output)
                 self.assertEqual(self.calls('hot_reload'), ['hot_reload'])
+
+    def test_an_error_in_a_test_never_keeps_the_app_on_its_old_code(self):
+        reader = 'test/reads_test.dart'
+        self.write(reader, f"import 'package:app/{SCREEN[4:]}';\n")
+        subprocess.run([GIT, '-C', str(self.project), 'add', '-A'], check=True, capture_output=True)
+        subprocess.run([GIT, '-C', str(self.project), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'a test'], check=True, capture_output=True)
+        self.write(SCREEN, 'changed\n')
+        self.state['analyze'] = f"ERROR|COMPILE_TIME_ERROR|X|{self.project / reader}|4|2|3|Undefined name 'old'.\n"
+        self.save()
+        self.assertIn(f"- {reader}:4:2 error: Undefined name 'old'.", self.finish_turn()['reason'])
+        self.assertEqual(self.calls('hot_reload'), ['hot_reload'])
 
     def test_code_with_analysis_errors_is_not_loaded(self):
         self.write(SCREEN, 'broken\n')

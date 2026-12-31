@@ -1,0 +1,15 @@
+name: tested_app
+description: The app whose tests tests/check_run_tests.py runs in both ways.
+publish_to: none
+environment:
+  sdk: ^3.8.0
+dependencies:
+  flutter:
+    sdk: flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/translations/

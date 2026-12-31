@@ -13,6 +13,7 @@ import 'code.dart';
 import 'counter.dart';
 import 'meals.dart';
 import 'mine.dart';
+import 'notes.dart';
 import 'profile.dart';
 import 'router.dart';
 import 'seats.dart';
@@ -26,6 +27,7 @@ const languages = [Locale('en'), Locale('ar')];
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  unawaited(sendWaiting());
   GetIt.instance.registerLazySingleton(() => api);
   GetIt.instance.registerLazySingleton(VisitsCubit.new);
   if (!easy) return runApp(const App());
@@ -328,6 +330,14 @@ class _RequestScreenState extends State<RequestScreen> {
   String answer = 'Nothing yet';
 
   Future<void> send(String method, String path, [Object? body]) async {
+    try {
+      await ask(method, path, body);
+    } on SocketException {
+      setState(() => answer = 'Offline');
+    }
+  }
+
+  Future<void> ask(String method, String path, Object? body) async {
     setState(() => answer = 'Waiting');
     final request = await HttpClient().openUrl(
       method,

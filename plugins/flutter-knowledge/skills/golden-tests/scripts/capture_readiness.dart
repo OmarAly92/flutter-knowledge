@@ -724,6 +724,23 @@ CaptureReadiness expectCaptureReady(
   return readiness;
 }
 
+Future<void> pumpUntilLoaded(
+  WidgetTester tester, {
+  Duration limit = const Duration(seconds: 5),
+}) async {
+  final clock = Stopwatch()..start();
+  for (var quiet = 0; quiet < 3 && clock.elapsed < limit;) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 1)),
+    );
+    await tester.pump();
+    final isLoading =
+        PaintingBinding.instance.imageCache.pendingImageCount > 0 ||
+        find.byType(Navigator).evaluate().isEmpty;
+    quiet = isLoading ? 0 : quiet + 1;
+  }
+}
+
 void expectCaptureProfile(
   BuildContext context, {
   required Size viewport,

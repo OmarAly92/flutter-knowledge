@@ -1,6 +1,8 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart' hide RangeSlider;
 
+import 'cars.dart';
+import 'notes.dart';
 import 'rides.dart';
 import 'stats.dart';
 import 'talk.dart';
@@ -22,6 +24,8 @@ Route<void>? makeRoute(RouteSettings settings) {
       );
     case 'talk-screen':
       return MaterialPageRoute(builder: (_) => const TalkScreen());
+    case 'cars-screen':
+      return MaterialPageRoute(builder: (_) => const CarsScreen());
     case 'stats-screen':
       return MaterialPageRoute(builder: (_) => const StatsScreen());
     case 'rides-screen':
@@ -34,6 +38,10 @@ Route<void>? makeRoute(RouteSettings settings) {
       return MaterialPageRoute(builder: (_) => const LapsScreen());
     case 'lists-screen':
       return MaterialPageRoute(builder: (_) => const ListsScreen());
+    case 'notes-screen':
+      return MaterialPageRoute(builder: (_) => const NotesScreen());
+    case 'me-screen':
+      return MaterialPageRoute(builder: (_) => const MeScreen());
     case 'words-screen':
       return MaterialPageRoute(builder: (_) => const WordsScreen());
   }

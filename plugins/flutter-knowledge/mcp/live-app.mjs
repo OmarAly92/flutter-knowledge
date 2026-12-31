@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { DartServer } from './dart-server.mjs';
 import { IconNames } from './icon-names.mjs';
-import { WINDOWS, changedAfter, dartCommand, packageConfig, packageName, pathInside, readRecord, standIns, writeRecord } from './project.mjs';
+import { WINDOWS, changedAfter, dartCommand, datedApps, launchOf, packageConfig, packageName, pathInside, readRecord, standIns, writeRecord } from './project.mjs';
 import { phoneOf } from './phone.mjs';
 import { Refusal } from './refusal.mjs';
 import { VmLine, isNear } from './vm-line.mjs';
@@ -117,6 +117,50 @@ const STILL_THERE = 2000;
 const LATE_AFTER = 3000;
 const AWAY_WIDTH = 390;
 const GOES_ON = ['None', 'Resume'];
+const HTTP = 'dart:_http';
+const NOBODY = 'PROXY 127.0.0.1:9';
+const TRIED = 'flutter_knowledge.tried';
+const HOLDING = 'holding';
+const HELD_WITHIN = 5000;
+const HOLD_PACE = 40;
+const HOLD = (allowed, passes, isTrial) => `(() {
+  final known = <String>{${allowed.map(dart).join(', ')}};
+  final passing = <Uri>{};
+  void tell(Uri uri) => postEvent(${dart(TRIED)}, <String, String>{'method': HttpProfiler._profile.values.last.method, 'uri': '\$uri'});
+  final usual = HttpOverrides.runZoned(() => HttpOverrides.current!);
+  final hold = HttpOverrides.runZoned(() => HttpOverrides.current!, findProxyFromEnvironment: (uri, environment) {
+    final isKnown = (known.contains('\${uri.host}\${uri.path}') && !StackTrace.current.toString().contains('_WebSocketImpl')) || ${passes};
+    if (isKnown) {
+      passing.add(uri);
+      return usual.findProxyFromEnvironment(uri, environment);
+    }
+    scheduleMicrotask(() => tell(uri));
+    return ${dart(NOBODY)};
+  });
+  final IOOverrides lines = IOOverrides.current ?? IOOverrides.runZoned(() => IOOverrides.current!);
+  final others = IOOverrides.runZoned(() => IOOverrides.current!, socketStartConnect: (host, port, {sourceAddress, sourcePort = 0}) {
+    if (port != 9 && StackTrace.current.toString().contains('dart:_http')) {
+      final asked = HttpProfiler._profile.values.last;
+      final uri = asked.uri;
+      final isRead = const ['GET', 'HEAD'].contains(asked.method);
+      if (!passing.remove(uri) || !(isRead || ${passes})) {
+        tell(uri);
+        return Future.error(const SocketException('Failed host lookup'));
+      }
+    }
+    return lines.socketStartConnect(host, port, sourceAddress: sourceAddress, sourcePort: sourcePort);
+  });
+  final before = _httpConnectionHook;
+  if (${isTrial}) return 'held';
+  IOOverrides.global = others;
+  HttpOverrides.global = hold;
+  _httpConnectionHook = (uri) {
+    before(uri);
+    HttpOverrides.global = hold;
+  };
+  HttpClient.enableTimelineLogging = true;
+  return 'held';
+})()`;
 const GONE = /disappeared|the app is gone/i;
 const RESTARTS_WITHIN = 4000;
 const RELOADS_WITHIN = 1200;
@@ -244,15 +288,17 @@ export class LiveApp {
   #limits;
   #uncaught;
   #own;
+  #isAside;
   #icons;
   #apps = [];
   #lines = new Map();
   #reloaded = false;
 
-  constructor(root, { find = 15000, uncaught = () => [], own = () => null, ...limits } = {}) {
+  constructor(root, { find = 15000, uncaught = () => [], own = () => null, isAside = false, ...limits } = {}) {
     this.#root = root;
     this.#uncaught = uncaught;
     this.#own = own;
+    this.#isAside = isAside;
     this.#name = packageName(root);
     this.#icons = new IconNames(root);
     this.#findLimit = find;
@@ -317,9 +363,13 @@ export class LiveApp {
 
   #remember(apps) {
     this.#forget(apps);
-    writeRecord(this.#root, { apps: apps.map(({ uri, device, exact }) => ({ uri, device, exact })) }, 'found');
+    if (!this.#isAside) writeRecord(this.#root, { apps: apps.map(({ uri, device, exact }) => ({ uri, device, exact })) }, 'found');
     this.#apps = apps.filter(({ quiet }) => !quiet);
     return this.#apps;
+  }
+
+  loadedAt({ uri }) {
+    return readRecord(this.#root).by?.[uri] ?? 0;
   }
 
   renew(app) {
@@ -387,14 +437,18 @@ export class LiveApp {
     }
   }
 
+  #loadedAt({ uri }) {
+    const { at = 0, by } = readRecord(this.#root);
+    return by ? (by[uri] ?? 0) : at;
+  }
+
   changed(app) {
-    const { uri, begun } = readRecord(this.#root, 'launch');
-    return changedAfter(this.#root, Math.max(readRecord(this.#root).at ?? 0, uri === app.uri ? begun : app.started));
+    return changedAfter(this.#root, Math.max(this.#loadedAt(app), launchOf(this.#root, app.uri).begun ?? app.started));
   }
 
   #missedByTheStart(app, changed) {
-    const { uri, begun, up } = readRecord(this.#root, 'launch');
-    if (uri !== app.uri || (readRecord(this.#root).at ?? 0) > begun) return [];
+    const { begun, up } = launchOf(this.#root, app.uri);
+    if (begun === undefined || this.#loadedAt(app) > begun) return [];
     const dated = (file) => (file && statSync(resolve(this.#root, file), { throwIfNoEntry: false })?.mtimeMs) || 0;
     const missed = changed.filter((file) => dated(file) <= up);
     if (missed.length === 0) return [];
@@ -425,7 +479,7 @@ export class LiveApp {
     const { errors } = await this.history(app, last);
     const told = Object.fromEntries(errors.map(({ key }) => [key, record.told?.[key] ?? 0]));
     const seen = { ...record.seen, [app.uri]: last };
-    writeRecord(this.#root, { at, seen, told, startup: restarted ? Object.keys(told) : startup });
+    writeRecord(this.#root, { at, by: datedApps(record.by, app.uri, at), seen, told, startup: restarted ? Object.keys(told) : startup });
     return { app, restarted, fellBack: restarted && !isWanted, errors: errors.map((error) => ({ ...error, old: known.has(error.key), told: told[error.key] })) };
   }
 
@@ -758,6 +812,43 @@ export class LiveApp {
   async stream(app, stream) {
     if (isNear(app.uri)) return this.#line(app).events(stream, this.#limits.limit ?? ANSWER_WAIT);
     return (await this.ask({ uri: app.uri }, 'getStreamHistory', { stream })).history;
+  }
+
+  async holding(app, allowed, passes, work) {
+    const library = app.libraries.find(({ uri }) => uri === HTTP)?.id;
+    const trial = library && isNear(app.uri) && (await this.run(app, HOLD(allowed, passes, true), { library }).catch(() => undefined));
+    if (trial?.valueAsString !== 'held') return undefined;
+    const line = new VmLine(app.uri);
+    const ask = (method, given) => line.ask(method, given, ANSWER_WAIT);
+    const flag = (value) => ask('setFlag', { name: 'pause_isolates_on_start', value });
+    const hold = async (isolateId) => {
+      for (const start = Date.now(); Date.now() - start < HELD_WITHIN; await sleep(HOLD_PACE)) {
+        const { runnable, libraries = [] } = await ask('getIsolate', { isolateId });
+        const targetId = runnable && libraries.find(({ uri }) => uri === HTTP)?.id;
+        if (!targetId) continue;
+        await ask('evaluate', { isolateId, targetId, expression: HOLD(allowed, passes, false), disableBreakpoints: true });
+        return ask('resume', { isolateId });
+      }
+      return undefined;
+    };
+    const tried = [];
+    try {
+      await line.follow('Debug', ({ kind, isolate }) => kind === 'PauseStart' && hold(isolate.id).catch(() => {}), ANSWER_WAIT);
+      await line.follow('Extension', ({ extensionKind, extensionData, isolate }) => extensionKind === TRIED && tried.push({ ...extensionData, isolate: isolate.id }), ANSWER_WAIT);
+      writeRecord(this.#root, { uri: app.uri }, HOLDING);
+      await flag('true');
+      tried.length = 0;
+      return await work(() => tried.splice(0).filter(({ isolate }) => isolate !== app.isolate));
+    } finally {
+      await flag('false').then(() => writeRecord(this.#root, {}, HOLDING), () => {});
+      line.close();
+    }
+  }
+
+  async letGo(app) {
+    if (readRecord(this.#root, HOLDING).uri !== app.uri) return;
+    writeRecord(this.#root, {}, HOLDING);
+    await this.ask(app, 'setFlag', { name: 'pause_isolates_on_start', value: 'false' }).catch(() => {});
   }
 
   async history(app, since = 0) {

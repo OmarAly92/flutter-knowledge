@@ -1,5 +1,5 @@
 {
-  "description": "Load the Flutter/Dart conventions and the layout of the project at session start, tell subagents about them and the tools, tell the agent with each message what the running app shows and what went wrong in it since the last one, refuse or report hand edits to generated Dart files, name the tool that reads a package when its files are opened by hand, refuse a shell command that would wait for input for ever, name the tool that uses the app when it is touched by hand in the simulator, write down when a script of the plugin crashes, and when a turn ends format and analyze the changed Dart files, report the conventions a change newly breaks and hot reload the running app, in projects with a pubspec.yaml",
+  "description": "Load the Flutter/Dart conventions and the layout of the project at session start, tell subagents about them and the tools, tell the agent with each message what the running app shows and what went wrong in it since the last one, refuse or report hand edits to generated Dart files, name the tool that reads a package when its files are opened by hand, refuse a shell command that would wait for input for ever, name the tool that runs tests in seconds when they are run by hand, answer an analysis from the analyzer that is open, name the tool that uses the app when it is touched by hand in the simulator, name the skill for tests when the first one is written without it, write down when a script of the plugin crashes, and when a turn ends format and analyze the changed Dart files, report the conventions a change newly breaks and hot reload the running app, in projects with a pubspec.yaml",
   "hooks": {
     "SessionStart": [
       {
@@ -118,6 +118,33 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/guard-waiting-cat.mjs"
             ],
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(*flutter test*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/guard-flutter-test.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(*flutter analyze*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/answer-analyze.mjs"
+            ],
+            "timeout": 120
+          },
+          {
+            "type": "command",
+            "if": "Bash(*dart analyze*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/answer-analyze.mjs"
+            ],
+            "timeout": 120
           }
         ]
       }
@@ -137,6 +164,29 @@
             "command": "node",
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/hooks/log-script-failure.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(*_test.dart*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/suggest-testing-skill.mjs"
+            ],
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Write",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Write(//**/test/**)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/suggest-testing-skill.mjs"
             ],
             "timeout": 10
           }

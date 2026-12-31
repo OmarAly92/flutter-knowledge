@@ -11,6 +11,10 @@ function layoutTree(target, options) {
   };
   const INHERITED = ['text-shadow', 'font-variant-numeric'];
 
+  const isMoved = (transform) => transform !== 'none' && transform !== 'matrix(1, 0, 0, 1, 0, 0)';
+  const isLayer = (s) => ['fixed', 'sticky'].includes(s.position) || parseFloat(s.opacity) < 1 || s.isolation === 'isolate' || s.mixBlendMode !== 'normal' ||
+    [s.transform, s.filter, s.backdropFilter, s.perspective, s.clipPath, s.maskImage, s.rotate, s.scale, s.translate].some((value) => value && value !== 'none') ||
+    /paint|layout|strict|content/.test(s.contain) || /transform|opacity|filter|perspective|isolation|z-index/.test(s.willChange);
   const px = (v) => {
     const n = parseFloat(v);
     return Number.isFinite(n) ? Math.round(n * 10) / 10 : 0;
@@ -108,7 +112,7 @@ function layoutTree(target, options) {
       out.x = px(box.left - origin.left + frame.clientLeft + parseFloat(p.left));
       out.y = px(box.top - origin.top + frame.clientTop + parseFloat(p.top));
     }
-    if (p.transform !== 'none') out.transform = p.transform;
+    if (isMoved(p.transform)) out.transform = p.transform;
     looks(out, p);
     if (p.content !== '""') typography(out, p);
     return out;
@@ -160,7 +164,8 @@ function layoutTree(target, options) {
       }
       if (s.zIndex !== 'auto') n.z = Number(s.zIndex);
     }
-    if (s.transform !== 'none') n.transform = s.transform;
+    if (n.z === undefined && isLayer(s)) n.layer = true;
+    if (isMoved(s.transform)) n.transform = s.transform;
 
     const padding = sides(s, 'padding');
     if (padding.some(Boolean)) n.padding = padding;

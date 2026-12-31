@@ -48,7 +48,7 @@ Read the [source/reference cache contract](references/design-cache.md) before re
 
 Use `compare.py --json` to retain structured evidence with percentages, settings, paths and bounds; its exit codes and scoring match the text output. Keep the full JSON locally and report the status, metrics and artifact paths that are needed. An error has no percentage; never invent one.
 
-Use an overview/contact sheet to triage all changed PNGs, then inspect ambiguous text, geometry, state, RTL or red regions at full resolution. Unreadable details remain unchecked.
+`python3 "<skill-directory>/scripts/sheet.py" --changed` puts every changed PNG on one sheet, before and now, with the places marked. Given pictures or folders it shows those, `--beside design/reference` the design beside each, and `--crop x,y,width,height` one part enlarged. Triage with it, then inspect ambiguous text, geometry, state, RTL or red regions at full resolution. Unreadable details remain unchecked.
 
 ## The two pictures
 
@@ -72,7 +72,7 @@ python3 "<html-to-widget-directory>/scripts/capture_html.py" <prototype.html> <m
 ["tap Trips", "match design/reference/trips.png", "tap Cairo", "match design/reference/trip.png"]
 ```
 
-Each one shows the app at the design's size and answers in a few seconds with the result of `compare.py`, the two pictures, and what is off: a space or a line height that moves everything below it once, and each text with a wrong size, weight, color or horizontal place. Fix everything it names before you compare again, and go on until it says `matches`: the pixel limit alone lets a text sit several pixels off. Where the server's data differs from the design's, `fake` the reply with the design's. The numbers are those of a golden test, so write one only when the user asks for it or the project already keeps goldens of its screens.
+Each one shows the app at the design's size and answers in a few seconds with the result of `compare.py`, the two pictures, and what is off: a space or a line height that moves everything below it once, each text with a wrong size, weight, color or horizontal place, and each box and icon whose fill, border, radius, shadow or size is wrong or missing, with its line in the code. Fix everything it names before you compare again, and go on until it says `matches`: the pixel limit alone lets a text sit several pixels off. Where the server's data differs from the design's, `fake` the reply with the design's. The numbers are those of a golden test, so write one only when the user asks for it or the project already keeps goldens of its screens.
 
 Where no app can run, a golden test is the camera. Use [the shared capture harness](../golden-tests/references/capture.md), composed with the configured project APIs and set up in the same state, and run it with:
 
@@ -80,7 +80,7 @@ Where no app can run, a golden test is the camera. Use [the shared capture harne
 flutter test --reporter failures-only --update-goldens <path/to/screen_golden_test.dart>
 ```
 
-During this loop `--update-goldens` is the camera, not approval. Use a candidate golden filename or preserve any approved baseline before capture; do not overwrite approved regression baselines merely to make tests pass. The capture is part of building from a design. Outside design work, new golden suites remain opt-in. A successful capture must still be compared with the source reference.
+With the tool, `run_tests` with `"pictures": "take"` and that file does the same sooner. During this loop either one is the camera, not approval. Use a candidate golden filename or preserve any approved baseline before capture; do not overwrite approved regression baselines merely to make tests pass. The capture is part of building from a design. Outside design work, new golden suites remain opt-in. A successful capture must still be compared with the source reference.
 
 ## Compare
 
@@ -116,7 +116,7 @@ The output is the capture, faded, with differing pixels in red. The script also 
 ## The loop
 
 1. Capture both pictures.
-2. Compare, and read the diff image. With `match`, the list of texts that are off comes first.
+2. Compare, and read the diff image. With `match`, the list of texts, boxes and icons that are off comes first.
 3. Sort what is red into what the code can fix and what it cannot or must not:
    - **The code cannot fix** a renderer difference whose cause has been verified after checking typography and capture setup.
    - **The code must not fix without revisiting the decision** a difference from an agreed scale-preserving mapping (a 28px padding built as 24, a 26px title built as 24). Follow the early design decision: exact-source authorization permits measured role tokens, never presentation literals.

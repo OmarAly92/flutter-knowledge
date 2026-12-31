@@ -106,15 +106,17 @@ function section(intro, issues) {
 }
 
 async function sourceSections(root, files, session) {
-  const [analyzed, scanned] = await Promise.all([analysisFindings(root, files, within(100000)), conventionFindings(root, files, within(20000))]);
-  const analysis = (analyzed ?? [])
-    .filter(({ severity }) => BLOCKING.has(severity))
-    .map(({ path, line, column, severity, message }) => `${path}:${line}:${column} ${severity}: ${message}`);
-  const broken = scanned ? notRaisedYet(scanned, root, session) : [];
+  const [analyzed, scanned] = await Promise.all([analysisFindings(root, files, { withCallers: true, ...within(100000) }), conventionFindings(root, files, within(20000))]);
+  const callers = (analyzed ?? []).filter(({ isCaller }) => isCaller);
+  const fresh = analyzed || scanned ? notRaisedYet([...(scanned ?? []), ...callers], root, session) : [];
+  const told = ({ path, line, column, severity, message }) => `${path}:${line}:${column} ${severity}: ${message}`;
+  const analysis = (analyzed ?? []).filter(({ isCaller, severity }) => !isCaller && BLOCKING.has(severity)).map(told);
+  const elsewhere = fresh.filter((finding) => callers.includes(finding)).map(told);
+  const broken = fresh.filter((finding) => !callers.includes(finding));
   logRules(root, broken, true);
   const conventions = broken.map(({ path, line, rule, message }) => `${path}:${line} ${rule}: ${message}`);
   return {
-    compiles: !analysis.some((issue) => issue.includes(' error: ')),
+    compiles: ![...analysis, ...elsewhere].some((issue) => issue.startsWith('lib/') && issue.includes(' error: ')),
     sections: [
       ...section(
         `Dart analysis found ${analysis.length} error/warning issue(s) in the Dart files changed in this project. ` +
@@ -122,6 +124,7 @@ async function sourceSections(root, files, session) {
           'report issues that predate the change instead of fixing them unasked.',
         analysis,
       ),
+      ...section(`${elsewhere.length} error(s) in files that use what this project changed. Bring them along, unless they are older than the change:`, elsewhere),
       ...section(
         `Changes in this project break ${conventions.length} flutter-knowledge convention(s) that the last commit did not. ` +
           'Fix the ones your change added, or say why one does not apply.',

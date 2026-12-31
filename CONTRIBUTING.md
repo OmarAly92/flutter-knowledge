@@ -30,9 +30,11 @@ CI has no Flutter, so it can't compile Dart. When it prints
 - `python3 tests/check_state_references.py` for the state recipes (Dart 3.9+).
   `--riverpod-version 2.6.1` covers the older API, and `--fetch` works the same way.
 - `python3 tests/check_running_app.py` for the MCP server. It runs a small app on
-  Flutter's test device and uses the tools on it, in about four minutes. The server
+  Flutter's test device and uses the tools on it, in about five minutes. The server
   sends Dart code to the app and to its packages, and only a real app compiles it.
   `--fetch` downloads the packages the pub cache doesn't have.
+- `python3 tests/check_run_tests.py` for `run_tests`, whose compiler and testers CI only
+  has stand-ins for.
 
 ## Change a skill
 
@@ -69,8 +71,8 @@ CI has no Flutter, so it can't compile Dart. When it prints
   what it skipped. `--log-dir` writes evidence logs and nothing else.
 - The stories of `flutter-testing` print what changed for the person themselves, so
   they need no hook and work in every harness. Their files, `test/**/written/*.txt` and
-  `<flow>_cases.txt`, are read by the tests beside them: `affected_tests.py` runs only
-  those when one changes.
+  `<flow>_cases.txt`, are read by the tests beside them: `run_tests` runs only those when
+  one changes.
 - Each day that `story` lives has its planted faults in `story_support/*_faults.dart` of
   the fixtures, and most of them may show on that day alone. A new check needs one too,
   and a run over finished apps before it ships: one false alarm in a real project teaches
@@ -107,6 +109,19 @@ node plugins/flutter-knowledge/skills/flutter-knowledge/scripts/plugin_feedback.
 - A `correction` is the wish of one user. It changes a skill when it would be right for others
   too, and otherwise belongs in the instructions of that project.
 - Names, paths and texts of those projects stay out of this repository, its tests and its history.
+
+## Measure what it does in real work
+
+The benchmark no longer tells one version from the next, so two scripts look at real work.
+Both only read, and what they write stays in `benchmark/out/`:
+
+- `python3 scripts/real_use.py` counts, by version of the plugin, what the sessions on this
+  computer waited for, which tools and steps they used, what was turned down and what they
+  still did by hand. It prints numbers, never a name or a text of a project. A change is worth
+  something when the next version shows it there.
+- `python3 benchmark/known_faults.py <project> <copy>` puts mistakes that a project has fixed
+  back into a copy of it, one at a time, and counts what notices them: the analyzer, the
+  conventions, the tests that were there and the test that came with the fix.
 
 ## Benchmark a skill change
 
@@ -180,6 +195,14 @@ ignores.
   that touches the app through the simulator control of the desktop app, whose own prompt sends
   agents there for every test. It does so twice in a session at most, and never with
   `FLUTTER_KNOWLEDGE_DRIVE_HINT=0`.
+- Three hooks of Claude Code alone answer what agents still do by hand:
+  `hooks/guard-flutter-test.mjs` turns a `flutter test` down and names the same call for
+  `run_tests`, twice at most (`FLUTTER_KNOWLEDGE_TEST_GUARD=0`), `hooks/answer-analyze.mjs`
+  answers a `flutter analyze` from the open analyzer (`FLUTTER_KNOWLEDGE_OPEN_ANALYSIS=0`), and
+  `hooks/suggest-testing-skill.mjs` names `flutter-testing` with the first new test
+  (`FLUTTER_KNOWLEDGE_TESTING_HINT=0`). Scripts that put pictures together or move files with
+  their imports get one hint a session, from `hooks/guard-generated-dart.mjs`, which runs after
+  each shell command anyway.
 - `hooks/guard-package-files.mjs` sends the agent to `package_source` only while a
   server for that project is running, which the server records in the temporary
   folder, and lets a repeated call through, so an agent without the tool is never
@@ -204,6 +227,54 @@ ignores.
   frame.
 - An answer waits for the analysis of the changed files only when it is due within two
   seconds. Otherwise it says that the analysis still runs, and the next answer has it.
+- What stays open in the background is an engine: the compiler of the tests and Dart's
+  analyzer, which starts new each time otherwise. `mcp/engines.mjs` allows one for each 10 GB
+  of memory and none while memory is short. Each closes by itself, the compiler a minute after
+  its last use and the analyzer two, and at once when its project is gone.
+- `mcp/run-tests.mjs` runs the tests of `run_tests`. `test-files.mjs` chooses them: by the
+  imports, cut at files that only wire things together, by the widgets that each test really
+  built last time, and by changed texts, icons, constants and packages, whose names it finds
+  with `test-words.mjs`. What a test built counts only while nothing it imports has changed
+  since; otherwise the imports alone decide, so a test is run once too often rather than left
+  out. `test-engine.mjs` starts one tester for several files with a new engine for each, and
+  gives a file that failed a second try alone. Flutter keeps a loaded font for every later
+  engine of the same process, so a tester takes only files with the same fonts.
+  `tests/runner.dart` tells them apart by their number and by how wide a sample is in each
+  family that the tests name. It goes on listening after a test, since one that fails after its
+  end has failed. A picture is compared without encoding it, against a digest of the approved
+  one (`mcp/tests/known_pictures.dart`), and a changed one is told by the widget behind it.
+  Whatever it can't run goes to `flutter test`, and the answer says so. After a change to the
+  choice, plant mistakes in a real project, run every test, and see that each one that fails
+  had been chosen.
+- A story file, known by the words with which it asks its questions, gets a tester of its own,
+  and its first run counts: a second one would find what the first has written and pass. What a
+  test writes to `stdout` reaches the agent, since that is how a story asks; a `print` doesn't.
+  A story file lives its days one after the other in some 20 seconds. Once it is known how long
+  each takes, up to three testers share them. The harness allows that with
+  `Zone.current[#stories]`, and only while no story in the file is new, since a new one has to
+  be told before its other days. A file whose parts met over the same file or port runs whole
+  from then on. Three testers take half the time and 1.6 times the processor; six are hardly
+  quicker and take 2.5 times.
+- Agents run all tests at the end and then the review, which would run them again. So a run
+  that passed leaves the state of the project with it: the commit, what git lists as changed,
+  and the date and size of each source, test and bundled file. While that is the same,
+  `run_tests` says so for a quarter of an hour instead of running again. A failure is always
+  worth another try.
+- `mcp/analysis-keeper.mjs` is one process for a project folder, whoever asks. It opens when
+  somebody asks again within five minutes, so a single analysis costs nothing. The findings are
+  word for word those of `flutter analyze`, so the hook `answer-analyze.mjs` may answer for it.
+  The keeper gives the analyzer each changed file itself, since the file system tells it late,
+  and waits until Dart says that all is analyzed: an answer from before the change would be
+  worse than none. It begins anew when its options change, also the included and nested ones, and
+  when the folder at this place is another one. The hook stays silent wherever Flutter would say
+  something else, as before `pub get` or above the project. `mcp/move.mjs` has the keeper work out
+  the edits when a class gets a new name, and asks until two answers agree, because Dart answers
+  with nothing while it still reads the last change. When files move, `mcp/links.mjs` writes the
+  links itself: Dart answers with nothing once an excluded file is in the question, as generated
+  ones often are, and it knows neither the other packages of the repository nor a conditional
+  import.
+- One native build runs at a time on a computer, since two take longer than one after the
+  other. The next one opens what the first has built, when that fits.
 - `mcp/open-project.mjs` holds what belongs to one project: its app, its analysis and its
   tickets. A session that works in a worktree gives its folder to `drive_app` as `project`,
   since nothing else says reliably which code is meant: agents also edit through the shell,
@@ -374,6 +445,31 @@ ignores.
   its channel back after ten minutes at the latest, also when the server is gone. `file_picker`
   speaks over the channel that iOS answers, so `file` puts the file where its window finds it and
   chooses it there.
+- After a saved change `mcp/app-truth.mjs` asks the server again for what the screen was made
+  from, with the headers the app sent, and names what the screen still shows although the
+  answer is another. It speaks only when the old value stands on the screen and the new one
+  doesn't, or when a card looks as it did before a change of its status, above its name too, and
+  has a text that could be that status. A small number counts only beside a text about the same
+  thing, and clocks, tokens, versions and counts of views never. A list that shows only some of its
+  records says nothing about a new one. What somebody typed is not printed.
+- `as driver: …` gives each person a phone. The first one is the phone that is open, and
+  `OtherPhone` in `mcp/open-project.mjs` has its own app and shares the rest. Each app of a
+  folder is dated on its own (`by` in the record), or the second one would never get a change.
+- `explore` must not change anything on a server. `mcp/app-explore.mjs` goes round and
+  `mcp/app-alone.mjs` keeps it harmless. A made-up 400 answers each change that `dio` sends, since
+  many apps send again what failed with a 503. Only the renewal of a session passes, or the walk
+  would end on the sign-in page: `renews` in `mcp/app-fakes.mjs` knows it by its path, by the
+  refresh token in its body, or by the 401 just before it. A guard in `HttpOverrides` holds back
+  every other client unless the stack shows a call that reads, one in `IOOverrides` raw sockets,
+  and web sockets are closed. An isolate that the app starts meanwhile is paused by Dart until it
+  has a guard too (`holding` in `mcp/live-app.mjs`). A package that writes past all of it, such as
+  Firestore, is refused, and a change that got through all the same ends the walk at once. The app
+  starts anew at the end: a queue in it would otherwise send later what was held back. Some apps
+  keep that queue on the phone and send it at their next start, so this start is held from its
+  first moment, and for six seconds only what the app has read before gets through. When it tries a
+  change, it is closed, and `drive_app` says so before it starts it on that phone again. A start
+  that fails leaves the app cut off, and the next call begins with it. The walk also leaves
+  buttons alone that delete, pay or sign out, by their words in many languages (`LOSES`).
 - In the background an app sleeps after a few seconds and answers nothing more. When a step
   opens another app, `mcp/app-front.mjs` therefore brings this one back at once, with a picture
   of what was open. A page of the browser over the app looks the same to it on some iPhones, so
@@ -446,6 +542,34 @@ ignores.
   to be installed. One that the tool opened therefore stays open for half an hour after the
   session. The process that closes it knows by the process of the simulator itself whether it
   is still the one that the tool opened, and leaves it alone when an app runs on it.
+- When a design shows a sheet or a dialog, `match` compares only what lies over the page: what the
+  design has there and what the app has there, or a sheet that is too large would pass.
+  `read-page.js` marks each text behind the barrier, and `page_boxes.py` the boxes, in the order in
+  which a browser paints its layers. In the app only what comes after the last `ModalBarrier` with
+  a color counts. The page behind has a design of its own, and it scrolled by itself in three of
+  four trials when the row was tapped that opened the sheet. The shadow of the sheet falls on that
+  page, so it counts only while the page is the same in both pictures. The color and the size of
+  the barrier are compared by themselves. An app that shows no barrier is compared whole.
+- `match` finds the boxes and icons with `box_check.py`, beside `compare.py`, whose scores stay
+  as they are. It looks for a box where the texts beside it went, then at its own place, and
+  for its edges before its color, so a card that moved is not told as another color. Of several
+  edges near a place it takes those with which the whole outline fits. Places are whole pixels:
+  a text that moved by a part of one, as Flutter's whole line heights bring along, once gave
+  right boxes a wrong radius. A new form of check there needs planted mistakes that it names,
+  and silence on finished screens: `tests/test_pictures.py` has both.
+- `capture_html.py` draws the boards of Claude Design itself (`board-runtime.js`), since their
+  own runtime (`support.js` beside the boards) fetches what a board imports, which no page opened
+  as a file can do. Ours follows it: a box around each component and each filled-in text, the
+  same names of properties, `aria-` values written out, the life cycle, updates in place. After a
+  change to it, draw real boards with both and compare the pictures. Of 188 boards 180 were the
+  same to the pixel, and the other 8 differed only in how the text was smoothed.
+- Both scripts that read a page first bring its animations to their end (`still-page.js`), or a
+  text would be measured on its way in, wait for what follows a splash, and stop its timers, so that
+  the picture and the layout show the same moment. An animation without an end is paused before it
+  is set to its start: the other way round it runs on until the next frame. Chrome needs three things to finish a picture:
+  `--run-all-compositor-stages-before-draw`, or it waits for a frame that virtual time never
+  brings, a window of at least 84 px, from which a lower board is cut, and a result handed over
+  in pieces, since a long page is more than one call can take.
 - No test starts a phone, so after a change to these files, and to the ones for its windows,
   call `drive_app` on a simulator and an emulator too.
 - `tests/test_harness_compatibility.py` runs the hooks locally. It doesn't start

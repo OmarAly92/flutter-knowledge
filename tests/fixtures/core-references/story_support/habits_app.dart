@@ -7,6 +7,19 @@ import 'club_app.dart';
 import 'feature/loans/logic/loans_cubit.dart';
 import 'loans_app.dart';
 
+class SkeletonColors {
+  const SkeletonColors();
+}
+
+class Themed<T> extends StatelessWidget {
+  const Themed({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
+}
+
 class HabitsApp extends StatelessWidget {
   const HabitsApp({required this.dio, required this.fault, super.key});
 
@@ -14,17 +27,19 @@ class HabitsApp extends StatelessWidget {
   final String fault;
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    home: switch (fault.split(' ')[1]) {
-      'post' => Post(dio: dio),
-      'mails' => Mails(dio: dio, fault: fault),
-      'code' => Code(dio: dio, fault: fault),
-      'login' => Login(dio: dio, fault: fault),
-      'note' => Note(dio: dio, fault: fault),
-      'plan' => Tabs(dio: dio, fault: fault),
-      'order' => Order(dio: dio, fault: fault),
-      _ => const Basket(),
-    },
+  Widget build(BuildContext context) => Themed<SkeletonColors>(
+    child: MaterialApp(
+      home: switch (fault.split(' ')[1]) {
+        'post' => Post(dio: dio),
+        'mails' => Mails(dio: dio, fault: fault),
+        'code' => Code(dio: dio, fault: fault),
+        'login' => Login(dio: dio, fault: fault),
+        'note' => Note(dio: dio, fault: fault),
+        'plan' => Tabs(dio: dio, fault: fault),
+        'order' => Order(dio: dio, fault: fault),
+        _ => const Basket(),
+      },
+    ),
   );
 }
 

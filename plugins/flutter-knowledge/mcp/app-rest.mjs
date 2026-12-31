@@ -115,7 +115,7 @@ export class AppRest {
         if ((same > SAME_FOR && !screen.soon && !comesIn) || now - free > (comesIn ? REQUEST_WAIT : CALM_WAIT)) return this.#withBrief(this.#accept(screen), passing);
       }
       hadTimer = screen.soon;
-      if (!screen.drawn && now - start > CALM_WAIT) throw new Refusal('the app draws nothing any more, so an error has stopped it. `hot_restart` starts it again.');
+      if (!screen.drawn && now - start > CALM_WAIT) throw new Refusal('the app draws nothing any more, so an error has stopped it. `hot_reload` with `restart` starts it again.');
       if (now - start > REQUEST_WAIT) {
         screen.waiting.forEach((id) => this.#slow.add(id));
         return this.#accept(screen);

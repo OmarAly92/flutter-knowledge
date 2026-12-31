@@ -156,10 +156,11 @@ class _Dictionary {
     (one) => one[0]!.codeUnitAt(0) < 0x660 ? '1' : '\u0661',
   );
 
+  static File get file =>
+      _fileOf('${_Untouched.flow} in ${otherLanguage!.languageCode}');
+
   static void compares(Map<String, String> words, List<Pattern> varies) {
-    final file = _fileOf(
-      '${_Untouched.flow} in ${otherLanguage!.languageCode}',
-    );
+    final file = _Dictionary.file;
     final isNew = !file.existsSync() || _written.contains(file.path);
     final was = file.existsSync()
         ? file.readAsStringSync().trim().split('\n')

@@ -15,6 +15,7 @@ import threading
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from pathlib import Path
 from urllib.parse import quote, unquote
 
@@ -221,7 +222,8 @@ endless = []
 
 def end(run):
     if run.poll() is None:
-        os.killpg(run.pid, signal.SIGKILL)
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(run.pid, signal.SIGKILL)
         run.wait()
 
 

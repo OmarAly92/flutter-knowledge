@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:core_reference_check/core/capture_consumers.dart';
 import 'package:flutter/material.dart';
@@ -606,6 +607,32 @@ void main() {
   });
 
   group('profile', () {
+    testWidgets('waits for an app that comes late and for its pictures', (tester) async {
+      final drawn = await tester.runAsync(() async {
+        final recorder = ui.PictureRecorder();
+        Canvas(recorder).drawRect(const Rect.fromLTWH(0, 0, 900, 900), Paint());
+        final image = await recorder.endRecording().toImage(900, 900);
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        return data!.buffer.asUint8List();
+      });
+      Widget app(Object? _) => MaterialApp(home: Image.memory(drawn!));
+      await tester.runAsync(() async {
+        final late = Future<int>.delayed(const Duration(milliseconds: 40), () => 1);
+        await tester.pumpWidget(FutureBuilder<int>(
+          future: late,
+          builder: (_, found) => found.hasData ? app(found.data) : const SizedBox(),
+        ));
+      });
+      expect(find.byType(MaterialApp), findsNothing);
+      await pumpUntilLoaded(tester);
+      expect(tester.widget<RawImage>(find.byType(RawImage)).image, isNotNull);
+    });
+    testWidgets('gives up on an app that never comes', (tester) async {
+      final clock = Stopwatch()..start();
+      await tester.pumpWidget(const SizedBox());
+      await pumpUntilLoaded(tester, limit: const Duration(milliseconds: 200));
+      expect(clock.elapsedMilliseconds, inInclusiveRange(200, 4000));
+    });
     testWidgets('matching and mismatched profiles', (tester) async {
       tester.view.physicalSize = const Size(750, 1624);
       tester.view.devicePixelRatio = 2;

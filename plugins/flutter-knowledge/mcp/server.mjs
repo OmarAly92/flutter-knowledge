@@ -8,11 +8,12 @@ import { AppErrors } from './app-errors.mjs';
 import { AppFakes } from './app-fakes.mjs';
 import { closed } from './app-launch.mjs';
 import { AppRebuilds } from './app-rebuilds.mjs';
-import { AppRequests } from './app-requests.mjs';
+import { AppRequests, address } from './app-requests.mjs';
 import { AppRest } from './app-rest.mjs';
 import { lookChanges } from './app-looks.mjs';
 import { brief, briefLines, faultLines, namedAlone, nameOf as itemName, screenLines, screenOf } from './app-screen.mjs';
 import { AT_START, AppSteps, LOOKS } from './app-steps.mjs';
+import { AppTruth } from './app-truth.mjs';
 import { KINDS, WEIGHTS, feedbackLevel, logFailure, worthATicket } from './feedback.mjs';
 import { errorLines, markTold } from './live-app.mjs';
 import { OpenProject } from './open-project.mjs';
@@ -32,6 +33,10 @@ const MAX_SCREEN = 8000;
 const NO_APP = 'No debug build of this project is running, so there is nothing to look at or reload. `drive_app` starts one.';
 const CONSOLE_ONLY = ' An uncaught error in async code shows only in the console of `flutter run`.';
 const OPENING = /^(?:run|fresh)(?:\s+|$)/i;
+const PERSON = /^as\s+([\p{L}\p{N}][\p{L}\p{N} _-]{0,23}?)\s*:\s*(.*)$/isu;
+const APPEARS_WITHIN = 3000;
+const APPEARS_PACE = 80;
+const COMES_WITHIN = 4000;
 const STOPPED = /^Step \d+, `.*$/m;
 const LOGGED = ' The plugin has written this down for its authors, so just go on another way.';
 
@@ -44,25 +49,18 @@ const TOOLS = [
     name: 'hot_reload',
     description:
       'Load your code changes into the running app, as `drive_app` does by itself, restarting it where needed. ' +
-      'Returns the new runtime errors and what analysis and the conventions find in the changed files, each with its line, or the compile errors.',
+      'Returns new runtime errors, compile errors and what analysis and the conventions find in the changed files, with the line.',
+    properties: { restart: flag('Restart it from main(), for a change to static or global state.') },
     loads: true,
     ofApp: true,
-    call: (_, project) => reload(project, false),
-  },
-  {
-    name: 'hot_restart',
-    description:
-      'Restart the app from main(), for a change to initState, static or global state. For the first screen, `reopen` in `drive_app` is faster.',
-    loads: true,
-    ofApp: true,
-    call: (_, project) => reload(project, true),
+    call: ({ restart = false }, project) => reload(project, restart),
   },
   {
     name: 'drive_app',
     description:
-      'Use the app yourself: tap, type and scroll by the text on the screen. Starts it on a simulator when none runs, loads and analyzes your code changes first and waits after each step, so one call walks a whole flow. ' +
-      '`look` returns the screen, `fit` the screen on a small phone, with large text and in other languages, `states` loading, empty, failed and offline, `match` against its design. ' +
-      'Returns texts, fields, button states, what is cut off or hidden, new errors and requests sent. ' +
+      'Use the app yourself: tap, type and scroll by the text on the screen. Starts it on a simulator when none runs, loads your code changes first and waits after each step, so one call walks a whole flow. ' +
+      '`look` returns the screen, `fit` it small, with large text and in other languages, `states` loading, empty, failed and offline, `match` against its design. `explore` goes round alone. ' +
+      'Returns texts, fields, button states, what is cut off, hidden or out of date, new errors and requests. ' +
       'Take only steps the task needs, with invented data or a test account. Real passwords, paying, writing to real people and deleting what you did not create are for the user.',
     destructive: true,
     properties: {
@@ -70,22 +68,39 @@ const TOOLS = [
         type: 'array',
         items: { type: 'string' },
         description:
-          'In order, such as ["reopen", "tap Join", "look", "enter Name: Mona", "enter Phone: 0100", "tap Save", "look", "fit"], or none to read the screen. `reopen` is the first screen; `fresh`, only as first step, also removes its data. ' +
+          'Such as ["reopen", "tap Join", "look", "enter Name: Mona", "enter Phone: 0100", "tap Save", "look", "fit"], or none to read the screen. `reopen` is the first screen; `fresh`, only as first step, also removes its data. ' +
           '`enter` needs no tap: fill a whole form, then submit it once. Also `scroll down`, `swipe left <text>`, `hold <text>`, `drag <text> to <text>`, `submit`, `back`, `tap Save #2`, `tap 120,300` in the picture. ' +
           'For the phone: `photo`, `file <path>`, `face ok`, `location 30.04, 31.23`, `open <route|link>`, `push <json>`. ' +
           '`states /trips: tap Trips` answers that request with made-up replies that only show the UI: name the step that sends it, several with `then`, or `reopen` for the first screen. ' +
           '`fake /trips: 422 {"message":"Full"}` gives it your own reply until the call ends. ' +
           '`run` alone starts the app while you go on; add a run configuration, `--flavor`, `-t` or `-d` if needed. ' +
-          '`match design/reference/trips.png` names each text that is off.',
+          '`match design/reference/trips.png` names each text, box and icon that is off. ' +
+          '`as driver: tap Accept`, `as passenger: look`: two phones at once.',
       },
-      picture: flag('Also return a picture of each screen.'),
+      picture: flag('Also a picture of each screen.'),
       rebuilds: flag('Also count the widgets rebuilt, with file and line.'),
-      device: text('Part of its name, to run the app there.'),
+      device: text('Part of the name of the phone.'),
       project: text('Folder of the code to run, if not the session\'s own: a worktree or another app. The tools stay with it.'),
     },
     loads: true,
     ofApp: true,
     call: driveApp,
+  },
+  {
+    name: 'run_tests',
+    description:
+      'Run tests, by default those that your changes since the last commit can touch, in a fraction of the time of `flutter test`. ' +
+      'Returns what failed, with its line, in words what changed in a golden picture, with its widget, and analyzes your changed files.',
+    destructive: false,
+    properties: {
+      tests: { type: 'array', items: { type: 'string' }, description: 'Files or folders under test/, or a file of lib/ for what reaches it.' },
+      name: text('Only tests with this in their name.'),
+      all: flag('Every test, once before you are done.'),
+      pictures: { ...text('`take` writes the golden pictures anew: for new ones, or a change that is meant.'), enum: ['check', 'take'] },
+      project: text('As in `drive_app`.'),
+    },
+    loads: true,
+    call: runTests,
   },
   {
     name: 'get_runtime_errors',
@@ -143,7 +158,7 @@ const TOOLS = [
     name: 'plugin_feedback',
     description: () =>
       `Write a ticket about this plugin itself (its tools, skills and scripts) the moment you notice something, then go on. Worth one here: ${worthATicket(home)}. ` +
-      'The plugin is improved from these; no later session sees them. Not for the app or your own code.',
+      'The plugin is improved from these. Not for the app or your own code.',
     destructive: false,
     aside: true,
     properties: {
@@ -163,6 +178,7 @@ const TOOLS = [
 ];
 
 const projects = new Map();
+const cancelled = new Set();
 let home = null;
 let current = null;
 let harness = '';
@@ -225,9 +241,20 @@ function othersMakeRoom(project) {
   return Promise.all([...projects.values()].filter((other) => other !== project).map(({ launch }) => launch.rest(ROOM_AFTER)));
 }
 
-async function runningApps({ live }, which) {
-  const apps = await live.find(which);
-  return apps.map((app) => ({ app, on: apps.length > 1 ? ` on ${app.device}` : '' }));
+async function runningApps(project, which) {
+  const found = new Map();
+  for (const phone of project.phones) {
+    const isMain = phone === project.phones[0];
+    for (const app of await phone.live.find(isMain ? which : undefined)) {
+      const isOwn = phone.launch.owns(app) || phone.uses === app.uri;
+      if (isOwn || (isMain && !project.phones.slice(1).some((other) => other.uses === app.uri || other.launch.owns(app)))) found.set(app.uri, { app, phone, live: phone.live, launch: phone.launch, person: phone.person });
+    }
+  }
+  return [...found.values()].map((one) => ({ ...one, on: found.size > 1 ? ` on ${placeOf(one)}` : '' }));
+}
+
+function placeOf({ app, person }) {
+  return person ? `the phone of ${person} (${app.device})` : app.device;
 }
 
 function noApp({ launch }) {
@@ -243,13 +270,13 @@ async function reload(project, restart) {
 }
 
 async function load(project, restart) {
-  const { root, live, launch, source } = project;
+  const { root, source } = project;
   const answers = [];
   const since = new Map();
   let refused = false;
   const apps = await runningApps(project, { all: true });
-  source.start(apps.flatMap(({ app }) => live.changed(app)));
-  for (const { app, on } of apps) {
+  source.start(apps.flatMap(({ app, live }) => live.changed(app)));
+  for (const { app, phone, live, launch, on } of apps) {
     since.set(app.uri, await new AppRequests(live, app).now());
     const { broken, restarted, fellBack, errors } = await live.reload(app, { restart, settles: ({ uri }) => settles(live, uri, since.get(uri)) });
     refused ||= broken !== undefined;
@@ -262,6 +289,7 @@ async function load(project, restart) {
       markTold(root, errors);
       const outdated = launch.isOutdated(app) ? ' Its native code is new, which only a build brings in: `drive_app` does that.' : '';
       answers.push(errors.length > 0 ? list(`${done} the app${on}.${outdated} It now reports:`, errorLines(errors)) : `${done} the app${on}. No runtime errors.${outdated}`);
+      if (phone.known?.last) phone.known = { last: await lookOf(live, app.uri), at: Date.now() };
     }
   }
   return { refused, since, answer: answers.join('\n\n') };
@@ -271,15 +299,21 @@ async function restartHere(live, app, requests, counter) {
   const since = await requests.now();
   const { broken } = await live.reload(app, { restart: true, settles: ({ uri }) => settles(live, uri, since) });
   if (!broken) await appsAgain(live);
-  if (broken || !live.renew(app)) throw new Refusal('the app has to be restarted to open it again, and it refused that.');
+  if (broken || !live.renew(app)) throw new Refusal(`the app has to be restarted to open it again, and it refused that${broken?.length > 0 ? ` because the project does not compile: ${broken.slice(0, 3).join('; ')}` : ''}.`);
   await requests.follow(since);
   if (counter) await counter.start();
+}
+
+async function lookOf(live, uri) {
+  const app = (await live.find()).find((item) => item.uri === uri);
+  return app && new AppRest(live, app, new AppRequests(live, app)).calm().catch(() => undefined);
 }
 
 async function settles(live, uri, since) {
   if (!isNear(uri)) return false;
   try {
-    const app = (await live.find()).find((item) => item.uri === uri);
+    let app;
+    for (const begun = Date.now(); !app && Date.now() - begun < APPEARS_WITHIN; await sleep(APPEARS_PACE)) app = (await live.find()).find((item) => item.uri === uri);
     if (!app || !(await live.showsScreen(app))) return false;
     const requests = new AppRequests(live, app);
     await requests.follow(since);
@@ -300,9 +334,9 @@ async function appsAgain(live) {
 }
 
 async function runtimeErrors({ details }, project) {
-  const { root, live, launch } = project;
+  const { root } = project;
   const answers = [];
-  for (const { app, on } of await runningApps(project)) {
+  for (const { app, live, launch, on } of await runningApps(project)) {
     const errors = await live.errors(app);
     const logged = await live.loggedErrors(app);
     markTold(root, errors);
@@ -322,10 +356,9 @@ function widgetLines(widgets) {
 }
 
 async function screenWidgets({ find, picture }, project) {
-  const { live } = project;
   const answers = [];
   const pictures = [];
-  for (const { app, on } of await runningApps(project)) {
+  for (const { app, live, on } of await runningApps(project)) {
     const { widgets, selected } = await screenOf(live, app);
     const wanted = find?.toLowerCase();
     const matches = wanted
@@ -347,15 +380,72 @@ async function screenPicture(live, app, { natives = [], width } = {}, window) {
   return whole || { type: 'image', data: await live.picture(app), mimeType: 'image/png' };
 }
 
-async function driveApp({ steps = [], picture, rebuilds, device: named }, project) {
-  const { root, live, launch } = project;
+function byPerson(steps) {
+  const groups = [];
+  for (const step of steps) {
+    const [, person = groups.at(-1)?.person, rest = step] = PERSON.exec(step.trim()) ?? [];
+    if (groups.at(-1)?.person !== person || groups.length === 0) groups.push({ person, steps: [] });
+    if (rest) groups.at(-1).steps.push(rest);
+  }
+  return groups.map(({ person, steps }) => ({ person, steps: steps.length > 0 ? steps : ['look'] }));
+}
+
+async function phoneWith(device, project) {
+  for (const phone of device ? project.phones.slice(1) : []) {
+    const own = (await phone.live.find({ all: true })).filter((app) => phone.launch.owns(app) || phone.uses === app.uri);
+    if (own.length > 0 && (await phone.launch.on(own, device)).length > 0) return phone;
+  }
+  return project;
+}
+
+async function driveApp(args, project, isCancelled) {
   if (SESSION) writeRecord(SESSION, { at: Date.now() }, 'driven');
+  const groups = byPerson(args.steps ?? []);
+  if (!groups.some(({ person }) => person)) {
+    const phone = await phoneWith(args.device, project);
+    const work = () => walk(args, phone, isCancelled);
+    return (await (phone === project ? work() : phone.launch.use(work))).answer;
+  }
+  if (!groups[0].person) throw new Refusal('once a step names a person, the first one has to as well: `as driver: tap Accept`, `as passenger: look`. A step without a name goes on with the person before it.');
+  if (args.device) throw new Refusal('several people have a phone each, so name it in a step: `as driver: run -d iPhone 17`.');
+  const answer = [];
+  for (const [index, { person, steps }] of groups.entries()) {
+    const phone = project.as(person);
+    phone.person ??= person;
+    const work = () => walk({ ...args, steps }, phone, isCancelled);
+    try {
+      const { answer: told, app, stopped } = await (phone === project ? work() : phone.launch.use(work));
+      answer.push(`${index > 0 ? '\n' : ''}As ${person}${app ? `, on ${app.device}` : ''}:`, ...told);
+      if (!stopped) continue;
+    } catch (error) {
+      if (index === 0) throw error;
+      answer.push(`\nAs ${person}:`, (await phone.launch.lost(error.during)) ?? `Step \`${brief(steps[0] ?? 'look')}\`: ${error.message}`);
+    }
+    const left = groups.slice(index + 1).flatMap((group) => group.steps).length;
+    if (left > 0) answer.push(`The ${left === 1 ? 'step' : `${left} steps`} after that did not run.`);
+    break;
+  }
+  return answer;
+}
+
+function newsFor(phone) {
+  const { last: seen, at } = phone.known ?? {};
+  const changes = phone.phones.filter((other) => other !== phone && other.changed).map(({ changed, person }) => ({ ...changed, by: person }));
+  const last = changes.sort((one, other) => one.startTime - other.startTime).at(-1);
+  return seen && last?.response.endTime > seen.at * 1000 ? { seen, last, at } : undefined;
+}
+
+async function walk({ steps = [], picture, rebuilds, device: named }, project, isCancelled) {
+  const { root, live, launch } = project;
+  const find = async (which) => (await live.find(which)).filter((app) => !project.isTaken(app));
+  const again = () => appsAgain({ find });
+  const only = (answer, more) => ({ answer: [answer].flat().filter(Boolean), stopped: true, ...more });
   const given = steps.map((step) => step.trim());
   const first = given.findIndex((step) => !OPENING.test(step));
   const openings = given.splice(0, first < 0 ? given.length : first);
   const isEarly = openings.some((step) => /^run/i.test(step));
   const asked = openings.map((step) => step.replace(OPENING, '')).filter(Boolean).join(' ');
-  const opened = await launch.open((which) => live.find(which), {
+  const opened = await launch.open(find, {
     step: isEarly || asked ? asked : undefined,
     walks: given.length > 0 || !isEarly,
     fresh: openings.some((step) => /^fresh/i.test(step)),
@@ -363,32 +453,45 @@ async function driveApp({ steps = [], picture, rebuilds, device: named }, projec
     elsewhere: (device) => live.elsewhere(device),
     makeRoom: () => othersMakeRoom(project),
   });
-  if (opened.answer) return opened.answer;
+  if (opened.answer) return only(opened.answer, { stopped: given.length > 0 });
   const device = named ?? opened.device;
-  let apps = await (opened.started ? appsAgain(live) : live.find());
+  let apps = await (opened.started ? again() : find());
   const loaded = apps.some((app) => live.changed(app).length > 0) && (await load(project, false));
-  if (loaded?.refused) return [opened.started, loaded.answer].filter(Boolean).join('\n');
-  if (loaded) apps = await appsAgain(live);
-  if (apps.length === 0) return `${opened.started ?? 'The app was running, but'} It does not answer.`;
+  if (loaded?.refused) return only([opened.started, loaded.answer]);
+  if (loaded) apps = await again();
+  if (apps.length === 0) return only(`${opened.started ?? 'The app was running, but'} It does not answer.`);
   const wanted = async () => (device ? (await launch.on(apps, device))[0] : apps[0]);
   let app = apps.find((item) => opened.started && launch.owns(item)) ?? (await wanted());
   if (!app) {
-    apps = await live.find({ all: true });
+    apps = await find({ all: true });
     app = await wanted();
   }
   const devices = apps.map((item) => item.device).join(', ');
-  if (!app) return `The app does not run on "${device}". It runs on ${devices}.`;
+  if (!app) return only(`The app does not run on "${device}". It runs on ${devices}.`);
+  project.uses = app.uri;
   const shown = !opened.started || (await live.showsScreen(app));
   const early = opened.started && !loaded ? await live.errors(app) : [];
-  if (!shown) return [opened.started, 'It shows no screen, so none of the steps was taken: `main()` stopped before `runApp`, or a splash still waits.', ...errorLines(early), ...loggedLines(await live.loggedErrors(app))].join('\n');
+  if (!shown) return only([opened.started, 'It shows no screen, so none of the steps was taken: `main()` stopped before `runApp`, or a splash still waits.', ...errorLines(early), ...loggedLines(await live.loggedErrors(app))], { app });
   const requests = new AppRequests(live, app);
   const counter = rebuilds && new AppRebuilds(live, app);
   await requests.follow(opened.started ? 0 : loaded ? loaded.since.get(app.uri) : undefined);
   if (counter) await counter.start();
   const fakes = new AppFakes(live, app, root);
-  const driver = new AppSteps(live, app, requests, fakes, root, () => restartHere(live, app, requests, counter));
+  const driver = new AppSteps(live, app, requests, fakes, root, () => restartHere(live, app, requests, counter), isCancelled);
   const parts = [];
-  const start = await driver.start(given.length > 0 && !rebuilds);
+  let start = await driver.start(given.length > 0 && !rebuilds);
+  const news = newsFor(project);
+  if (news) {
+    const isNewCode = live.loadedAt(app) > news.at;
+    const seen = isNewCode ? start : news.seen;
+    const isNews = (screen) => !listsSame({ before: seen, screen });
+    const now = await driver.waitForNews(isNews, news.last.response.endTime / 1000 + COMES_WITHIN - Date.now());
+    const cause = `\`${news.last.method} ${address(news.last.uri)}\` by ${news.last.by}`;
+    if (isNews(now)) parts.push({ title: `By itself, after ${cause}`, before: seen, screen: now, errors: [], isNews: true });
+    else if (isNewCode) driver.notes.push(`This app got new code after it was last looked at, so nothing tells what of this screen came by itself after ${cause}.`);
+    else driver.notes.push(`Nothing changed here by itself within ${COMES_WITHIN / 1000} seconds of ${cause}.`);
+    start = { ...now, at: start.at };
+  }
   const reported = new AppErrors(live, app, start.at);
   let drawn;
   let faked;
@@ -411,11 +514,17 @@ async function driveApp({ steps = [], picture, rebuilds, device: named }, projec
     Object.assign(part, result, { picture: picture && diff.data && diff });
   }
   const found = await reported.found();
-  parts.forEach((part, index) => Object.assign(part, { errors: found[index] }));
+  parts.filter(({ isNews }) => !isNews).forEach((part, index) => Object.assign(part, { errors: found[index] }));
   for (const part of parts.filter(({ faults, errors }) => faults?.length === 0 && errors.length === 0)) part.picture = undefined;
   const logged = await live.loggedErrors(app, opened.started ? undefined : start.at);
   const requestLines = requests.lines(await requests.since());
+  const truth = await truthOf(new AppTruth(live, app, requests), given, faked.sent, parts, project, news?.last).catch((error) => {
+    logFailure(root, 'drive_app', error, { harness });
+    return [];
+  });
+  const keeps = driver.kept && ((await launch.closeWith(app, driver.kept)) ?? 'This app was not started here, so it stays open, cut off from its server. What it kept goes out at its next start, unless its data is taken off the phone first.');
   const errors = [...early, ...found.flat()];
+  const isTold = (part, index) => index > 0 && parts[index - 1].isNews && part.title === AT_START && !part.problem && looksSame(part);
   const several = parts.length > 1;
   markTold(root, errors);
   logUnread(root, app, parts);
@@ -424,20 +533,31 @@ async function driveApp({ steps = [], picture, rebuilds, device: named }, projec
     opened.kept,
     early.length > 0 && list('Since its start it reports:', errorLines(early)),
     loaded?.answer,
-    apps.length > 1 && !device && `This is ${app.device}. The app runs on ${devices}: pass \`device\` for another.`,
+    apps.length > 1 && !device && !project.person && `This is ${app.device}. The app runs on ${devices}: pass \`device\` for another.`,
     parts.at(-1).problem,
     ...new Set(driver.notes),
     driver.lost(errors),
     ...(parts.at(-1).problem ? [] : faked.unused.filter(({ step }) => given.includes(step))).map(({ step, reason }) => `\`${brief(step)}\` answered nothing: ${reason}`),
-    ...parts.flatMap((part, index) => [!part.window?.picture && (several ? partReport(part, index === 0) : screenReport(part, given.some((step) => !LOOKS.test(step)))), ...newErrors(part, parts.slice(0, index)), several && part.picture]),
+    ...parts.flatMap((part, index) => [!part.window?.picture && !isTold(part, index) && (several ? partReport(part, index === 0 && !part.isNews) : screenReport(part, given.some((step) => !LOOKS.test(step)))), ...(part.tellsErrors ? [] : newErrors(part, parts.slice(0, index))), several && part.picture]),
+    keeps,
     faked.answered.length > 0 && list('Answered with made-up replies, which show the UI and not what the server sends:', faked.answered),
     requestLines.length > 0 && list('Requests sent meanwhile:', requestLines),
+    ...truth,
     errors.length === 0 && `No new runtime errors${parts.some(({ screen }) => screen.items.some(({ kind }) => kind === 'error widget')) ? ': the one on the screen is from before' : ''}.`,
     ...loggedLines(logged),
     counter && (await counter.stop()),
     !several && parts[0].picture,
   ];
-  return answer.filter(Boolean);
+  return { answer: answer.filter(Boolean), app, stopped: Boolean(parts.at(-1).problem) };
+}
+
+async function truthOf(truth, steps, madeUp, parts, phone, changedElsewhere) {
+  const screens = parts.filter(({ aside, window }) => !aside && !window).map(({ screen }) => screen);
+  const lines = [...(await truth.strayed(steps, madeUp)), ...(screens.length > 0 ? await truth.old(screens.at(-1), changedElsewhere) : [])];
+  truth.remember(screens);
+  phone.known = { last: screens.at(-1) ?? phone.known?.last, at: Date.now() };
+  phone.changed = await truth.changed();
+  return lines;
 }
 
 function logUnread(root, { known }, parts) {
@@ -521,10 +641,16 @@ function loggedLines(logged) {
   return logged.length > 0 ? [list('The app logged:', logged)] : [];
 }
 
+async function runTests(input, { tests, journal, source }, isCancelled) {
+  source.startNew(await tests.changed());
+  const { text: told, error } = await tests.run(input, isCancelled);
+  if (error) journal.failed('run_tests', error);
+  return told;
+}
+
 async function httpRequests({ find, send: path }, project) {
-  const { live } = project;
   const answers = [];
-  for (const { app, on } of await runningApps(project)) {
+  for (const { app, live, on } of await runningApps(project)) {
     if (on) answers.push(`Requests${on}:`);
     const requests = new AppRequests(live, app);
     answers.push(await (path ? requests.send(path) : requests.report(find)));
@@ -564,7 +690,7 @@ function contentOf(answer) {
   return content;
 }
 
-async function callTool({ name, arguments: args, _meta: meta }) {
+async function callTool({ name, arguments: args, _meta: meta }, id) {
   const tool = TOOLS.find((item) => item.name === name);
   const input = args ?? {};
   const started = Date.now();
@@ -574,7 +700,7 @@ async function callTool({ name, arguments: args, _meta: meta }) {
     if (!tool) throw new Refusal(`There is no tool named ${name}.`);
     project = openProject(meta, input.project, tool);
     const { source, journal, launch } = project;
-    const work = () => tool.call(input, project);
+    const work = () => tool.call(input, project, () => cancelled.has(id));
     const answer = [await (tool.ofApp ? launch.use(work) : work())].flat();
     if (tool.ofApp && projects.size > 1 && !input.project) answer.unshift(aboutLine(project));
     const said = answer.filter((part) => typeof part === 'string').join('\n');
@@ -586,7 +712,7 @@ async function callTool({ name, arguments: args, _meta: meta }) {
     return { content };
   } catch (error) {
     const lost = (await project?.launch.lost(error.during)) ?? (error.gone && `${closed(error.during)} The console that it was started from has the reason.`);
-    const content = [{ type: 'text', text: lost || `${name} failed: ${error.message}` }];
+    const content = [{ type: 'text', text: [lost || `${name} failed: ${error.message}`, ...(error.found ?? [])].join('\n') }];
     const refused = error instanceof Refusal;
     const call = note(content, lost ? 'lost' : refused ? 'refused' : 'failed');
     if (refused && !lost) project?.journal.refused(name, error.message, call);
@@ -613,8 +739,9 @@ async function receive(line) {
     return;
   }
   const { id, method, params = {} } = message;
+  if (method === 'notifications/cancelled') cancelled.add(params.requestId);
   if (id === undefined || !method) return;
-  if (METHODS[method]) send({ id, result: await METHODS[method](params) });
+  if (METHODS[method]) send({ id, result: await METHODS[method](params, id) });
   else send({ id, error: { code: -32601, message: `Unknown method ${method}` } });
 }
 

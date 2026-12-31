@@ -1,6 +1,6 @@
 ---
 name: html-to-widget
-description: Use to build, plan or update Flutter screens/components from HTML/CSS, including existing-screen UI refreshes that preserve logic. Accepts an HTML path and optional screen selection; no slash command required.
+description: Use to build, plan or update Flutter screens/components from HTML/CSS or `.dc.html` boards of Claude Design, including existing-screen UI refreshes that preserve logic. Accepts an HTML path and optional screen selection; no slash command required.
 ---
 
 # HTML to Widget
@@ -42,13 +42,15 @@ Before repeating source extraction, check the [source/profile cache](../visual-v
 python3 "<skill-directory>/scripts/capture_html.py" <page.html> <more.html> --size 390x844 --out design/reference
 ```
 
-It answers what one would read the HTML for, so start with it. `--size` is the design's viewport: 375x812, or the inner size of the device frame the prototype draws. It prints the layout of each page, one line per element, with sizes that already hold the padding and border and with the text styles the browser computed. Then come the fonts, text styles, colors, radii, shadows and gaps of all the pages together: your list for the tokens. It also writes:
+It answers what one would read the HTML for, so start with it. `--size` is the design's viewport: 375x812, or the inner size of the device frame the prototype draws. It prints the layout of each page, one line per element, with sizes that already hold the padding and border and with the text styles the browser computed. Then come the fonts, text styles, colors, radii, shadows and gaps of all the pages together, each with the project's own token of that value, or `new` where there is none. Last, it tries each phone page on a 320×568 phone with the text 1.3 times as large and names what no design shows: a text that runs out of its box, lies under something or is cut off. These choose the layout, so decide them before the code: what scrolls, what wraps, what stays on one line. It also writes:
 
-- `<page>.png` and `<page>.json`, the reference picture and its texts, for [`match`](../visual-verification/SKILL.md#the-two-pictures), which gives the app the safe area of that phone: 47 at the top and 34 at the bottom at 390x844;
+- `<page>.png` and `<page>.json`, the reference picture and its texts, boxes and icons, for [`match`](../visual-verification/SKILL.md#the-two-pictures), which gives the app the safe area of that phone: 47 at the top and 34 at the bottom at 390x844;
 - `icons/`, every inline SVG as a file `flutter_svg` can draw;
 - `symbols-<weight>.ttf`, a small font with the characters, such as `→` and `★`, that the design's font lacks.
 
 Read the HTML itself only for what its scripts do and for what the layout leaves out, such as an animation. Measuring elements, extracting icons or drawing symbols with a script of your own repeats this command.
+
+**Boards of Claude Design** (`.dc.html`) know their own size, so leave `--size` out. Given their folder, the command lists the boards by page, with their size, their states and where they lead; `--page <name>` keeps to one page of a large canvas. `--states` takes a board in each of its states and prints a state as its difference from the first one, `--props step=wrong` takes it in one.
 
 Prototypes are often one file with many screens switched by JS. Take each screen and state with the call that shows it, one per command: `prototype.html --run "openSheet()" --name trips_sheet`. If you only have a screenshot, say so before starting: every value read off pixels is a guess. Ask for the HTML.
 
@@ -93,7 +95,7 @@ A state that needs real clicks or typing, a single element, and content outside 
 
 **Never hardcode the viewport.** 375 is the artboard, not the screen. Fixed sizes only for things fixed on every screen: an icon, an avatar, a dot. The same goes for its height: a sheet that starts 300 px down an 812 px artboard starts at that share of the screen's height, or a small phone has no room left for its content.
 
-**Every value goes through a token.** Match each color, size, radius, shadow and duration to the tokens in `lib/core/theme/` by value. List what does not match and report it before writing code; `flutter-app-theme`'s "When a value becomes a token" decides whether each one is built with the nearest step or added as a token.
+**Every value goes through a token.** The command names the project's tokens beside each color, size, radius and shadow; of several with one value, take the one whose role fits. List what is `new` and report it before writing code; `flutter-app-theme`'s "When a value becomes a token" decides whether each one is built with the nearest step or added as a token.
 
 **Reuse before building.** A button, input, chip or sheet in the prototype is almost always a core widget already. Search by role in `lib/core/widgets/<role>/` (`class .*Button`), not by the name you expect.
 

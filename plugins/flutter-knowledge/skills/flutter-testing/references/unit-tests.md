@@ -19,7 +19,7 @@ test/feature/<feature>/
 
 **Data source tests**: mock `ApiConsumer`, stub its `get`/`post`/etc. call, and assert the returned model is parsed correctly and that params were passed through `.toJson()` as the request body/query.
 
-**Repository tests**: mock the abstract data source and `NetworkStatus`. Group by method (matching the cubit's per-method state naming), covering these branches: offline → `Result.failure(ServerFailure.noNetwork())` without calling the data source; data source succeeds → `Result.success(...)`; data source throws a `Failure` → `Result.failure(error)`; data source throws anything else, or a payload field the repository checks is missing → `Result.failure` with a `MappingFailure` (`LocalFailure` for a device data source) — the last two only where the repository implements them.
+**Repository tests**: mock the abstract data source and `NetworkStatus`. Group by method (matching the cubit's per-method state naming), covering these branches: offline → `Result.failure(ServerFailure.noNetwork())` without calling the data source; data source succeeds → `Result.success(...)`; data source throws a `Failure` → `Result.failure(error)`; data source throws anything else, or a payload field the repository checks is missing → `Result.failure` with a `MappingFailure` (`LocalFailure` for a device data source) — the last two only where the repository implements them. Read the value out with `when`, as below: `Result` has no `==`, so two equal results never match.
 
 ```dart
 class MockXRemoteDataSource extends Mock implements XRemoteDataSource {}
@@ -42,7 +42,7 @@ void main() {
 
       final result = await repository.getX();
 
-      expect(result, Result.failure(ServerFailure.noNetwork()));
+      expect(result.when(onSuccess: (_) => null, onFailure: (failure) => failure), ServerFailure.noNetwork());
       verifyNever(() => dataSource.getX());
     });
 
@@ -52,7 +52,7 @@ void main() {
 
       final result = await repository.getX();
 
-      expect(result, isA<Success>());
+      expect(result.when(onSuccess: (response) => response.data?.id, onFailure: (_) => null), '1');
     });
   });
 }

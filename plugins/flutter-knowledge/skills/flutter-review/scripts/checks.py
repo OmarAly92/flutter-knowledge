@@ -103,6 +103,17 @@ def asset_declared(literal, declarations):
                for declaration in declarations)
 
 
+def is_folder(project, path, name, text):
+    if (project / path).exists():
+        return (project / path).is_dir()
+    place = PurePosixPath(path)
+    if place.suffix or place.name.startswith('.'):
+        return False
+    beside = project / place.parent
+    is_new = str(place.parent) == 'assets' or not beside.is_dir() or not any(one.is_file() for one in beside.iterdir())
+    return is_new or re.search(r'\$\{?' + name + r'\}?/', text) is not None
+
+
 def asset_findings(project, relative, text, strings, declarations):
     if relative.startswith('test/'):
         return []
@@ -111,9 +122,8 @@ def asset_findings(project, relative, text, strings, declarations):
         if not literal.text.startswith('assets/'):
             continue
         line = text.count('\n', 0, literal.start) + 1
-        directory_constant = ((project / literal.text).is_dir() and
-                              re.search(r'\bconst\s+(?:String\s+)?[A-Za-z_]\w*\s*=\s*$', text[max(0, literal.start - 160):literal.start]))
-        if literal.text.endswith('/') or directory_constant:
+        constant = re.search(r'\bconst\s+(?:String\s+)?([A-Za-z_]\w*)\s*=\s*$', text[max(0, literal.start - 160):literal.start])
+        if literal.text.endswith('/') or (constant and is_folder(project, literal.text, constant[1], text)):
             hits.append(finding('asset_prefix', 'review', 'Resolve composed asset paths from this directory prefix.', relative, line))
         elif literal.interpolated or '\\' in literal.text:
             hits.append(finding('asset_dynamic', 'review', 'Resolve dynamic asset paths against real assets and declarations.', relative, line))

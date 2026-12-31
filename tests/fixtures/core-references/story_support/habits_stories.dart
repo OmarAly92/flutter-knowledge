@@ -38,7 +38,7 @@ void someoneLikes() => _tells('someone likes a post', 'post', (person) async {
 
 void someoneTidiesUp([String fault = 'mails']) =>
     _tells('someone tidies up their mails', fault, (person) async {
-      await person.taps('Delete Rent');
+      await person.taps('[Delete Rent]');
       await person.swipes('Invoice');
       await person.taps('Party');
       await person.taps('Delete');

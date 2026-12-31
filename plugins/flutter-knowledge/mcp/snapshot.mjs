@@ -1,12 +1,15 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { configFile, pathInside, sdkVersions } from './project.mjs';
+import { configFile, pathInside, readRecord, sdkVersions } from './project.mjs';
 
 const BUDGETS = { 'core/widgets': 1000, core: 1200, feature: 1500 };
 const OTHER_BUDGET = 500;
 const MAX_EXTRA = 220;
 const MAX_PACKAGES = 900;
+const MOST_CHANGED = 14;
+const RECENT = 6 * 60 * 60000;
 const SKIPPED = new Set(['build', 'node_modules', 'Pods', 'goldens', 'failures']);
 const EXTRAS = ['test', 'integration_test', 'assets', 'docs', 'design'];
 const BUILT_IN = new Set(['navigator', 'manual', 'none', 'null', 'flutter_test']);
@@ -117,6 +120,32 @@ export function projectSnapshot(root, from = root) {
     `The project${place ? ` in \`${place}/\`` : ''} when this session started, so there is no need to list its files or to read \`pubspec.yaml\` and \`${configFile(root).name}\`. ${place ? 'Its paths, also those the tools give, start in that folder. ' : ''}\`{a,b}\` are Dart files side by side:`,
     ...lines.map((line) => `- ${line}`),
   ].join('\n');
+}
+
+function git(root, ...args) {
+  const { status, stdout } = spawnSync('git', ['-c', 'core.quotePath=false', '-C', root, ...args], { encoding: 'utf8', timeout: 3000 });
+  return status === 0 ? stdout : '';
+}
+
+export function ago(at) {
+  const minutes = Math.round((Date.now() - at) / 60000);
+  if (minutes < 1) return 'a moment ago';
+  return minutes < 60 ? `${minutes} min ago` : `${Math.round(minutes / 60)} h ago`;
+}
+
+export function whereItStands(root) {
+  const sizes = git(root, 'diff', '--numstat', '--relative', 'HEAD').split('\n').filter(Boolean).map((line) => line.split('\t')).map(([more, less, name]) => ({ name, more: Number(more) || 0, less: Number(less) || 0 }));
+  const fresh = git(root, 'ls-files', '--others', '--exclude-standard').split('\n').filter(Boolean).map((name) => ({ name, isNew: true, more: Infinity }));
+  const files = [...fresh, ...sizes].filter(({ name }) => !GENERATED.test(name) && /\.(?:dart|yaml|json|arb)$/.test(name)).sort((one, two) => two.more - one.more);
+  const shown = files.slice(0, MOST_CHANGED).map(({ name, isNew, more, less }) => `${name} (${isNew ? 'new' : `+${more} -${less}`})`);
+  const { at, isGood, said } = readRecord(root, 'tests');
+  const { apps = [] } = readRecord(root, 'found');
+  const lines = [
+    files.length > 0 && `Changed since the last commit, ${files.length} files: ${shown.join(', ')}${files.length > shown.length ? ', …' : ''}`,
+    at && Date.now() - at < RECENT && `The last \`run_tests\`, ${ago(at)}, ${isGood ? 'passed' : 'failed'}: ${said}`,
+    apps.length > 0 && `The app was last seen on ${apps.map(({ device }) => device).join(' and ')}: \`drive_app\` goes on there.`,
+  ].filter(Boolean);
+  return lines.length > 0 ? ['Where the work stands now, from the files and the tools and not from the summary:', ...lines.map((line) => `- ${line}`)].join('\n') : '';
 }
 
 export function olderLayout(root) {

@@ -31,6 +31,13 @@ void story(
 }) {
   _Untouched.beginsFile();
   _Cases.hears(name, days);
+  if (Zone.current[#stories] case final Map<String, bool> stories) {
+    final goesAbroad = days.contains(Day.abroad) && otherLanguage != null;
+    final isNew =
+        !_fileOf(name).existsSync() ||
+        goesAbroad && !_Dictionary.file.existsSync();
+    stories['areNew'] = isNew || (stories['areNew'] ?? false);
+  }
   for (final day in days) {
     if (day == Day.abroad && otherLanguage == null) continue;
     final fault = known[day];

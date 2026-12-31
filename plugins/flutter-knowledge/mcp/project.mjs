@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -217,9 +217,24 @@ export function readRecord(key, kind = 'app') {
 }
 
 export function writeRecord(key, record, kind = 'app') {
+  const file = recordFile(key, kind);
+  const making = `${file}.${process.pid}`;
   try {
-    writeFileSync(recordFile(key, kind), JSON.stringify(record), { mode: 0o600 });
+    writeFileSync(making, JSON.stringify(record), { mode: 0o600 });
+    renameSync(making, file);
   } catch {}
+}
+
+const MOST_DATED = 6;
+
+export function datedApps(by = {}, uri, at) {
+  return Object.fromEntries([...Object.entries(by).filter(([one]) => one !== uri), [uri, at]].slice(-MOST_DATED));
+}
+
+export const LAUNCHES = ['launch', 'launch 2', 'launch 3'];
+
+export function launchOf(root, uri) {
+  return LAUNCHES.map((kind) => readRecord(root, kind)).find((launch) => launch.uri === uri) ?? {};
 }
 
 export function claim(key, kind) {
@@ -240,7 +255,7 @@ export function release(key, kind) {
   if (readRecord(key, kind).pid === process.pid) rmSync(recordFile(key, kind), { force: true });
 }
 
-function isRunning(pid) {
+export function isRunning(pid) {
   try {
     return process.kill(pid, 0);
   } catch {

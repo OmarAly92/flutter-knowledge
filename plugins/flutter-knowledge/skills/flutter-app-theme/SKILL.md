@@ -92,7 +92,7 @@ await tester.pumpWidget(
 
 ## When a value becomes a token
 
-Match a design's values by value — a name in the design is only a hint: a color to the `tokens.skin` slot that has it in the skin the design is drawn in, px to a `tokens.space` or `tokens.radius` step, a font size, weight and line height to a `tokens.text` style, a shadow to a `tokens.elevation`, a duration or easing to `tokens.motion`. List what does not match and report it before writing code. Then:
+Match a design's values by value, which the [command for HTML designs](../html-to-widget/SKILL.md#read-the-design-with-one-command) does for you — a name in the design is only a hint: a color to the `tokens.skin` slot that has it in the skin the design is drawn in, px to a `tokens.space` or `tokens.radius` step, a font size, weight and line height to a `tokens.text` style, a shadow to a `tokens.elevation`, a duration or easing to `tokens.motion`. List what does not match and report it before writing code. Then:
 
 | The design's value | Do |
 | --- | --- |
@@ -104,6 +104,8 @@ Match a design's values by value — a name in the design is only a hint: a colo
 | The user decided the design's values are the source of truth | add every value |
 
 A new token is named for its role or its place on the scale — `space.formGap`, `space.huge`, `text.fieldLabel`, a slot `success`, not `green` — and carries a `///` doc comment. Where the project's instructions prohibit comments, write none of the `///` comments this skill asks for; the explanation goes in the theme README or the design mapping, whichever the project has.
+
+The other way round, `python3 "<skill-directory>/scripts/project_tokens.py" > design/tokens.css` prints the app's tokens as CSS variables and text classes under their own names, the most used first. Give that file to whoever draws the next screens, Claude Design included, and the new design comes with values the app already has.
 
 ## Early design decision
 

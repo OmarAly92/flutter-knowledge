@@ -63,8 +63,8 @@ function secondHalf(half) {
 
 async function layout(root, first) {
   try {
-    const { olderLayout, projectSnapshot } = await import('../mcp/snapshot.mjs');
-    return [projectSnapshot(root, resolve(cwd)), first && olderLayout(root)].filter(Boolean).join('\n\n');
+    const { olderLayout, projectSnapshot, whereItStands } = await import('../mcp/snapshot.mjs');
+    return [projectSnapshot(root, resolve(cwd)), first && olderLayout(root), first && input.source === 'compact' && whereItStands(root)].filter(Boolean).join('\n\n');
   } catch (error) {
     const { logBug } = await import('../mcp/feedback.mjs');
     logBug(root, 'project-layout', error);

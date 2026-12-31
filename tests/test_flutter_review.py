@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -53,7 +54,7 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
             tool.write_text(stub)
             tool.chmod(0o755)
         self.env = {**os.environ, 'PATH': str(self.tool_dir) + os.pathsep + os.environ['PATH'],
-                    'FK_REVIEW_LOG': str(self.log)}
+                    'FK_REVIEW_LOG': str(self.log), 'TMPDIR': str(self.base)}
 
     def write(self, path, text):
         target = self.project / path
@@ -316,6 +317,20 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertFalse(any(f['rule']=='asset_missing' for f in report['findings']))
 
+    def test_a_folder_that_is_not_there_yet_blocks_nothing(self):
+        self.write('assets/icons/bell.svg', '<svg/>')
+        pubspec = yaml.safe_load((self.project / 'pubspec.yaml').read_text())
+        pubspec['flutter'] = {'assets': ['assets/icons/']}
+        self.write('pubspec.yaml', yaml.safe_dump(pubspec))
+        paths = {'images': ('images', 'asset_prefix'), 'maps': ('images/maps', 'asset_prefix'), 'flags': ('icons/flags', 'asset_prefix'), 'icons': ('icons', 'asset_prefix'),
+                 'star': ('star.svg', 'asset_missing'), 'bell': ('icons/bell', 'asset_missing'), 'secret': ('.env', 'asset_missing')}
+        lines = [f"  static const {name} = 'assets/{path}';" for name, (path, _) in paths.items()]
+        self.write('lib/assets.dart', '\n'.join(['abstract final class AppAssets {', *lines, "  static const egypt = '$flags/egypt.svg';", '}', '']))
+        run, report = self.run_review()
+        self.assertEqual(run.returncode, 1)
+        found = {hit['line']: hit['rule'] for hit in report['findings'] if hit['rule'].startswith('asset_')}
+        self.assertEqual(found, {line: rule for line, (_, rule) in enumerate(paths.values(), 2)})
+
     def test_directory_constants_without_a_trailing_separator_remain_manual(self):
         self.write('assets/icons/a.png', 'fixture')
         pubspec = yaml.safe_load((self.project / 'pubspec.yaml').read_text())
@@ -323,7 +338,8 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
         self.write('pubspec.yaml', yaml.safe_dump(pubspec))
         cases = [("static const String _icons = 'assets/icons';", 0),
                  ("final icon = Image.asset('assets/icons');", 1),
-                 ("const missing = 'assets/missing';", 1)]
+                 ("final photo = Image.asset('assets/missing');", 1),
+                 ("const missing = 'assets/missing';", 0)]
         for code, expected in cases:
             with self.subTest(code=code):
                 self.write('lib/assets.dart', code)
@@ -389,6 +405,9 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
         self.assertIn('failed case before timeout', raw)
         self.assertIn('partial stack', raw)
         self.assertTrue(any(hit['severity'] == 'error' for hit in report['findings']))
+        with patch.object(module.subprocess, 'run', side_effect=subprocess.TimeoutExpired(['node'], 540)):
+            module.record_tests(*module.attempt(['node', 'run-tests.mjs'], self.project), report)
+        self.assertEqual(report['checks'][-1]['status'], 'error')
 
     def test_truncated_flutter_failure_list_retains_every_case_once(self):
         cases = [f'/fixture/test/feature_{index}/screen_test.dart: ' +
@@ -522,7 +541,7 @@ sys.exit(1)''')
         self.assertLessEqual({'analyze', 'test'}, {call[1] for call in self.calls()})
         self.assertEqual([check['status'] for check in report['checks'] if check['name'] in ('analysis', 'tests')], ['passed', 'passed'])
 
-    def tests_run(self, *args):
+    def chosen_tests(self, *args):
         self.log.unlink(missing_ok=True)
         run, report = self.run_review(*args)
         check = next(item for item in report['checks'] if item['name'] == 'tests')
@@ -545,81 +564,47 @@ sys.exit(1)''')
         for name in ('trips', 'trip', 'trip_io', 'trips.g'):
             with self.subTest(name):
                 self.write(f'lib/feature/trips/{name}.dart', "part of 'trips.dart';\n")
-                files, check = self.tests_run()
+                files, check = self.chosen_tests()
                 self.assertEqual((files, check['status']), (['test/feature/trips_test.dart'], 'passed'))
                 self.assertIn('1 of 3 test files', check['reason'])
                 self.git('stash', '-q')
         self.write('test/helpers/pump.dart', "import 'package:sample/feature/profile/profile.dart';\n")
-        self.assertEqual(self.tests_run()[0], ['test/feature/profile_test.dart'])
-        for option in ('--all-tests', '--all'):
-            files, check = self.tests_run(option)
-            self.assertEqual((files, check['status']), ([], 'passed'))
-            self.assertNotIn('reason', check)
+        self.assertEqual(self.chosen_tests()[0], ['test/feature/profile_test.dart'])
+        files, check = self.chosen_tests('--all-tests')
+        self.assertEqual((files, check['status']), ([], 'passed'))
+        self.assertNotIn('reason', check)
+        files, check = self.chosen_tests('--all')
+        self.assertEqual((files, check['status'], check['reason']), (None, 'passed', 'they passed before, and nothing has changed since'))
+        self.write('lib/feature/trips/trip.dart', "part of 'trips.dart';\n\n")
+        self.assertEqual(self.chosen_tests('--all')[0], [])
 
-    def test_a_test_whose_import_is_gone_runs(self):
+    def test_a_change_that_no_test_can_see_runs_none(self):
         self.commit_tests_of_two_features()
-        self.git('mv', 'apps/sample/lib/feature/profile/profile.dart', 'apps/sample/lib/feature/profile/person.dart')
-        self.assertEqual(self.tests_run()[0], ['test/feature/profile_test.dart'])
+        self.write('README.md', 'sample')
+        files, check = self.chosen_tests()
+        self.assertEqual((files, check['status']), (None, 'skipped'))
+        self.assertIn('None of the 3 test files', check['reason'])
 
-    def test_a_test_that_reads_files_and_the_config_of_a_folder_count_too(self):
-        self.commit_tests_of_two_features()
-        self.write('test/architecture_test.dart', "import 'dart:io';\n\nvoid main() {}")
-        self.git('add', '.')
-        self.git('commit', '-qm', 'architecture')
-        self.write('lib/feature/profile/profile.dart', 'class Profile { }')
-        self.assertEqual(self.tests_run()[0], ['test/architecture_test.dart', 'test/feature/profile_test.dart'])
-        self.write('test/feature/flutter_test_config.dart', 'void testExecutable() {}')
-        self.assertEqual(self.tests_run()[0], ['test/architecture_test.dart', 'test/feature/profile_test.dart', 'test/feature/trips_test.dart'])
-
-    def test_a_change_that_any_test_may_read_runs_them_all(self):
-        self.commit_tests_of_two_features()
-        for path in ('assets/icons/star.svg', 'test/fixtures/trip.json', 'pubspec.lock', 'packages/maps/lib/maps.dart'):
-            with self.subTest(path):
-                self.write(path, '{}')
-                self.assertEqual(self.tests_run()[0], [])
-                (self.project / path).unlink()
-        for path in ('README.md', 'design/reference/trips.png', 'ios/Podfile', '.github/workflows/ci.yaml'):
-            with self.subTest(path):
-                self.write(path, '')
-                files, check = self.tests_run()
-                self.assertEqual((files, check['status']), (None, 'skipped'))
-                self.assertIn('None of the 3 test files', check['reason'])
-                (self.project / path).unlink()
-
-    def test_a_story_runs_when_its_flow_or_its_written_words_change_and_not_for_other_tests(self):
-        self.commit_tests_of_two_features()
-        self.write('test/support/story.dart', "import 'dart:io';\n\nimport 'package:sample/feature/trips/trips.dart';")
-        self.write('test/stories/trips_test.dart', "import '../support/story.dart';\n\nvoid main() {}")
-        self.write('test/stories/written/someone_books_a_trip.txt', 'opens the app')
-        self.write('test/stories/trips_cases.txt', 'The day they choose')
-        self.write('test/stories/other_test.dart', "import '../support/story.dart';\n\nvoid main() {}")
-        self.git('add', '.')
-        self.git('commit', '-qm', 'stories')
-        story, other = 'test/stories/trips_test.dart', 'test/stories/other_test.dart'
-        for path, expected in (
-            ('test/stories/written/someone_books_a_trip.txt', [other, story]),
-            ('test/stories/trips_cases.txt', [story]),
-            ('lib/feature/trips/trip.dart', ['test/feature/trips_test.dart', other, story]),
-            ('lib/feature/profile/profile.dart', ['test/feature/profile_test.dart']),
-        ):
-            with self.subTest(path):
-                self.write(path, '\n')
-                self.assertEqual(self.tests_run()[0], expected)
-                self.git('checkout', '-q', '.')
-
-    def test_a_changed_package_beside_the_app_runs_every_test(self):
-        self.commit_tests_of_two_features()
-        shared = self.repo / 'packages/shared/lib/shared.dart'
-        shared.parent.mkdir(parents=True)
-        shared.write_text('class Shared {}')
-        self.write('lib/feature/trips/trips.dart', "export 'trip.dart';\n")
-        self.assertEqual(self.tests_run()[0], ['test/feature/trips_test.dart'])
-        pubspec = yaml.safe_load((self.project / 'pubspec.yaml').read_text())
-        pubspec['dependencies']['shared'] = {'path': '../../packages/shared'}
-        self.write('pubspec.yaml', yaml.safe_dump(pubspec))
-        self.git('add', 'apps/sample/pubspec.yaml')
-        self.git('commit', '-qm', 'shared')
-        self.assertEqual(self.tests_run()[0], [])
+    def test_the_faster_run_answers_for_the_tests_and_flutter_where_node_is_missing(self):
+        node = self.tool_dir / 'node'
+        for good, code in ((False, 1), (True, 0)):
+            told = {'isGood': good, 'text': '1 of 4 tests of 1 file failed, in 2.0 s.\n- `test/main_test.dart` "adds": Expected: <2>', 'chosen': 1, 'total': 3}
+            (self.base / 'told.json').write_text(json.dumps(told))
+            node.write_text(f'#!/bin/sh\ncat {self.base / "told.json"}\nexit {code}\n')
+            node.chmod(0o755)
+            run, report = self.run_review()
+            check = next(item for item in report['checks'] if item['name'] == 'tests')
+            self.assertEqual((run.returncode, check['status'], check['exit_code']), (code, 'passed' if good else 'failed', code))
+            self.assertEqual(check['reason'], '1 of 3 test files, the ones the change can reach; --all-tests runs every one')
+            self.assertEqual([hit['message'] for hit in report['findings'] if hit['rule'] == 'tests'], [] if good else [told['text']])
+        node.unlink()
+        self.log.unlink(missing_ok=True)
+        links = self.base / 'links'
+        links.mkdir()
+        for name in ('git', 'python3', 'env', 'sh'):
+            (links / name).symlink_to(shutil.which(name))
+        run, report = self.run_review(env={**self.env, 'PATH': f'{self.tool_dir}{os.pathsep}{links}'})
+        self.assertEqual([call[1:] for call in self.calls() if call[1] == 'test'], [['test', '--no-pub', '--reporter', 'failures-only']])
 
     def test_flutter_without_the_quiet_reporter_still_runs_the_tests(self):
         tool = self.tool_dir / 'flutter'
@@ -781,6 +766,15 @@ sys.exit(1)''')
             (card, 'class XCard {\n  Widget get _header => const AppText();\n}', 'widget_method', 2),
             (card, 'class XCard {\n  final Widget _child;\n  Widget build(BuildContext context) => _child;\n}', None, None),
             (card, "const example = 'Widget _buildHeader() {}';", None, None),
+            (card, 'class XCard extends StatelessWidget {\n  @override\n  Widget build(BuildContext context) {\n    Widget row(String name, {bool isLast = false}) => AppText(name);\n    return row(title);\n  }\n}', 'widget_method', 4),
+            (card, 'class XDelegate extends SliverPersistentHeaderDelegate {\n  @override\n  Widget buildHeader(BuildContext context) => const XRow();\n  final Widget Function(int index) itemBuilder;\n}', None, None),
+            ('lib/core/services/x_monitoring.dart', 'class XMonitoring {\n  static Widget wrap(Widget app) => XScope(child: app);\n}', None, None),
+            (card, 'class XCard extends StatelessWidget {}\n\nclass _Mark extends StatelessWidget {}', 'widget_per_file', 3),
+            (card, 'class XCard extends StatefulWidget {}\n\nclass _XCardState extends State<XCard> {}\n\nclass XClipper extends CustomClipper<Rect> {}', None, None),
+            ('lib/core/widgets/layout/space_widgets.dart', 'class VerticalSpace extends StatelessWidget {}\n\nclass HorizontalSpace extends StatelessWidget {}', None, None),
+            (card, 'void close() => Navigator.of(context).pop(result);', 'raw_navigator', 1),
+            (card, 'void close() => Navigator.pop<bool>(\n  context,\n  true,\n);\nvoid leave() => Navigator.maybePop(context);\nvoid back() => context.pop();\nvoid whole() => Navigator.of(context, rootNavigator: true).pop();', 'raw_navigator', 1),
+            ('lib/core/widgets/x_sheet.dart', 'void close() => Navigator.pop(context);', None, None),
             (card, 'final view = BlocBuilder<XCubit, XState>(\n  builder: (context, state) => BlocBuilder<YCubit, YState>(\n'
                    '    buildWhen: (_, state) => state is YReadyState,\n    builder: (context, state) => const XRow(),\n  ),\n);',
              'builder_filter', 1),
@@ -840,10 +834,11 @@ sys.exit(1)''')
             (injection, 'void registerXDependencies() {\n  sl.registerFactory<XCubit>(() => XCubit(sl<XRepository>()));\n}', None, None),
         ]
         rules = {'widget_method', 'builder_filter', 'text_input_action', 'screenutil_import', 'static_constructor', 'untyped_locator',
-                 'fetch_failure_snackbar', 'joined_text'}
+                 'fetch_failure_snackbar', 'joined_text', 'widget_per_file', 'raw_navigator'}
+        self.write('lib/core/helpers/extensions/router_extensions.dart', 'extension Navigation on BuildContext {\n  Future<dynamic> pushNamed(String routeName, {Object? arguments}) => Navigator.of(this).pushNamed(routeName);\n\n  void pop<T>([T? result]) => Navigator.pop(this, result);\n}')
         expected = {}
         for index, (path, source, rule, line) in enumerate(cases):
-            path = path.replace('.dart', f'_{index}.dart')
+            path = path.replace('.dart', f'_{index}.dart') if not path.endswith('/space_widgets.dart') else path
             self.write(path, source)
             expected[path] = [(rule, line, 'review')] if rule else []
         run, report = self.run_review()
@@ -864,6 +859,8 @@ sys.exit(1)''')
             'XTitle': 'AppText(cubit.params.title)',
             'XClear': 'PrimaryButton(onPressed: () => cubit.items == null ? null : cubit.clear())',
             'XCount': 'BlocBuilder<XCubit, XState>(buildWhen: wanted, builder: (context, state) => AppText(cubit.items!.length))',
+            'XWatch': 'BlocListener<XCubit, XState>(listenWhen: (before, now) => cubit.items != null, listener: (context, state) => cubit.items = null, child: const AppLoader())',
+            'XSearch': 'AppTextField(controller: TextEditingController(text: cubit.items!.first.title))',
         }
         for name, content in children.items():
             self.write(f"{folder}ui/widgets/{name.replace('X', 'x_').lower()}.dart", child.format(name, content))
@@ -872,7 +869,7 @@ sys.exit(1)''')
         cases = [
             ('const XList()', ['XList shows XCubit.items']), ('const Expanded(child: XList())', ['XList shows XCubit.items']),
             ('Column(children: const [XList(), XEmpty()])', ['XList shows XCubit.items', 'XEmpty shows XCubit.isEmpty']),
-            ('XList()', []), ('const XTitle()', []), ('const XClear()', []), ('const XCount()', []), ('const AppLoader()', []),
+            ('XList()', []), ('const XTitle()', []), ('const XClear()', []), ('const XCount()', []), ('const XWatch()', []), ('const XSearch()', []), ('const AppLoader()', []),
         ]
         path = folder + 'ui/widgets/x_body.dart'
         for package in ('', 'package:app/feature/x/presentation/x_screen/ui/widgets/'):
@@ -883,7 +880,19 @@ sys.exit(1)''')
                     self.assertEqual(run.returncode, 0, run.stderr)
                     hits = [hit for hit in report['findings'] if hit['rule'] == 'stale_const']
                     self.assertEqual([hit['message'].split(', and')[0] for hit in hits], expected)
-                    self.assertEqual({(hit['path'], hit['line'], hit['severity']) for hit in hits}, {(path, 10, 'review')} if expected else set())
+                    self.assertEqual({(hit['path'], hit['line'], hit['severity']) for hit in hits}, {(path, len(children) + 5, 'review')} if expected else set())
+
+    def test_only_a_literal_with_words_of_its_own_is_a_text_to_translate(self):
+        shown = {
+            "'Trips'": True, "'رحلات'": True, "'Day $number'": True, "'${price} EGP'": True, "'${late ? 'Late' : 'On time'}'": True, "'$name\\nis here'": True,
+            "'·'": False, "'$date  $time'": False, "'${LocaleKeys.price.tr()}: $price%\\n'": False, "'${'trips.title'.tr()}: 4'": False, "'trips.title'.tr()": False, "'${count['code']}'": False,
+            "'${kind == 'box' ? LocaleKeys.box.tr(args: ['$count']) : LocaleKeys.piece.tr()} '": False,
+        }
+        path = 'lib/feature/x/presentation/x_screen/ui/widgets/x_line.dart'
+        self.write(path, 'final all = [\n' + ''.join(f'  AppText({literal}),\n' for literal in shown) + '];\n')
+        run, report = self.run_review()
+        lines = [hit['line'] - 2 for hit in report['findings'] if hit['rule'] == 'localized_text']
+        self.assertEqual([list(shown)[line] for line in lines], [literal for literal, is_text in shown.items() if is_text])
 
     def test_localized_accessor_and_physical_geometry_are_not_blocked(self):
         self.write('lib/feature/x/presentation/x_screen/ui/x_body.dart',

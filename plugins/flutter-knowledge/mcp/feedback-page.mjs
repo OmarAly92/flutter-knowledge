@@ -7,6 +7,7 @@ const SECTIONS = {
 const HEAVY = ['high', 'medium', 'low'];
 const SMALL_WORDS = new Set(['the', 'and', 'for', 'that', 'with', 'from', 'this', 'its', 'not', 'are', 'was', 'when', 'into', 'does', 'has', 'have', 'only', 'could', 'would', 'should', 'also', 'one', 'but', 'than', 'what', 'which']);
 const ALIKE = 0.55;
+const FRAME = /^Step \d+, `.*?`: | The (?:step|\d+ steps) after it did not run\.$/g;
 const SHORT = 300;
 const MOST_ROWS = 25;
 const INTRO =
@@ -60,11 +61,16 @@ function wordsOf(title) {
   return new Set((title.toLowerCase().match(/[\p{L}\p{N}_]{3,}/gu) ?? []).filter((word) => !SMALL_WORDS.has(word)));
 }
 
+function gistOf({ kind, title }) {
+  const said = kind === 'refused' ? title.replace(FRAME, '').replace(/`[^`]*`|"[^"]*"/g, ' ') : title;
+  return flat(said).toLowerCase();
+}
+
 function isAlike(one, other) {
   if (one.kind !== other.kind || partOf(one.part) !== partOf(other.part)) return false;
-  if (flat(one.title).toLowerCase() === flat(other.title).toLowerCase()) return true;
+  if (gistOf(one) === gistOf(other)) return true;
   const own = wordsOf(partOf(one.part));
-  const [a, b] = [one, other].map(({ title }) => new Set([...wordsOf(title)].filter((word) => !own.has(word))));
+  const [a, b] = [one, other].map((entry) => new Set([...wordsOf(gistOf(entry))].filter((word) => !own.has(word))));
   const both = [...a].filter((word) => b.has(word)).length;
   return both >= 3 && both / Math.min(a.size, b.size) >= ALIKE;
 }

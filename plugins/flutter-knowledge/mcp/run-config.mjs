@@ -15,6 +15,21 @@ const TAKEN = new Map([
 const NOT_DEBUG = /^(?:release|profile|jit[-_]release)$/i;
 const ENTITIES = { '&quot;': '"', '&apos;': "'", '&lt;': '<', '&gt;': '>', '&amp;': '&' };
 
+export function oneForm(args) {
+  const words = args.flatMap((arg) => {
+    const [, flag, value] = /^(-{1,2}[\w-]+)=(.*)$/s.exec(arg) ?? [];
+    return TAKEN.has(flag) ? [flag, value] : [arg];
+  });
+  const [given, others] = [[], []];
+  for (let at = 0; at < words.length; at += 1) {
+    const flag = TAKEN.get(words[at]);
+    if (!flag) others.push(words[at]);
+    else given.push([flag, words[(at += 1)]]);
+  }
+  const wanted = given.filter(([flag, value]) => value !== undefined && !(flag === '--target' && value === MAIN));
+  return [...wanted.sort(([one], [other]) => Number(one > other) - Number(one < other)).flat(), ...others];
+}
+
 export function parseRun(text) {
   const [name, ...flags] = ` ${text}`.split(/\s+(?=-)/).map((part) => part.trim());
   const wanted = { name, args: [] };
@@ -75,6 +90,12 @@ function codeConfigs(root, folder) {
 }
 
 export function runConfigs(root) {
+  const main = mainCheckout(root);
+  const own = configsIn(root);
+  return own.length > 0 || main === root ? own : configsIn(main);
+}
+
+function configsIn(root) {
   const folders = new Set([root, folderAbove(root, '.git') ?? root]);
   const found = [...folders].flatMap((folder) => [...ideaConfigs(root, folder), ...codeConfigs(root, folder)]);
   const debug = found.filter(({ args }) => !args.some((arg) => NOT_DEBUG.test(arg.replace(/^--/, ''))));
@@ -105,15 +126,15 @@ export function runArgs(root, { name, args }) {
     const same = (config) => config.name.toLowerCase() === name.toLowerCase();
     const found = configs.find(same) ?? configs.find((config) => config.name.toLowerCase().includes(name.toLowerCase()));
     if (!found) throw new Refusal(`there is no run configuration named "${name}"${configs.length > 0 ? `, only ${configs.map((config) => `"${config.name}"`).join(', ')}` : ', so give its flags, such as `run --flavor dev -t lib/main_dev.dart`'}.`);
-    return [...found.args, ...args];
+    return oneForm([...found.args, ...args]);
   }
-  if (args.length > 0) return args;
+  if (args.length > 0) return oneForm(args);
   const last = readRecord(root, 'launch').args ?? readRecord(mainCheckout(root), 'launch').args;
-  if (last) return last;
+  if (last) return oneForm(last);
   const ways = waysToRun(root);
   if (ways.length > 1) {
     throw new Refusal(`this project runs in several ways: ${ways.slice(0, 8).map(({ step }) => `\`${step}\``).join(', ')}. Put one first in the steps: the one for development, and never the one for production unless the user says so. The next start takes the same one by itself.`);
   }
   if (ways.length === 0 && !existsSync(join(root, MAIN))) throw new Refusal('this project has no `lib/main.dart` to run. Name its entry point: `run -t <file>`.');
-  return ways[0]?.args ?? [];
+  return oneForm(ways[0]?.args ?? []);
 }

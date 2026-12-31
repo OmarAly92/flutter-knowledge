@@ -162,4 +162,4 @@ For old tests that may have no use, and for a flow where a fault costs money or 
 
 ## Running them
 
-`flutter test --reporter failures-only <file> …` prints only what failed and why. In a project on easy_localization, whose logger fills that output, add the [quiet logger](references/widget-tests.md#quiet-test-output) with the first test that is not a story.
+[`run_tests`](../flutter-knowledge/references/dart-mcp.md#each-tool-at-its-best) runs what your changes can touch, in seconds, and says only what failed and why; without the tool, `flutter test --reporter failures-only <file> …` does the last part. In a project on easy_localization, whose logger fills that output, add the [quiet logger](references/widget-tests.md#quiet-test-output) with the first test that is not a story.

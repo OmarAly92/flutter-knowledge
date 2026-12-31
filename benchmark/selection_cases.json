@@ -36,6 +36,7 @@
   {"id":"review","request":"Review these Flutter changes for readiness. Findings only; do not modify code or capture new screenshots.","expected":"flutter-review"},
   {"id":"review-design","request":"Review the existing Flutter visual evidence and report blockers only. Do not rerun comparison or fix the implementation.","expected":"flutter-review"},
   {"id":"html","request":"Build the login screen from ./design/app.html.","expected":"html-to-widget"},
+  {"id":"html-boards","request":"Build the trips flow from the boards in ./design/trips/, starting with Trips.dc.html.","expected":"html-to-widget"},
   {"id":"html-update","request":"The login UI changed in the associated HTML design. Update the already-working Flutter screen and preserve its login logic.","expected":"html-to-widget"},
   {"id":"html-plan","request":"Read this whole-app HTML prototype and plan the Flutter screens before building them.","expected":"html-to-widget"},
   {"id":"figma","request":"Build this Flutter screen from the supplied Figma frame.","expected":"figma-to-widget"},

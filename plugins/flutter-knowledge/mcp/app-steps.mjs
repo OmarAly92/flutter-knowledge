@@ -1,8 +1,10 @@
 import { basename } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { AppAlone } from './app-alone.mjs';
 import { AppCubits, EMIT } from './app-cubits.mjs';
+import { EXPLORE, SENDS_ITSELF } from './app-explore.mjs';
 import { AppFace, FACE } from './app-face.mjs';
-import { followsUp, isFake } from './app-fakes.mjs';
+import { CLOSED_FOR_NOW, followsUp, isFake } from './app-fakes.mjs';
 import { AppFit } from './app-fit.mjs';
 import { AppFront } from './app-front.mjs';
 import { AppMatch } from './app-match.mjs';
@@ -15,12 +17,13 @@ import { AppScanner, OPENED_AGAIN, SCAN } from './app-scanner.mjs';
 import { FOCUSED, ON_STAGE, OUT_OF_REACH, PROBE, WALK, brief, dialOf, fieldName, isUnderKeyboard, nameOf, quoted } from './app-screen.mjs';
 import { dart } from './live-app.mjs';
 import { OpenWindow } from './open-window.mjs';
-import { readRecord } from './project.mjs';
+import { launchOf } from './project.mjs';
 import { NUMBER, choose, chooseField, chooseTitled, holds, isHandle, isSlider, isWheel, plain, pointOf, severalNote, wordsOf } from './step-target.mjs';
 import { BACK_STEP, ENTER_STEP, HOLD_STEP, NEXT_STEP, SCROLL_STEP, SCROLL_TO_STEP, STATES, SUBMIT_STEP, TAP_STEP } from './step-text.mjs';
 
 const TARGET_WAIT = 5000;
 const COMES_WITHIN = 1500;
+const NEWS_PAUSE = 300;
 const GIVE_UP = 700;
 const PACE = 60;
 const RETRY_WAIT = 10000;
@@ -49,7 +52,7 @@ const FORMS = [
   'tap <text>', 'tap <x>,<y>', 'tap <text> 3 times', 'double tap <text>', 'hold <text>', 'enter <field>: <text>', 'submit', 'scroll to <text>', 'scroll down',
   'swipe left <text>', 'drag <text> to <text>', 'drag <slider> to <value>', 'zoom in <text>', 'back', 'photo <file>', 'file <path>', 'face ok',
   'face no', 'location <latitude>, <longitude>', 'open <route|link>', 'push <json>', 'scan <code>', 'scan denied', 'background <seconds>', 'reopen',
-  'look', 'read', 'fit', 'match <design.png>', 'states <path>: <step>', 'fake <path>: <reply>', 'emit <state>',
+  'look', 'read', 'fit', 'match <design.png>', 'states <path>: <step>', 'fake <path>: <reply>', 'emit <state>', 'explore',
 ];
 const either = (forms) => forms.map((form) => `\`${form}\``).join(', ').replace(/, (?=`[^`]*`$)/, ' or ');
 const SEVERAL_TIMES = /^((?:double[ -]?)?(?:tap|click)\s+(.+?))\s+([1-9]\d?)\s+times$/is;
@@ -559,7 +562,7 @@ const READS = /^read$/i;
 const FITS = /^fit(?:\s+([1-3](?:\.\d+)?)x?)?$/i;
 const isStates = (step) => /^states\b/i.test(step);
 const isMatch = (step) => /^match\b/i.test(step);
-const isAlone = (step) => isStates(step) || isMatch(step) || FITS.test(step);
+const isAlone = (step) => isStates(step) || isMatch(step) || FITS.test(step) || EXPLORE.test(step);
 
 function inParts(steps) {
   const parts = [[]];
@@ -599,6 +602,7 @@ function chosenOf({ items }) {
   return items.filter((item) => item.marks.includes('selected') && alone(item)).map(({ text }) => text);
 }
 
+
 export class AppSteps {
   #live;
   #app;
@@ -606,6 +610,7 @@ export class AppSteps {
   #fakes;
   #root;
   #restart;
+  #isCancelled;
   #rest;
   #front;
   #photos;
@@ -649,13 +654,14 @@ export class AppSteps {
     [/^reopen$/i, () => this.#reopen()],
   ];
 
-  constructor(live, app, requests, fakes, root, restart) {
+  constructor(live, app, requests, fakes, root, restart, isCancelled = () => false) {
     this.#live = live;
     this.#app = app;
     this.#requests = requests;
     this.#fakes = fakes;
     this.#root = root;
     this.#restart = restart;
+    this.#isCancelled = isCancelled;
     this.#follow();
     this.#photos = new AppPhotos(live, app, root);
     this.#face = new AppFace(live, app);
@@ -675,11 +681,21 @@ export class AppSteps {
   }
 
   async start(hurry) {
+    await this.#live.letGo(this.#app);
+    if (this.#app.known?.cutOff) {
+      await this.#startAnew().catch(({ message }) => this.#refuse(`\`explore\` left the app cut off from its server, and it can't start anew: ${message}`));
+      this.notes.push('`explore` had left the app cut off from its server, so this started it anew first.');
+    }
     const seen = await this.#rest.look();
     await this.#front.start(seen);
     if (hurry) this.#faster = (await this.#live.run(this.#app, FASTER)).id;
     this.#screen = await this.#rest.calm();
     return { ...this.#screen, at: seen.at || this.#screen.at };
+  }
+
+  async waitForNews(isNews, wait) {
+    for (const start = Date.now(); !isNews(this.#screen) && Date.now() - start < wait; await sleep(NEWS_PAUSE)) this.#screen = await this.#rest.calm();
+    return this.#screen;
   }
 
   lost(errors) {
@@ -713,12 +729,14 @@ export class AppSteps {
       for (const [index, part] of parts.entries()) {
         if (isAlone(part[0])) {
           this.#count += 1;
+          this.#checkCancelled();
           if (this.#window) this.#refuse('a window is open over the app. Answer it first.');
-          yield* isStates(part[0]) ? this.#states(part[0]) : isMatch(part[0]) ? this.#match(part[0]) : this.#fit(part[0]);
+          yield* isStates(part[0]) ? this.#states(part[0]) : isMatch(part[0]) ? this.#match(part[0]) : EXPLORE.test(part[0]) ? this.#explore(part[0]) : this.#fit(part[0]);
           continue;
         }
         for (const step of part) {
           this.#count += 1;
+          this.#checkCancelled();
           await this.#take(step);
           if (!LOOKS.test(step)) this.#unsent = undefined;
         }
@@ -750,6 +768,10 @@ export class AppSteps {
       const problem = `Step ${this.#count}, \`${brief(steps[this.#count - 1])}\`: ${error.message}${unsent}${skipped}`;
       yield { ...(this.#window ? await this.#windowPart() : { screen: await this.#rest.calm() }), problem };
     }
+  }
+
+  #checkCancelled() {
+    if (this.#isCancelled()) this.#refuse('the call was cancelled before it.');
   }
 
   async #windowPart(title) {
@@ -895,6 +917,59 @@ export class AppSteps {
     await this.#watch(this.#screen);
   }
 
+  async *#explore(step) {
+    if (await this.#isForProduction()) this.#refuse('this is the app for production, so nobody goes round it alone.');
+    const itself = SENDS_ITSELF.filter((name) => this.#app.libraries.some(({ uri }) => uri.startsWith(`package:${name}/`)));
+    if (itself.length > 0) this.#refuse(`${itself.map((name) => `\`${name}\``).join(' and ')} would send what it does on the way to the real server, and nothing can hold that back.`);
+    let asked = 0;
+    const count = async () => (await this.#requests.since()).length;
+    const alone = new AppAlone({ live: this.#live, app: this.#app, requests: this.#requests, fakes: this.#fakes }, {
+      screen: () => this.#screen,
+      look: async () => {
+        await this.#look(true);
+        return this.#screen;
+      },
+      take: async (one) => {
+        asked = await count();
+        try {
+          await this.#take(one);
+          if (this.#window) await this.#closeWindow();
+          return undefined;
+        } catch (error) {
+          if (!error.step) throw error;
+          if (this.#window) await this.#closeWindow();
+          return error.message;
+        } finally {
+          asked = (await count()) - asked;
+        }
+      },
+      fit: async () => {
+        const views = [];
+        for await (const { title, screen } of this.#fit('fit')) views.push({ view: title.replaceAll('`', ''), screen });
+        return views;
+      },
+      errors: async () => (await this.#live.errors(this.#app)).filter(({ line }) => !line.includes(CLOSED_FOR_NOW)),
+      asked: () => asked > 0,
+      isCancelled: this.#isCancelled,
+      startAnew: () => this.#startAnew(),
+      settle: async () => {
+        this.#screen = await this.#rest.calm();
+        await this.#splashGone();
+      },
+    });
+    const { verdict, lines } = await alone.walk(step);
+    this.kept = alone.kept;
+    yield { title: `\`${step}\``, verdict, lines, screen: this.#screen, aside: true, tellsErrors: true };
+  }
+
+  async #startAnew() {
+    this.#fakes.forget();
+    await this.#restart();
+    this.#follow();
+    for (const calls of this.#held) await calls.startAgain();
+    if (this.#faster) this.#faster = (await this.#live.run(this.#app, FASTER)).id;
+  }
+
   #resizes() {
     this.#rest.begin();
     this.#isResized = true;
@@ -988,18 +1063,15 @@ export class AppSteps {
     known.bare = false;
     if (!known.closes) {
       if (this.#app.libraries.some(({ uri }) => uri === SAVED_LANGUAGE.from)) await this.#live.awaited(this.#app, { saved: SAVED_LANGUAGE }, 'saved()', TARGET_WAIT);
-      await this.#do(REOPEN, 'this app does not show one plain widget tree, so only `hot_restart` starts it again.');
+      await this.#do(REOPEN, 'this app does not show one plain widget tree, so only `hot_reload` with `restart` starts it again.');
       await this.#settle();
       known.closes ??= await this.#live.evaluate(this.#app, CLOSED);
     }
     const why = known.closes ? `opening this app again closes \`${known.closes}\`, which its locator then gives out closed` : this.#brokenBy();
     if (!why) return;
-    const isFaking = this.#fakes.forget();
-    await this.#restart();
-    this.#follow();
+    const isFaking = this.#fakes.isOn;
+    await this.#startAnew();
     this.#app.known.closes = known.closes;
-    for (const calls of this.#held) await calls.startAgain();
-    if (this.#faster) this.#faster = (await this.#live.run(this.#app, FASTER)).id;
     if (isFaking) throw this.#problem(`${why}. So this restarted the app, which takes the made-up replies away: name a way to that request without \`reopen\`.`);
     this.notes.push(`\`reopen\` restarted the app, because ${why}.`);
   }
@@ -1462,9 +1534,9 @@ export class AppSteps {
   }
 
   async #isForProduction() {
-    const { uri, args = [] } = readRecord(this.#root, 'launch');
+    const { args = [] } = launchOf(this.#root, this.#app.uri);
     const flavor = await this.#live.repeat(this.#app, FLAVOR).catch(() => '');
-    return [this.#app.main, flavor, ...(uri === this.#app.uri ? args : [])].some((name) => PRODUCTION.test(name));
+    return [this.#app.main, flavor, ...args].some((name) => PRODUCTION.test(name));
   }
 
   #scrollOnce(direction, to) {

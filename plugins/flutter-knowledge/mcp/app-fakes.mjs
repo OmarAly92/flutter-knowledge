@@ -13,6 +13,29 @@ const FROM_FILE = /^(?:([2-5]\d\d)\s+)?([^\s[{].*\.json["'`]?)$/is;
 const LONG = 400;
 const MOST_SENT = 20000;
 const MOST_KEPT = 40;
+const HELD = -1;
+const CHANGES = ['POST', 'PUT', 'PATCH', 'DELETE'];
+const RENEWS = [
+  String.raw`(?:refresh|renew)[_-]?(?:access[_-]?)?(?:auth|session|jwt|token|login|credential)s?(?![a-z])`,
+  String.raw`(?:^|/)(?:auth|oauth2?|identity|sso)(?:/[\w.-]+)*/(?:refresh|renew)\w*/?$`,
+  String.raw`(?:^|/)(?:sessions?|tokens?|jwt|login|sign-?in)/(?:refresh|renew)\w*/?$`,
+  String.raw`(?:^|/)(?:refresh|renew)/(?:access[_-]?)?(?:auth|session|token)/?$`,
+  String.raw`^(?:/(?:api|rest|app|mobile|v\d+(?:\.\d+)?))*/(?:refresh|token)/?$`,
+  String.raw`(?:^|/)(?:oauth2?|auth|connect|openid-connect)/token/?$`,
+].join('|');
+const AFTER_A_REFUSAL = String.raw`refresh|renew|extend|rotate|reissue|prolong|exchange|(?:^|/)tokens?(?:$|/)`;
+const ENDS_SESSION = 'log[_-]?(?:out|off)|sign[_-]?(?:out|off)|revoke|invalidate|blacklist';
+export function renews(path, wasRefused) {
+  const isLike = (form) => new RegExp(form, 'i').test(path);
+  return !isLike(ENDS_SESSION) && (isLike(RENEWS) || (wasRefused && isLike(AFTER_A_REFUSAL)));
+}
+export const RENEWAL = (path, wasRefused) => `(!RegExp(${dart(ENDS_SESSION)}, caseSensitive: false).hasMatch(${path}) &&
+      (RegExp(${dart(RENEWS)}, caseSensitive: false).hasMatch(${path}) || (RegExp(${dart(AFTER_A_REFUSAL)}, caseSensitive: false).hasMatch(${path}) && ${wasRefused})))`;
+const SOON = 5000;
+export const REFUSED_LATELY = `HttpProfiler.serializeHttpProfileRequests(DateTime.now().microsecondsSinceEpoch - ${SOON * 1000}).any((one) => (one['response'] as Map?)?['statusCode'] == 401)`;
+const RENEWED_EVERY = 20000;
+const MOST_SOCKETS = 20;
+export const CLOSED_FOR_NOW = 'closed while nobody watches';
 const FORM =
   '`fake /trips: <reply>`, with `loading`, `empty`, `offline`, a status such as `500`, or a status and a body such as `422 {"message": "Full"}` as the reply. The path of a `.json` file stands for its body, and `again` for the last reply to that request';
 
@@ -20,6 +43,8 @@ const INSTALL = (clients) => `() {
   final fakes = <String, Map<String, dynamic>>{};
   final answers = <String, int>{};
   final told = <String>[];
+  final passed = <String>[];
+  final renewed = <String>[];
   final held = <void Function()>[];
   final undo = <void Function()>[];
   var limit = Timer(Duration.zero, () {});
@@ -45,6 +70,22 @@ const INSTALL = (clients) => `() {
     told.add(jsonEncode([fake['id'], options.method, '\${options.uri}', lists, sent.length > ${MOST_SENT} ? sent.substring(0, ${MOST_SENT}) : sent, fake['shown']]));
   }
 
+  var refusedAt = DateTime(0);
+
+  void note(int? status) {
+    if (status == 401) refusedAt = DateTime.now();
+  }
+
+  bool renews(RequestOptions options) {
+    final path = options.uri.path;
+    if (options.method.toUpperCase() == 'DELETE' || RegExp(${dart(ENDS_SESSION)}, caseSensitive: false).hasMatch(path)) return false;
+    final sent = sentIn(options);
+    final grant = RegExp(r'"grant_?type"\s*:\s*"([^"]*)"', caseSensitive: false).firstMatch(sent)?.group(1);
+    if (grant != null) return grant.contains('refresh');
+    if (RegExp(r'"refresh(?:[_-]?token)?"\s*:\s*"', caseSensitive: false).hasMatch(sent)) return true;
+    return ${RENEWAL('path', `DateTime.now().difference(refusedAt) < const Duration(milliseconds: ${SOON})`)};
+  }
+
   Map<String, dynamic>? fakeFor(RequestOptions options) {
     Map<String, dynamic>? found;
     for (final fake in fakes.values) {
@@ -52,6 +93,10 @@ const INSTALL = (clients) => `() {
       final given = options.uri.queryParameters;
       if (fake['method'] != '' && fake['method'] != options.method.toUpperCase()) continue;
       if (!RegExp(fake['path'] as String).hasMatch(options.uri.path)) continue;
+      if (fake['id'] == ${HELD} && renews(options)) {
+        renewed.add('\${options.method} \${options.uri}');
+        continue;
+      }
       if (query.keys.every((key) => given[key] == query[key])) found = fake;
     }
     return found;
@@ -81,7 +126,10 @@ const INSTALL = (clients) => `() {
   Future<void> answer(Dio dio, RequestOptions options, RequestInterceptorHandler handler, [bool waited = false]) async {
     final Map<String, dynamic>? fake = fakeFor(options) ?? options.extra['madeUp'];
     if (fake == null && waited) return pass(options, handler);
-    if (fake == null || fake['kind'] == 'empty') return handler.next(options);
+    if (fake == null || fake['kind'] == 'empty') {
+      passed.add('\${options.uri}');
+      return handler.next(options);
+    }
     if (fake['kind'] == 'loading') {
       if (!waited) tell(fake, options);
       held.add(() => answer(dio, options, handler, true));
@@ -131,6 +179,8 @@ const INSTALL = (clients) => `() {
     fakes.clear();
     answers.clear();
     told.clear();
+    passed.clear();
+    renewed.clear();
     release();
   }
 
@@ -148,18 +198,28 @@ const INSTALL = (clients) => `() {
     release();
   }
 
-  for (final Dio dio in [${clients}]) {
+  final known = Set<Dio>.identity();
+
+  void add(Dio dio) {
+    if (!known.add(dio)) return;
     final first = InterceptorsWrapper(onResponse: (response, handler) {
+      note(response.statusCode);
       final fake = fakeFor(response.requestOptions);
       if (fake != null && fake['kind'] == 'empty') tell(fake, response.requestOptions, emptied(response.data));
       handler.next(response);
+    }, onError: (error, handler) {
+      note(error.response?.statusCode);
+      if (error.response?.statusCode == 401 && !changes(error.requestOptions)) passed.add('\${error.requestOptions.uri}');
+      handler.next(error);
     });
     final last = InterceptorsWrapper(onRequest: (options, handler) => answer(dio, options, handler));
     dio.interceptors.insert(0, first);
     dio.interceptors.add(last);
     undo.add(() => dio.interceptors.removeWhere((item) => identical(item, first) || identical(item, last)));
   }
-  return <String, Object>{'set': set, 'stop': stop, 'end': end, 'told': told};
+
+  <Dio>[${clients}].forEach(add);
+  return <String, Object>{'set': set, 'stop': stop, 'end': end, 'add': add, 'told': told, 'passed': passed, 'renewed': renewed};
 }()`;
 
 const REFUSE = ({ path, query }) => `() {
@@ -183,6 +243,54 @@ const REFUSE = ({ path, query }) => `() {
 
   limit = Timer(const Duration(minutes: 1), end);
   return <String, Object>{'refused': refused, 'end': end};
+}()`;
+
+const READS = ['_HttpClient\\.(?:get|getUrl|head|headUrl)\\b', 'BaseClient\\.(?:get|head|read|readBytes)\\b', 'painting/_network_image_io', 'package:flutter_cache_manager/'].join('|');
+
+const GUARD = (passed, isInHttp) => `() {
+  final before = HttpOverrides.current;
+  final linesBefore = IOOverrides.current;
+  final usual = HttpOverrides.runZoned(() => HttpOverrides.current!);
+  final IOOverrides lines = linesBefore ?? IOOverrides.runZoned(() => IOOverrides.current!);
+  final passed = ${passed};
+  final held = <String>[];
+  final reads = RegExp(${dart(READS)});
+  final changes = RegExp(${dart(`(?:_HttpClient|BaseClient)\\.(${CHANGES.join('|').toLowerCase()})(?:Url)?\\b`)});
+  bool wasRefused() => ${isInHttp ? REFUSED_LATELY : 'false'};
+  final guard = HttpOverrides.runZoned(() => HttpOverrides.current!, findProxyFromEnvironment: (uri, environment) {
+    final stack = StackTrace.current.toString();
+    if (stack.contains('_WebSocketImpl')) throw const SocketException(${dart(CLOSED_FOR_NOW)});
+    final change = changes.firstMatch(stack)?.group(1);
+    final isKnown = stack.contains('_openUrlFromRequest') || (stack.contains('package:dio/') ? passed.remove('\$uri') : reads.hasMatch(stack)) || (change != 'delete' && ${RENEWAL('uri.path', 'wasRefused()')});
+    if (isKnown) return usual.findProxyFromEnvironment(uri, environment);
+    held.add('\${change ?? (stack.contains('package:dio/') ? 'dio' : '')} \$uri');
+    throw const SocketException('Failed host lookup');
+  });
+  void check(Object? host, int port) {
+    if (const [53, 80, 443].contains(port) || StackTrace.current.toString().contains('dart:_http')) return;
+    held.add('send socket://\$host:\$port');
+    throw const SocketException('Failed host lookup');
+  }
+
+  final others = IOOverrides.runZoned(() => IOOverrides.current!, socketConnect: (host, port, {sourceAddress, sourcePort = 0, timeout}) {
+    check(host, port);
+    return lines.socketConnect(host, port, sourceAddress: sourceAddress, sourcePort: sourcePort, timeout: timeout);
+  }, socketStartConnect: (host, port, {sourceAddress, sourcePort = 0}) {
+    check(host, port);
+    return lines.socketStartConnect(host, port, sourceAddress: sourceAddress, sourcePort: sourcePort);
+  });
+  HttpOverrides.global = guard;
+  IOOverrides.global = others;
+  late final Timer limit;
+
+  void end() {
+    limit.cancel();
+    if (identical(HttpOverrides.current, guard)) HttpOverrides.global = before;
+    if (identical(IOOverrides.current, others)) IOOverrides.global = linesBefore;
+  }
+
+  limit = Timer(const Duration(minutes: 6), end);
+  return <String, Object>{'held': held, 'end': end};
 }()`;
 
 function parse(step) {
@@ -265,6 +373,9 @@ export class AppFakes {
   #refusing;
   #library;
   #adapter;
+  #guarding;
+  #renewed = 0;
+  #renewals = new Set();
   #fakes = [];
   #before = [];
   #set = new Map();
@@ -320,12 +431,79 @@ export class AppFakes {
     return method && { method, lists };
   }
 
+  async holdBack() {
+    if (await this.start().catch(() => false)) {
+      const refusal = { id: HELD, query: {}, kind: 'reply', status: 400, reason: STATUS_CODES[400], type: 'application/json', body: '{"message": "Not saved"}', shown: 'held back' };
+      for (const method of CHANGES) await this.#put(`${method} /`, { ...refusal, method, path: '' });
+    }
+    const isIn = (uri) => this.#app.libraries.find((library) => library.uri === uri)?.id;
+    const guard = async (library, isInHttp) => {
+      const { id } = await this.#live.run(this.#app, GUARD(this.#state ? "state['passed'] as List<String>" : '<String>[]', isInHttp), { library, scope: this.#state && { state: this.#state } });
+      return { library, scope: { state: id } };
+    };
+    const other = this.#adapter ?? isIn('package:flutter/src/painting/_network_image_io.dart') ?? isIn('package:flutter/src/foundation/_platform_io.dart');
+    this.#guarding = await guard(isIn('dart:_http'), true).catch(() => guard(other, false));
+    this.#renewed = Date.now();
+    await this.#closeWebSockets(isIn('dart:_http')).catch(() => {});
+  }
+
+  async #closeWebSockets(library) {
+    const { classes } = await this.#live.ask(this.#app, 'getObject', { objectId: library });
+    const { id: objectId } = classes.find(({ name }) => name === '_WebSocketImpl');
+    const { instances } = await this.#live.ask(this.#app, 'getInstances', { objectId, limit: MOST_SOCKETS });
+    for (const { id: targetId } of instances) await this.#live.ask(this.#app, 'invoke', { targetId, selector: 'close', argumentIds: [], disableBreakpoints: true });
+  }
+
+  isRenewal({ method, uri }) {
+    return this.#renewals.has(`${method} ${uri}`) || (method !== 'DELETE' && renews(urlOf(uri).pathname, true));
+  }
+
+  async heldBack() {
+    await this.#renew();
+    if (this.#state) JSON.parse(await this.#live.evaluate(this.#app, `() { return jsonEncode(state['renewed']); }()`, this.#place())).forEach((one) => this.#renewals.add(one));
+    const fresh = this.#state ? (await this.#drain()).filter(([id]) => id === HELD).map(([, method, uri]) => ({ request: `${method} ${urlOf(uri).pathname}`, isChange: true })) : [];
+    const others = await this.#live.evaluate(this.#app, `() { final held = (state['held'] as List<String>).join('\\n'); (state['held'] as List<String>).clear(); return held; }()`, this.#guarding);
+    const held = others.split('\n').filter(Boolean).map((one) => one.split(' '));
+    if (held.some(([method]) => method === 'dio')) await this.#addClients();
+    return [...fresh, ...held.map(([method, uri]) => ({ request: `${method.toUpperCase()} ${urlOf(uri).pathname || uri}`, isChange: !['', 'dio'].includes(method), isLate: method === 'dio' }))];
+  }
+
+  async #renew() {
+    if (Date.now() - this.#renewed < RENEWED_EVERY) return;
+    this.#renewed = Date.now();
+    const again = async (place) => (await this.#live.run(this.#app, 'state', place)).id;
+    if (this.#state) this.#state = await again(this.#place());
+    this.#guarding.scope = { state: await again(this.#guarding) };
+  }
+
+  async #drain() {
+    const fresh = JSON.parse(await this.#live.evaluate(this.#app, `() { final told = state['told'] as List<String>; final fresh = '[\${told.join(',')}]'; told.clear(); return fresh; }()`, this.#place()));
+    this.#before.push(...fresh.filter(([id]) => id !== HELD));
+    return fresh;
+  }
+
+  async #addClients() {
+    if (!this.#state) {
+      await this.letGo();
+      return this.holdBack();
+    }
+    const { clients = {} } = (await dioClients(this.#live, this.#app)) ?? {};
+    await this.#live.evaluate(this.#app, `() { <Dio>[${Object.keys(clients).join(', ')}].forEach(state['add'] as void Function(Dio)); return ''; }()`, { library: this.#library, scope: { ...clients, state: this.#state } });
+    return undefined;
+  }
+
+  async letGo() {
+    const guarding = this.#guarding;
+    this.#guarding = undefined;
+    if (guarding) await this.#live.evaluate(this.#app, `() { state['end'](); return ''; }()`, guarding);
+  }
+
   missed(sent) {
     return missed(this.#fakes.at(-1), sent);
   }
 
   async report(sent) {
-    const told = this.#state ? [...this.#before, ...(await this.#told())] : await this.#toldLater('stop');
+    const told = [...this.#before, ...(this.#state ? await this.#told() : await this.#toldLater('stop'))];
     const { known } = this.#app;
     const replies = new Map();
     for (const [id, method, uri, lists, sent, shown] of told) {
@@ -335,20 +513,25 @@ export class AppFakes {
       known.madeUp = [...(known.madeUp ?? []), `${request}: ${reply}${sent ? `\nSent: ${shownBody(sent)}` : ''}`].slice(-MOST_KEPT);
     }
     return {
+      sent: told.filter(([, , , , sent]) => sent).map(([, method, uri, , sent]) => ({ method, uri, body: sent })),
       answered: [...replies].map(([request, found]) => `${request}: ${answered(found)}`),
       unused: this.#fakes.filter(({ id }) => !told.some(([used]) => used === id)).map((fake) => ({ step: fake.step, reason: missed(fake, sent) || 'no matching request followed it.' })),
     };
   }
 
+  get isOn() {
+    return this.#state !== undefined || this.#refusing !== undefined;
+  }
+
   forget() {
-    const wasOn = this.#state !== undefined || this.#refusing !== undefined;
     this.#state = undefined;
     this.#refusing = undefined;
-    return wasOn;
+    this.#guarding = undefined;
   }
 
   async stop() {
     await this.#refuseNoMore().catch(() => {});
+    await this.letGo().catch(() => {});
     const { known = {} } = this.#app;
     const end = () => this.#do(`state['stop'](); return ''`);
     if (this.#state) {

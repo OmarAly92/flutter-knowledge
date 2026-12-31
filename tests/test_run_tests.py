@@ -1,0 +1,955 @@
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PLUGIN = ROOT / 'plugins/flutter-knowledge'
+RUNNER = PLUGIN / 'mcp/run-tests.mjs'
+SERVER = PLUGIN / 'mcp/server.mjs'
+GUARD = PLUGIN / 'hooks/guard-flutter-test.mjs'
+HINT = PLUGIN / 'hooks/suggest-testing-skill.mjs'
+NODE = shutil.which('node')
+PLATFORM = {'darwin': 'darwin-x64', 'win32': 'windows-x64'}.get(sys.platform, f'linux-{"arm64" if os.uname().machine in ("arm64", "aarch64") else "x64"}')
+
+SOURCES = {
+    'pubspec.yaml': 'name: shop\nversion: 1.0.0+1\ndependencies:\n  dio: ^5.0.0\nflutter:\n  assets:\n    - assets/translations/\n    - assets/icons/\n',
+    'pubspec.lock': 'packages:\n  dio:\n    dependency: "direct main"\n    version: "5.0.0"\n  meta:\n    dependency: transitive\n    version: "1.0.0"\n',
+    'assets/translations/en.json': '{\n  "trips": {"title": "Trips", "count": {"one": "One trip", "other": "{} trips"}},\n  "profile": {"title": "Me"}\n}\n',
+    'assets/icons/star.svg': '<svg/>',
+    'assets/icons/plain.svg': '<svg/>',
+    'lib/core/l10n/locale_keys.g.dart': "abstract class LocaleKeys {\n  static const trips_title = 'trips.title';\n  static const trips_count = 'trips.count';\n  static const profile_title = 'profile.title';\n}\n",
+    'lib/core/helpers/app_assets.dart': "abstract final class AppAssets {\n  static const String star =\n      'assets/icons/star.svg';\n  static const String plain = 'assets/icons/plain.svg';\n}\n",
+    'lib/core/helpers/icons.g.dart': "import 'app_assets.dart';\n\nenum AppIcon {\n  star(AppAssets.star, 24),\n  plain(AppAssets.plain, 24);\n\n  const AppIcon(this.path, this.size);\n\n  final String path;\n  final double size;\n}\n",
+    'lib/core/api/client.dart': "import 'package:dio/dio.dart';\n\nfinal client = Dio();\n",
+    'lib/core/router/app_router.dart': "import '../../feature/profile/profile_page.dart';\nimport '../../feature/trips/trips_page.dart';\n\nclass AppRouter {}\n",
+    'lib/main.dart': "import 'package:shop/core/router/app_router.dart';\n\nvoid main() => AppRouter();\n",
+    'lib/feature/trips/trips_store.dart': "import 'package:shop/core/api/client.dart';\n\nclass TripsStore {}\n",
+    'lib/feature/trips/trip_card.dart': "import 'package:shop/core/helpers/icons.g.dart';\n\nclass TripCard extends StatelessWidget {\n  final icon = AppIcon.star;\n}\n",
+    'lib/feature/trips/trips_page.dart': "import 'package:shop/core/l10n/locale_keys.g.dart';\nimport 'trip_card.dart';\nimport 'trips_store.dart';\n\nclass TripsPage extends StatelessWidget {\n  final title = LocaleKeys.trips_title;\n}\n",
+    'lib/feature/profile/profile_page.dart': "import 'package:shop/core/l10n/locale_keys.g.dart';\n\nclass ProfilePage extends StatelessWidget {\n  final title = LocaleKeys.profile_title;\n}\n",
+    'test/support/pump.dart': "import 'package:flutter_test/flutter_test.dart';\n",
+    'test/trips_page_test.dart': "import 'package:shop/feature/trips/trips_page.dart';\nimport 'support/pump.dart';\n\nvoid main() {}\n",
+    'test/trips_store_test.dart': "import 'package:shop/feature/trips/trips_store.dart';\n\nvoid main() {}\n",
+    'test/profile_page_test.dart': "import 'package:shop/feature/profile/profile_page.dart';\nimport 'support/pump.dart';\n\nvoid main() {}\n",
+    'test/app_test.dart': "import 'package:shop/main.dart';\n\nvoid main() {}\n",
+    'test/texts/texts_test.dart': "import 'dart:io';\n\nvoid main() => File('assets/translations/en.json').readAsStringSync();\n",
+    'test/texts/written/first.txt': 'opens the app',
+    'test/texts/trips_cases.txt': 'nobody has a trip',
+    'test/texts/trips_test.dart': 'void main() {}\n',
+}
+PAGE, STORE, PROFILE, WHOLE, TEXTS, TOLD = (f'test/{name}_test.dart' for name in ('trips_page', 'trips_store', 'profile_page', 'app', 'texts/texts', 'texts/trips'))
+EVERY = sorted([PAGE, STORE, PROFILE, WHOLE, TEXTS, TOLD])
+
+
+FLUTTER = """#!/usr/bin/env python3
+import json, os, subprocess, sys
+from pathlib import Path
+state = json.loads(Path(STATE).read_text())
+args = sys.argv[1:]
+with open(LOG, 'a') as log:
+    log.write(json.dumps(['flutter', *args]) + chr(10))
+if 'build/flutter_knowledge_assets_test.dart' in args[-1]:
+    Path('build/unit_test_assets').mkdir(parents=True, exist_ok=True)
+    Path('build/unit_test_assets/AssetManifest.bin').write_text('')
+    sys.exit(0)
+if '--reporter' in args and state.get('old'):
+    sys.exit(64)
+if state.get('waits'):
+    child = subprocess.Popen(['sleep', '60'])
+    with open(LOG, 'a') as log:
+        log.write(json.dumps(['under', os.getpid(), child.pid]) + chr(10))
+    child.wait()
+print(state.get('said', ''))
+sys.exit(state.get('code', 0))
+"""
+COMPILER = """#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+output = args[args.index('--output-dill') + 1]
+roots = [args[index + 1] for index, word in enumerate(args) if word == '--filesystem-root']
+def note(*what):
+    with open(LOG, 'a') as log:
+        log.write(json.dumps(['compiler', *what]) + chr(10))
+note('starts', '--initialize-from-dill' in args)
+def answer():
+    entry = Path(roots[1], 'entry.dart').read_text()
+    seen, waiting = set(), [line.split("'")[1].split('///')[1] for line in entry.splitlines() if line.startswith("import 'org-dartlang-root")]
+    while waiting:
+        name = waiting.pop()
+        path = Path(roots[0], name)
+        if name in seen or not path.exists():
+            continue
+        seen.add(name)
+        for line in path.read_text().splitlines():
+            if line.startswith('import') and 'package:shop/' in line:
+                waiting.append('lib/' + line.split('package:shop/')[1].split("'")[0])
+            elif line.startswith('import') and ':' not in line:
+                waiting.append((path.parent / line.split("'")[1]).resolve().relative_to(Path(roots[0]).resolve()).as_posix())
+    faults = [name for name in sorted(seen) if 'WRONG' in Path(roots[0], name).read_text()]
+    print('result key')
+    for name in faults:
+        print(f"org-dartlang-root:///{name}:3:9: Error: Undefined name 'WRONG'.")
+        print('void main() => WRONG;')
+    Path(output).write_text('kernel')
+    print('key')
+    print(f'key {output} {len(faults)}', flush=True)
+changed, key = [], None
+for line in map(str.strip, sys.stdin):
+    if key:
+        if line == key:
+            note('recompile', *sorted(name for name in changed if name != 'entry.dart'))
+            key = None
+            answer()
+        else:
+            changed.append(line.split('///')[1])
+    elif line.startswith('compile '):
+        note('compile')
+        answer()
+    elif line.startswith('recompile '):
+        key, changed = line.split()[2], []
+    elif line == 'reject':
+        note('reject')
+        print('result old' + chr(10) + 'old', flush=True)
+"""
+TESTER = """#!/usr/bin/env python3
+import json, os, re, sys, time
+from pathlib import Path
+own = Path(sys.argv[-1]).parent
+tests = re.findall(r"^  [(]'file://[^']*/shop/(test/[^']+)'", (own / 'entry.dart').read_text(), re.M)
+def tell(what):
+    print('@@fk ' + json.dumps(what), flush=True)
+for line in sys.stdin:
+    job = json.loads(line)
+    file = tests[job['file']]
+    with open(LOG, 'a') as log:
+        log.write(json.dumps(['test', file, job.get('name'), job['takes']]) + chr(10))
+        log.write(json.dumps(['ran', os.getpid(), file]) + chr(10))
+        if 'families' in job:
+            log.write(json.dumps(['families', file, job['families']]) + chr(10))
+        if 'only' in job or 'except' in job:
+            log.write(json.dumps(['part', file, job.get('only'), job.get('except')]) + chr(10))
+    before = sum(json.loads(one)[:2] == ['test', file] for one in Path(LOG).read_text().splitlines())
+    told = json.loads(Path(STATE).read_text()).get('tests', {}).get(file, [{'test': 'works', 'ms': 3}])
+    if told and isinstance(told[0], list):
+        told = told[min(before, len(told)) - 1]
+    isPart = 'only' in job or 'except' in job
+    for one in told:
+        name = isinstance(one, dict) and (one.get('test') or one.pop('with', None))
+        if name and name != '(tearDownAll)' and name not in job.get('only', [name]) or name in job.get('except', []):
+            continue
+        if isinstance(one, dict) and not isPart:
+            one = {key: value for key, value in one.items() if key != 'errors' or not one.get('apart')}
+        if one == 'dies':
+            sys.exit(9)
+        if one == 'waits':
+            time.sleep(60)
+        tell(one)
+    tell({'over': True, 'memory': 1})
+"""
+
+
+@unittest.skipUnless(NODE and shutil.which('git'), 'node and git are required to run the tests of a project')
+class ProjectCase(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='run-tests-')
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name).resolve()
+        self.project = self.base / 'shop'
+        self.sdk = self.base / 'flutter'
+        self.env = {**os.environ, 'TMPDIR': str(self.base / 'tmp'), 'PATH': f'{self.sdk / "bin"}{os.pathsep}{os.environ["PATH"]}'}
+        (self.base / 'tmp').mkdir()
+        for name in ('CLAUDE_PROJECT_DIR', 'CLAUDE_CODE_SESSION_ID', 'FLUTTER_KNOWLEDGE_TEST_GUARD'):
+            self.env.pop(name, None)
+        self.write(SOURCES)
+        packages = [{'name': 'shop', 'rootUri': '../', 'packageUri': 'lib/'}, {'name': 'flutter_test', 'rootUri': (self.sdk / 'packages/flutter_test').as_uri(), 'packageUri': 'lib/'}]
+        self.write({'.dart_tool/package_config.json': json.dumps({'configVersion': 2, 'packages': packages, 'flutterRoot': self.sdk.as_uri(), 'pubCache': (self.base / 'cache').as_uri()}), '.gitignore': '.dart_tool/\nbuild/\n'})
+        self.git('init', '-q')
+        self.commit()
+
+    def install(self, state=None):
+        self.log, self.state = self.base / 'calls.log', self.base / 'state.json'
+        self.tell(**(state or {}))
+        cache = self.sdk / 'bin/cache'
+        tools = {'bin/flutter': FLUTTER, 'bin/cache/dart-sdk/bin/dartaotruntime': COMPILER, 'bin/cache/dart-sdk/bin/dart': '#!/bin/sh\nexit 0\n', 'bin/sysctl': '#!/bin/sh\necho 1\n', f'bin/cache/artifacts/engine/{PLATFORM}/flutter_tester': TESTER}
+        for name, text in tools.items():
+            path = self.sdk / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text.replace('STATE', repr(str(self.state))).replace('LOG', repr(str(self.log))))
+            path.chmod(0o755)
+        snapshot = cache / 'dart-sdk/bin/snapshots/frontend_server_aot.dart.snapshot'
+        snapshot.parent.mkdir(parents=True)
+        snapshot.write_text('')
+        library = self.sdk / 'packages/flutter_test/lib/src/_matchers_io.dart'
+        library.parent.mkdir(parents=True)
+        library.write_text("import 'goldens.dart';")
+        (self.sdk / 'packages/flutter_test/pubspec.yaml').write_text('name: flutter_test')
+
+    def tell(self, **state):
+        self.state.write_text(json.dumps(state))
+
+    def calls(self, *kinds):
+        found = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
+        self.log.unlink(missing_ok=True)
+        return [call[1:] if len(kinds) == 1 else call for call in found if call[0] in kinds]
+
+    def write(self, files):
+        for name, text in files.items():
+            path = self.project / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+
+    def change(self, name, old, new):
+        path = self.project / name
+        text = path.read_text()
+        self.assertIn(old, text)
+        path.write_text(text.replace(old, new))
+
+    def git(self, *args):
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args], cwd=self.project, check=True, capture_output=True)
+
+    def commit(self):
+        self.git('add', '-A')
+        self.git('commit', '-qm', 'step')
+
+    def run_tests(self, *args, code=0):
+        run = subprocess.run([NODE, str(RUNNER), *args], cwd=self.project, env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, code, run.stdout + run.stderr)
+        return (run.stdout + run.stderr).strip()
+
+    def chosen(self, *args):
+        return self.run_tests('--list', *args).split()
+
+
+class ChoiceTests(ProjectCase):
+    def test_each_kind_of_change_runs_the_tests_that_it_can_touch(self):
+        card, page = 'lib/feature/trips/trip_card.dart', 'lib/feature/trips/trips_page.dart'
+        texts, keys = 'assets/translations/en.json', 'lib/core/l10n/locale_keys.g.dart'
+        for title, change, expected in (
+            ('a widget, through the page around it, up to the router', lambda: self.change(card, 'icon', 'sign'), [WHOLE, PAGE]),
+            ('what the pages are built on', lambda: self.change('lib/feature/trips/trips_store.dart', '{}', '{ }'), [WHOLE, PAGE, STORE]),
+            ('the router itself', lambda: self.change('lib/core/router/app_router.dart', '{}', '{ }'), [WHOLE]),
+            ('one text', lambda: self.change(texts, '"Me"', '"You"'), [WHOLE, PROFILE, TEXTS]),
+            ('one form of a text', lambda: self.change(texts, 'One trip', 'A trip'), [TEXTS]),
+            ('a new text with its key', lambda: (self.change(texts, '"title": "Me"', '"title": "Me", "name": "Name"'), self.change(keys, "  static const profile_title", "  static const profile_name = 'profile.name';\n  static const profile_title")), [TEXTS]),
+            ('a key that a page uses', lambda: self.change(keys, "'profile.title'", "'profile.heading'"), [WHOLE, PROFILE]),
+            ('an icon, through its constant and its enum', lambda: self.write({'assets/icons/star.svg': '<svg></svg>'}), [WHOLE, PAGE]),
+            ('an icon that nothing shows yet', lambda: self.write({'assets/icons/new.svg': '<svg></svg>'}), []),
+            ('a package', lambda: self.change('pubspec.lock', '5.0.0', '5.1.0'), [WHOLE, PAGE, STORE]),
+            ('a package that only other packages use', lambda: self.change('pubspec.lock', '1.0.0', '1.1.0'), []),
+            ('the version of the app', lambda: self.change('pubspec.yaml', '1.0.0+1', '1.0.1+2'), []),
+            ('the fonts', lambda: self.change('pubspec.yaml', 'flutter:\n', 'flutter:\n  fonts:\n    - family: Inter\n'), EVERY),
+            ('a test', lambda: self.change(PAGE, '{}', '{ }'), [PAGE]),
+            ('a helper of the tests', lambda: self.write({'test/support/pump.dart': 'void pump() {}\n'}), [PROFILE, PAGE]),
+            ('the config of a folder', lambda: self.write({'test/texts/flutter_test_config.dart': 'void testExecutable() {}'}), [TEXTS, TOLD]),
+            ('the written words of a story', lambda: self.write({'test/texts/written/first.txt': 'closes the app'}), [TEXTS, TOLD]),
+            ('the cases of a flow', lambda: self.write({'test/texts/trips_cases.txt': 'somebody has one'}), [TOLD]),
+            ('a file that is gone', lambda: (self.project / card).unlink(), [WHOLE, PAGE]),
+            ('a file that has moved', lambda: self.git('mv', 'lib/feature/profile/profile_page.dart', 'lib/feature/profile/page.dart'), [WHOLE, PROFILE]),
+            ('what no test sees', lambda: self.write({'README.md': 'shop', 'ios/Podfile': 'pod', 'docs/plan.yaml': 'a: b', '.github/workflows/ci.yaml': 'on: push'}), []),
+        ):
+            with self.subTest(title):
+                change()
+                self.assertEqual(self.chosen(), expected)
+                self.git('reset', '-q', '--hard')
+                self.git('clean', '-fdq')
+
+    def test_a_test_that_reads_the_sources_and_a_package_beside_the_app_count_too(self):
+        reads, shared = 'test/rules_test.dart', self.base / 'shared'
+        self.write({reads: "import 'dart:io';\n\nvoid main() => Directory('lib/feature/trips').listSync();\n", STORE: "import 'package:shared/shared.dart';\n\nvoid main() {}\n"})
+        (shared / 'lib').mkdir(parents=True)
+        (shared / 'pubspec.yaml').write_text('name: shared\n')
+        config = self.project / '.dart_tool/package_config.json'
+        known = json.loads(config.read_text())
+        config.write_text(json.dumps({**known, 'packages': [*known['packages'], {'name': 'shared', 'rootUri': shared.as_uri(), 'packageUri': 'lib/'}]}))
+        for folder in (self.project, shared):
+            subprocess.run(['git', 'init', '-q'], cwd=folder, check=True)
+            subprocess.run(['git', 'add', '-A'], cwd=folder, check=True)
+            subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'more'], cwd=folder, check=True)
+        self.change('lib/feature/trips/trip_card.dart', 'icon', 'sign')
+        self.assertEqual(self.chosen(), [WHOLE, reads, PAGE])
+        self.git('checkout', '-q', '.')
+        (shared / 'lib/shared.dart').write_text('class Shared {}')
+        self.assertEqual(self.chosen(), [STORE])
+
+    def test_what_a_change_reaches_in_a_roundabout_way_counts_too(self):
+        depends = lambda name, *others: f'name: {name}\ndependencies:\n' + ''.join(f'  {other}:\n    path: ../{other}\n' for other in others)
+        config = self.project / '.dart_tool/package_config.json'
+        known = json.loads(config.read_text())
+        config.write_text(json.dumps({**known, 'packages': [*known['packages'], *({'name': name, 'rootUri': f'../packages/{name}', 'packageUri': 'lib/'} for name in 'abc')]}))
+        os_name = {'darwin': 'mac-os', 'win32': 'windows'}.get(sys.platform, 'linux')
+        self.write({
+            'packages/a/pubspec.yaml': depends('a', 'b'), 'packages/b/pubspec.yaml': depends('b', 'c'), 'packages/c/pubspec.yaml': depends('c'), 'packages/c/lib/c.dart': 'class C {}\n',
+            'lib/core/sizes.dart': 'abstract final class Sizes {\n  static const double base = 4;\n  static const double wide = 40;\n  static const double wider = 60;\n  static const double widest = 80;\n  static const double narrow = 20;\n  static const double narrower = 10;\n  static final double twice = base * 2;\n}\n',
+            'lib/core/skins.dart': 'enum Skin {\n  light(1),\n  dark(2);\n\n  const Skin(this.number);\n\n  final int number;\n}\n',
+            'lib/feature/orders/orders_repository.dart': 'abstract class OrdersRepository {}\n',
+            'lib/feature/orders/orders_repository_impl.dart': "import 'orders_repository.dart';\n\nclass OrdersRepositoryImpl implements OrdersRepository {}\n",
+            'lib/feature/orders/orders_injection.dart': "import 'orders_repository.dart';\nimport 'orders_repository_impl.dart';\n",
+            'lib/feature/orders/orders_page.dart': "import 'orders_repository.dart';\n\nclass OrdersPage extends StatelessWidget {\n  final title = 'trips.$kind'.tr();\n}\n",
+            'tool/words.dart': "const words = 'one';\n",
+            'test/package_test.dart': "import 'package:a/a.dart';\n\nvoid main() {}\n", 'test/sizes_test.dart': "import 'package:shop/core/sizes.dart';\n\nvoid main() => Sizes.twice;\n",
+            'test/skins_test.dart': "import 'package:shop/core/skins.dart';\n\nvoid main() => Skin.values;\n", 'test/orders_test.dart': "import 'package:shop/feature/orders/orders_injection.dart';\nimport 'package:shop/feature/orders/orders_page.dart';\n\nvoid main() {}\n",
+            'test/tool_test.dart': "import '../tool/words.dart';\n\nvoid main() => words;\n", 'test/goldens/trips.png': 'png', 'test/feature/deep/trips_golden_test.dart': "void main() => matchesGoldenFile('../../goldens/trips.png');\n",
+            'test/elsewhere_test.dart': f"// Not there\n@TestOn('!{os_name} || browser')\nlibrary;\n\nvoid main() {{}}\n", 'test/here_test.dart': f"@TestOn('vm && ({os_name} || chrome)')\nlibrary;\n\nvoid main() {{}}\n",
+        })
+        self.commit()
+        for title, change, expected in (
+            ('a package that a package of a package uses', lambda: self.change('packages/c/lib/c.dart', '{}', '{ }'), ['test/package_test.dart']),
+            ('a constant that its own file reads again', lambda: self.change('lib/core/sizes.dart', 'base = 4', 'base = 5'), ['test/sizes_test.dart']),
+            ('a constant that nothing reads', lambda: self.change('lib/core/sizes.dart', 'wide = 40', 'wide = 50'), []),
+            ('one more value of an enum', lambda: self.change('lib/core/skins.dart', 'dark(2);', 'dark(2),\n  sepia(3);'), ['test/skins_test.dart']),
+            ('another number of an enum', lambda: self.change('lib/core/skins.dart', 'dark(2)', 'dark(1)'), ['test/skins_test.dart']),
+            ('what only the injection names', lambda: self.change('lib/feature/orders/orders_repository_impl.dart', '{}', '{ }'), ['test/orders_test.dart']),
+            ('a text whose key is put together', lambda: self.change('assets/translations/en.json', '"title": "Trips"', '"title": "Journeys"'), [WHOLE, 'test/orders_test.dart', TEXTS, PAGE]),
+            ('a file beside lib and test', lambda: self.change('tool/words.dart', 'one', 'two'), ['test/tool_test.dart']),
+        ):
+            with self.subTest(title):
+                change()
+                chosen = self.chosen()
+                self.git('reset', '-q', '--hard')
+                self.assertEqual(chosen, expected)
+        self.write({'test/goldens/trips.png': 'other'})
+        self.assertIn('test/feature/deep/trips_golden_test.dart', self.chosen(), 'a picture that a test far away compares')
+        self.assertEqual([one for one in self.chosen('--all') if 'here' in one], ['test/here_test.dart'])
+
+    def test_what_goes_by_another_name_counts_too(self):
+        config = self.project / '.dart_tool/package_config.json'
+        known = json.loads(config.read_text())
+        config.write_text(json.dumps({**known, 'packages': [*known['packages'], {'name': 'words', 'rootUri': '../packages/words', 'packageUri': 'lib/'}]}))
+        test = lambda *imports: ''.join(f"import '{one}';\n" for one in imports) + '\nvoid main() {}\n'
+        enum = 'enum Status {\n' + ',\n'.join(f"  {name}('{name.upper()}', {number})" for number, name in enumerate(('open', 'waiting_for_the_driver', 'on_the_way_to_you', 'over', 'taken_back_by_the_driver', 'taken_back_by_the_rider', 'run_out_of_time', 'full'))) + ';\n\n  const Status(this.key, this.order);\n\n  final String key;\n  final int order;\n'
+        self.write({
+            'lib/core/ends.dart': "abstract final class Ends {\n  static const base = '/v1';\n  static const trips = '$base/trips';\n  static const cars = '${base}/cars';\n  static const people = '/people';\n  static const stops = '/stops';\n}\n",
+            'lib/core/sizes.dart': "abstract final class Sizes {\n  static const small = 4.0;\n  static const middle = 8.0;\n  static const large = 16.0;\n  static const larger = 24.0;\n  static const huge = 32.0;\n  // The driver's card\n  static double get card => small * 3; // as the design's\n}\n",
+            'lib/core/status.dart': enum + '  static Status of(String key) => values.firstWhere((one) => one.key == key);\n}\n',
+            'lib/core/trip.dart': "import 'package:shop/core/status.dart';\n\nfinal isOver = Status.of('OVER').order;\n",
+            'lib/core/pictures.dart': "abstract final class Pictures {\n  static const _icons = 'assets/icons';\n  static const heart = '$_icons/heart.svg';\n}\n",
+            'lib/core/glyphs.dart': "import 'pictures.dart';\n\nenum Glyph {\n  heart(Pictures.heart);\n\n  const Glyph(this.path);\n\n  final String path;\n\n  static const liked = heart;\n}\n",
+            'lib/core/heart_button.dart': "import 'package:shop/core/glyphs.dart';\n\nclass HeartButton extends StatelessWidget {\n  final glyph = Glyph.liked;\n}\n",
+            'lib/core/cities.dart': "Future<String> cities() => rootBundle.loadString('assets/data/cities.json');\n", 'lib/core/hello.dart': "Future<String> hello() => rootBundle.loadString('assets/words/hello.txt');\n",
+            'lib/core/labels.dart': "String labelOf(String status) => 'status_$status'.tr();\n", 'lib/core/plus.dart': "String plusOf(String status) => ('state.' + status).tr();\n",
+            'lib/core/counts.dart': "String countOf(String key) => '$key.zero'.tr();\nString wordOf(String one, String two) => 'word_${one}_of_$two';\n",
+            'assets/icons/heart.svg': '<svg/>', 'assets/data/cities.json': '{"1": "Cairo", "2": "Giza"}\n', 'assets/words/hello.txt': 'hello\n', 'assets/translations/ar.json': '{"status_open": "Open", "state": {"full": "Full"}, "seats": {"zero": "None", "many": "Many"}, "word_end_of_trip": "Bye", "word_end": "End"}\n',
+            'packages/words/pubspec.yaml': 'name: words\n', 'packages/words/lib/words.dart': 'class Words {}\n', 'packages/words/assets/list.json': '[1]\n', 'packages/words/README.md': 'Words\n',
+            'test/support/fixture.dart': "import 'dart:io';\n\nString fixture(String name) {\n  final folder = Directory.current.path.replaceAll('/test', '');\n  return File('$folder/test/fixtures/$name').readAsStringSync();\n}\n",
+            'test/fixtures/trip.json': '{"seats": 3}\n', 'test/feature/deep/model_test.dart': test('../../support/fixture.dart'),
+            **{f'test/{name}_test.dart': test(f'package:shop/core/{name}.dart') for name in ('ends', 'sizes', 'trip', 'heart_button', 'cities', 'hello', 'labels', 'plus', 'counts')}, 'test/words_test.dart': test('package:words/words.dart'),
+            'test/ends_test.dart': "import 'package:shop/core/ends.dart';\n\nvoid main() => Ends.trips;\n",
+        })
+        self.change('pubspec.yaml', '    - assets/icons/\n', '    - assets/icons/\n    - assets/data/\n    - assets/words/\n')
+        self.commit()
+        for title, change, expected in (
+            ('a constant inside the text of others', lambda: self.change('lib/core/ends.dart', "'/v1'", "'/v2'"), ['test/ends_test.dart']),
+            ('a constant used after a note with an apostrophe', lambda: self.change('lib/core/sizes.dart', '4.0', '5.0'), ['test/sizes_test.dart']),
+            ('an enum that its own file reads through its values', lambda: self.change('lib/core/status.dart', "'OVER', 3", "'OVER', 2"), ['test/trip_test.dart']),
+            ('an icon whose place is put together, under a second name', lambda: self.write({'assets/icons/heart.svg': '<svg></svg>'}), ['test/heart_button_test.dart']),
+            ('a list of names that is no translation', lambda: self.change('assets/data/cities.json', 'Giza', 'Luxor'), ['test/cities_test.dart']),
+            ('a folder that is no longer bundled', lambda: self.change('pubspec.yaml', '    - assets/words/\n', ''), ['test/hello_test.dart']),
+            ('a key put together with an underscore', lambda: self.change('assets/translations/ar.json', '"Open"', '"Free"'), ['test/labels_test.dart']),
+            ('a key put together with a plus', lambda: self.change('assets/translations/ar.json', '"Full"', '"Taken"'), ['test/plus_test.dart']),
+            ('a key whose end is fixed', lambda: self.change('assets/translations/ar.json', '"None"', '"Nobody"'), ['test/counts_test.dart']),
+            ('a key with parts in the middle', lambda: self.change('assets/translations/ar.json', '"Bye"', '"Goodbye"'), ['test/counts_test.dart']),
+            ('keys that no form fits', lambda: (self.change('assets/translations/ar.json', '"Many"', '"Several"'), self.change('assets/translations/ar.json', '"End"', '"Over"')), []),
+            ('a file that a helper finds from the folder of the process', lambda: self.change('test/fixtures/trip.json', '3', '4'), ['test/feature/deep/model_test.dart']),
+            ('an asset of a package of the project', lambda: self.change('packages/words/assets/list.json', '1', '2'), ['test/words_test.dart']),
+            ('what says something about a package', lambda: self.change('packages/words/README.md', 'Words', 'Words!'), []),
+        ):
+            with self.subTest(title):
+                change()
+                chosen = self.chosen()
+                self.git('reset', '-q', '--hard')
+                self.assertEqual(chosen, expected)
+
+    def test_what_only_looks_untouched_counts_too(self):
+        config = self.project / '.dart_tool/package_config.json'
+        known = json.loads(config.read_text())
+        config.write_text(json.dumps({**known, 'packages': [*known['packages'], {'name': 'ui', 'rootUri': '../packages/ui', 'packageUri': 'lib/'}]}))
+        shows = lambda name, code: f'class {name} extends StatelessWidget {{\n  final icon = {code};\n}}\n'
+        palette = lambda name, ink: f'abstract final class {name} {{\n  static const ink = {ink};\n  static const paper = 2;\n  static const line = 3;\n  static const faint = 4;\n}}\n'
+        self.write({
+            'lib/core/palettes.dart': palette('LightPalette', 10) + '\n' + palette('DarkPalette', 20),
+            'lib/core/steps.dart': 'enum Step {\n  first(Colors.red),\n  second(Colors.blue),\n' + ''.join(f'  the_step_with_number_{number}(Color(0xFF{number}{number}{number}000)),\n' for number in range(2, 8)) + '  last(Colors.green);\n\n  const Step(this.color);\n\n  final Color color;\n}\n',
+            'lib/core/places.dart': 'enum Side { left, right }\n\nabstract final class Gaps {\n  static const small = 4;\n' + ''.join(f'  static const the_gap_with_number_{number} = {number};\n' for number in range(12)) + '}\n\nint gapOf(Side side) => twice(Gaps.small);\n',
+            'lib/core/bell.dart': "final bell = Image.asset('assets/pictures/bell.png');\n", 'lib/core/art.dart': "final art = Image.asset('assets/art/boat.png');\n", 'lib/core/quoted.dart': "final quoted = Image.asset('assets/quoted/car.png');\n",
+            'lib/core/kinds.dart': "const folder = 'assets/kinds';\n\nWidget kindOf(Kind kind) => SvgPicture.asset('$folder/${kind.name}.svg');\n", 'lib/core/about.dart': "final about = SvgPicture.asset('assets/kinds/bus.svg');\n",
+            'lib/core/state_label.dart': "String labelOf(TripState state) => state.name.tr();\n", 'lib/core/welcome.dart': "final welcome = 'greeting.welcome'.tr();\n", 'lib/core/titles.dart': "String titleOf(String kind) => (kind + '_title').tr();\n",
+            'lib/gen/assets.gen.dart': "class $IconsGen {\n  /// File path: assets/drawn/car.svg\n  SvgGenImage get car => const SvgGenImage('assets/drawn/car.svg');\n  SvgGenImage get bus => const SvgGenImage('assets/drawn/bus.svg');\n}\n",
+            'lib/core/car_button.dart': "import 'package:shop/gen/assets.gen.dart';\n\n" + shows('CarButton', 'Assets.icons.car'), 'lib/core/bus_button.dart': "import 'package:shop/gen/assets.gen.dart';\n\n" + shows('BusButton', 'Assets.icons.bus'),
+            'lib/core/logo.dart': "final logo = Image.asset('assets/logo.png', package: 'ui');\n", 'packages/ui/pubspec.yaml': 'name: ui\n', 'packages/ui/assets/logo.png': 'logo', 'packages/ui/lib/ui.dart': '',
+            'assets/pictures/bell.png': '1', 'assets/pictures/3.0x/bell.png': '3', 'assets/art/boat.png': 'boat', 'assets/quoted/car.png': 'car', 'assets/kinds/bus.svg': '<svg/>', 'assets/kinds/van.svg': '<svg/>', 'assets/drawn/car.svg': '<svg/>', 'assets/drawn/bus.svg': '<svg/>',
+            'assets/translations/ar.json': '{"open": "Open", "app": "Shop", "greeting": {"welcome": "Welcome to @:app"}, "city_title": "City"}\n',
+            'test/storage_test.dart': "import 'dart:io';\n\nvoid main() => File('${Directory.systemTemp.path}/kept').readAsStringSync();\n",
+            'test/feature/card_golden_test.dart': "void main() => matchesGoldenFile('goldens/card.png');\n", 'test/feature/goldens/card.png': 'card', 'test/feature/goldens/failures/card_testImage.png': 'failed',
+            **{f'test/{name}_test.dart': f"import 'package:shop/core/{name}.dart';\n\nvoid main() {{}}\n" for name in ('palettes', 'steps', 'places', 'bell', 'art', 'quoted', 'kinds', 'about', 'state_label', 'welcome', 'titles', 'car_button', 'bus_button', 'logo')},
+        })
+        self.write({'test/palettes_test.dart': "import 'package:shop/core/palettes.dart';\n\nvoid main() => LightPalette.ink;\n"})
+        self.change('pubspec.yaml', '    - assets/icons/\n', '    - assets/icons/\n    - assets/pictures/\n    - path: assets/art/\n      flavors:\n        - test\n    - "assets/quoted/"  # drawn by hand\n    - assets/kinds/\n    - assets/drawn/\n')
+        self.commit()
+        temporary = 'test/storage_test.dart'
+        for title, change, expected in (
+            ('the first of two lists with the same names', lambda: self.change('lib/core/palettes.dart', 'ink = 10', 'ink = 11'), ['test/palettes_test.dart', temporary]),
+            ('values in another order', lambda: self.change('lib/core/steps.dart', '  first(Colors.red),\n  second(Colors.blue),\n', '  second(Colors.blue),\n  first(Colors.red),\n'), ['test/steps_test.dart', temporary]),
+            ('what stands behind an enum of one line', lambda: self.change('lib/core/places.dart', 'twice(Gaps.small)', 'twice(Gaps.the_gap_with_number_3)'), ['test/places_test.dart', temporary]),
+            ('a picture for sharper screens', lambda: self.write({'assets/pictures/3.0x/bell.png': 'other'}), ['test/bell_test.dart', temporary]),
+            ('a folder that is bundled by its path', lambda: self.write({'assets/art/boat.png': 'other'}), ['test/art_test.dart', temporary]),
+            ('a folder in quotes', lambda: self.write({'assets/quoted/car.png': 'other'}), ['test/quoted_test.dart', temporary]),
+            ('an icon by the name of a value, although another file names it too', lambda: self.write({'assets/kinds/bus.svg': '<svg></svg>'}), ['test/about_test.dart', 'test/kinds_test.dart', temporary]),
+            ('the name of a value as the key', lambda: self.change('assets/translations/ar.json', '"Open"', '"Free"'), ['test/state_label_test.dart', temporary]),
+            ('a text inside another one', lambda: self.change('assets/translations/ar.json', '"Shop"', '"Store"'), ['test/state_label_test.dart', temporary, 'test/welcome_test.dart']),
+            ('a key whose end is added', lambda: self.change('assets/translations/ar.json', '"City"', '"Town"'), ['test/state_label_test.dart', temporary, 'test/titles_test.dart']),
+            ('an icon behind a generated class', lambda: self.write({'assets/drawn/car.svg': '<svg></svg>'}), ['test/car_button_test.dart', temporary]),
+            ('an asset of a package that nobody imports', lambda: self.write({'packages/ui/assets/logo.png': 'other'}), ['test/logo_test.dart', temporary]),
+            ('a picture that is approved, beside a test with files of its own', lambda: self.write({'test/feature/goldens/card.png': 'other'}), ['test/feature/card_golden_test.dart', temporary]),
+            ('the cases of a flow, beside a test with files of its own', lambda: self.write({'test/texts/trips_cases.txt': 'somebody has one'}), [temporary, TOLD]),
+            ('what Flutter drew for a failure', lambda: self.write({'test/feature/goldens/failures/card_testImage.png': 'again'}), []),
+        ):
+            with self.subTest(title):
+                change()
+                chosen = self.chosen()
+                self.git('reset', '-q', '--hard')
+                self.assertEqual(chosen, sorted(expected))
+
+    def test_after_a_commit_the_tests_are_those_of_the_commit(self):
+        self.change('lib/feature/profile/profile_page.dart', 'title', 'heading')
+        self.commit()
+        self.assertEqual(self.chosen(), [WHOLE, PROFILE])
+
+
+class Session:
+    def __init__(self, case):
+        self.case = case
+        self.count = 0
+        self.process = subprocess.Popen([NODE, str(SERVER)], cwd=case.project, env=case.env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+    def send(self, method, **what):
+        self.process.stdin.write(json.dumps({'jsonrpc': '2.0', 'method': method, **what}) + '\n')
+        self.process.stdin.flush()
+
+    def start(self, **arguments):
+        self.count += 1
+        self.send('tools/call', id=self.count, params={'name': 'run_tests', 'arguments': arguments})
+
+    def ask(self, **arguments):
+        self.start(**arguments)
+        while True:
+            told = json.loads(self.process.stdout.readline())
+            if told['id'] == self.count:
+                return told['result']['content'][0]['text']
+
+    def close(self):
+        if not self.process.stdin.closed:
+            self.process.stdin.close()
+            self.process.wait(timeout=20)
+            self.process.stdout.close()
+
+
+class RunTests(ProjectCase):
+    def test_a_session_compiles_once_and_then_only_what_changed(self):
+        def shows(*names):
+            return [{'test': 'works', 'ms': 3}, {'built': [*names, 'MaterialApp']}]
+
+        self.install({'tests': {PAGE: shows('TripsPage', 'TripCard'), PROFILE: shows('ProfilePage'), WHOLE: shows('TripsPage', 'TripCard', 'ProfilePage')}})
+        self.write({'test/browser_test.dart': "@TestOn('browser')\nlibrary;\n"})
+        self.commit()
+        session = Session(self)
+        self.addCleanup(session.close)
+        self.assertRegex(session.ask(all=True), r'^All 6 tests of 6 files passed in [\d.]+ s\.$')
+        self.assertEqual(len(self.calls('flutter')), 1)
+        card = 'lib/feature/trips/trip_card.dart'
+        self.change(card, 'icon', 'sign')
+        self.assertRegex(session.ask(), r'^All 2 tests of 2 files passed in [\d.]+ s\. These are what your changes can touch, of 6 files; `all` runs every one, once before you are done\.\nAnalysis of the changed Dart file: nothing to fix\.$')
+        self.assertEqual(sorted(self.calls('flutter', 'compiler', 'test')), [['compiler', 'recompile', card], ['test', WHOLE, None, False], ['test', PAGE, None, False]])
+        self.write({PAGE: "import 'package:shop/feature/trips/trips_page.dart';\n\nvoid main() => WRONG;\n"})
+        broken = session.ask(tests=['test'])
+        self.assertRegex(broken, r'^5 tests of 6 files passed in [\d.]+ s, and 1 file did not run\.')
+        self.assertIn(f"- `{PAGE}` did not run: it does not compile. {PAGE}:3:9: Error: Undefined name 'WRONG'.", broken)
+        self.assertEqual(sorted(call[0] for call in self.calls('test')), sorted(set(EVERY) - {PAGE}))
+        self.change(card, 'sign', 'WRONG')
+        self.git('checkout', '-q', PAGE)
+        self.assertEqual(session.ask(), f"The tests do not compile, so none ran:\n{card}:3:9: Error: Undefined name 'WRONG'.\nvoid main() => WRONG;")
+        self.change(card, 'WRONG', 'icon')
+        self.calls('test')
+        self.assertIn('The 1 test of 1 file passed', session.ask(tests=[PAGE], name='works', pictures='take'))
+        self.assertEqual(self.calls('compiler', 'test'), [['compiler', 'reject'], ['compiler', 'recompile', card, PAGE], ['test', PAGE, 'works', True]])
+        self.assertIn('there are no tests under `test/nothing`.', session.ask(tests=['test/nothing']))
+        children = subprocess.run(['pgrep', '-P', str(session.process.pid)], capture_output=True, text=True).stdout.split()
+        self.assertEqual(len(children), 1)
+        session.close()
+        left = subprocess.run(['ps', '-o', 'pid=', '-p', children[0]], capture_output=True, text=True).stdout.strip()
+        self.assertEqual(left, '')
+        self.assertEqual([path.name for path in (self.base / 'tmp/flutter-knowledge-tests').glob('*/run-*')], [])
+
+    def test_many_files_run_behind_other_work_also_when_the_run_itself_stands_back(self):
+        many = {f'test/many/one_{number}_test.dart': 'void main() {}\n' for number in range(24)}
+        self.write(many)
+        self.install()
+        run = subprocess.run(['nice', '-n', '15', NODE, str(RUNNER), 'test/many'], cwd=self.project, env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual((run.returncode, run.stderr), (0, ''))
+        self.assertIn('24 files', run.stdout)
+        self.assertEqual([call for call in self.calls('flutter') if 'test/many' in call], [], 'the engine has to run them itself')
+
+    def test_what_failed_is_told_with_its_place_and_its_reason(self):
+        overflow = ['The following assertion was thrown during layout:', 'A RenderFlex overflowed by 23 pixels on the bottom.', '', 'The relevant error-causing widget was:',
+                    '  Column Column:org-dartlang-root:///lib/feature/trips/trips_page.dart:12:11', 'The overflowing RenderFlex has an orientation of Axis.vertical.', 'When the exception was thrown, this was the stack:']
+        self.install({'tests': {
+            STORE: [{'test': 'adds a trip', 'ms': 3, 'errors': [{'error': 'Expected: <2>\n  Actual: <1>\n', 'stack': '#0  fail (package:matcher/expect.dart:149:31)\n#1  main (org-dartlang-root:///test/trips_store_test.dart:9:5)'}]},
+                    {'test': 'counts', 'ms': 1}, {'skipped': 2}],
+            PAGE: [{'test': 'has room', 'ms': 9, 'errors': [{'error': 'Test failed. See exception logs above.', 'stack': ''}], 'prints': overflow}],
+            PROFILE: [{'broken': 'Bad state: no phone\n#0 main'}],
+            WHOLE: ['dies'],
+        }})
+        told = self.run_tests('--all', code=1)
+        self.assertRegex(told, r'^2 of 5 tests of 6 files failed, in [\d.]+ s\. 2 tests are marked to be skipped\.\n')
+        self.assertIn('- `test/trips_store_test.dart` "adds a trip" at test/trips_store_test.dart:9:\n  Expected: <2>\n    Actual: <1>\n', told)
+        self.assertIn('- `test/trips_page_test.dart` "has room" at lib/feature/trips/trips_page.dart:12:\n  A RenderFlex overflowed by 23 pixels on the bottom.\n'
+                      '  The relevant error-causing widget was:\n    Column Column:lib/feature/trips/trips_page.dart:12:11\n', told)
+        self.assertIn('- `test/profile_page_test.dart` did not run: Bad state: no phone #0 main', told)
+        self.assertIn('- `test/app_test.dart` did not run: its process ended or said nothing for two minutes.', told)
+        self.assertNotIn('Axis.vertical', told)
+
+    def test_a_file_that_fails_runs_once_more_before_it_is_told(self):
+        fails = [{'test': 'works', 'ms': 3, 'errors': [{'error': 'too slow', 'stack': ''}]}]
+        self.install({'tests': {PAGE: [fails, [{'test': 'works', 'ms': 3}]], STORE: [['dies'], [{'test': 'works', 'ms': 3}]], PROFILE: [fails, fails]}})
+        told = self.run_tests('--all', code=1)
+        self.assertIn('1 of 6 tests of 6 files failed', told)
+        self.assertIn(f'- `{PROFILE}` "works":\n  too slow', told)
+        self.assertIn(f'Failed at first and passed at a second try alone: `{PAGE}`, `{STORE}`. Such a test depends on the time, on chance or on the load.', told)
+        ran = [call[0] for call in self.calls('test')]
+        self.assertEqual({name: ran.count(name) for name in EVERY}, {**dict.fromkeys(EVERY, 1), PAGE: 2, STORE: 2, PROFILE: 2})
+
+    def test_the_first_try_counts_where_a_second_one_would_hide_something(self):
+        written = [{'test': 'opens the app', 'ms': 3, 'errors': [{'error': 'Now written in test/tales/written/first.txt: read it.', 'stack': ''}]}]
+        fails = [{'test': 'works', 'ms': 3, 'errors': [{'error': 'too slow', 'stack': ''}]}]
+        good = [{'test': 'works', 'ms': 3}]
+        tale = 'test/tales/first_test.dart'
+        self.write({'test/support/pump.dart': "import 'package:flutter_test/flutter_test.dart';\n\nvoid notes() => File('build/notes.txt').writeAsStringSync('');\n"})
+        self.write({tale: "import '../support/tale.dart';\n\nvoid main() => tale();\n", 'test/support/tale.dart': "part 'tale_file.dart';\n",
+                    'test/support/tale_file.dart': "part of 'tale.dart';\n\nvoid tale() => fail('Now written in $file: read it as the person.');\n", **{f'test/many/one_{number}_test.dart': f"void main() {{}}\n{' ' * 300}" for number in range(12)}})
+        self.install({'tests': {tale: [written, good], PAGE: [fails, good]}})
+        told = self.run_tests('--all', code=1)
+        self.assertIn(f'- `{tale}` "opens the app":\n  Now written in test/tales/written/first.txt: read it.', told)
+        self.assertIn(f'at a second try alone: `{PAGE}`.', told)
+        ran = self.calls('ran')
+        self.assertEqual([file for _, file in ran].count(tale), 1)
+        (process,) = [process for process, file in ran if file == tale]
+        self.assertEqual([file for one, file in ran if one == process][0], tale, 'what writes files gets a tester that has run nothing yet')
+        self.tell(tests={PAGE: [fails, good]})
+        self.assertIn('too slow', self.run_tests(PAGE, code=1))
+        self.assertEqual(self.calls('test'), [[PAGE, None, False]], 'one that ran alone is not run again')
+        self.tell(tests={PAGE: [['dies'], good]})
+        self.assertIn('Failed at first and passed', self.run_tests(PAGE))
+
+    def test_nothing_runs_again_while_nothing_has_changed_since_it_passed(self):
+        self.install()
+        self.write({'design/api.md': 'GET /trips', '.gitignore': '.dart_tool/\nbuild/\n*.g.dart\n'})
+        self.assertRegex(self.run_tests('--all'), r'^All 6 tests of 6 files passed in [\d.]+ s\.$')
+        self.calls('test')
+        self.assertRegex(self.run_tests('--all'), r'^All 6 tests of 6 files passed in [\d.]+ s\. That was a moment ago, and nothing has changed since, so nothing ran again\.$')
+        self.assertIn('so nothing ran again.', self.run_tests(PAGE, STORE))
+        self.assertEqual(self.calls('test'), [])
+        for title, change in (
+            ('a source', lambda: self.change('lib/feature/trips/trip_card.dart', 'icon', 'sign')), ('a text', lambda: self.change('assets/translations/en.json', '"Me"', '"You"')),
+            ('a file beside the code', lambda: self.write({'design/api.md': 'GET /tours'})), ('a file that git leaves out', lambda: self.write({'lib/core/l10n/more.g.dart': 'const more = 1;\n'})),
+            ('a commit', self.commit), ('the packages', lambda: self.change('.dart_tool/package_config.json', '"configVersion": 2', '"configVersion": 2, "generator": "pub"')),
+        ):
+            with self.subTest(title):
+                change()
+                self.assertNotIn('ran again', self.run_tests('--all'))
+                self.assertEqual(len(self.calls('test')), 6)
+        self.run_tests('--name', 'works', PAGE)
+        self.run_tests('--take', PAGE)
+        self.assertEqual(self.calls('test'), [[PAGE, 'works', False], [PAGE, None, True]])
+        self.run_tests(PAGE)
+        self.calls('test')
+        self.assertNotIn('ran again', self.run_tests(PAGE, STORE), 'the other one has not passed yet')
+        self.run_tests(PAGE)
+        record = next(path for path in (self.base / 'tmp').glob('flutter-knowledge-tests-*.json') if 'state' in path.read_text())
+        known = json.loads(record.read_text())
+        record.write_text(json.dumps({**known, 'at': known['at'] - 16 * 60000}))
+        self.assertNotIn('ran again', self.run_tests(PAGE), 'a test may depend on the time')
+        self.tell(tests={PAGE: [{'test': 'works', 'ms': 3, 'errors': [{'error': 'too slow', 'stack': ''}]}]})
+        self.change('lib/feature/trips/trip_card.dart', 'sign', 'icon')
+        self.calls('test')
+        for _ in range(2):
+            self.run_tests(PAGE, code=1)
+        self.assertEqual(self.calls('test'), [[PAGE, None, False]] * 2, 'what has failed is worth another try')
+
+    def test_what_a_test_says_to_the_agent_is_passed_on(self):
+        self.install({'tests': {PAGE: [{'said': 'No tale touches [Save]'}, {'test': 'works', 'ms': 3}, {'said': ''}, {'said': '  and nothing else'}], STORE: [{'test': 'works', 'ms': 3}, {'said': ''}]}})
+        self.assertRegex(self.run_tests('--all'), r'^All 6 tests of 6 files passed in [\d.]+ s\.\nNo tale touches \[Save\]\n\n  and nothing else$')
+        self.change('test/support/pump.dart', 'flutter_test.dart', 'widgets.dart')
+        self.tell(tests={PAGE: [{'said': f'line {number}'} for number in range(230)], STORE: [{'said': 'Short'}, {'test': 'works', 'ms': 3, 'errors': [{'error': 'wrong', 'stack': ''}]}]})
+        told = self.run_tests(PAGE, STORE, code=1).split('\n')
+        self.assertEqual(told[1:5], [f'- `{STORE}` "works":', '  wrong', f'`{PAGE}` says:', 'line 0'])
+        self.assertEqual(told[-1], '… 33 more')
+        changed = lambda name, *lines: [{'said': f'test/tales/written/{name}.txt reads differently. Is every line meant?'}, *({'said': line} for line in lines)]
+        self.change('test/support/pump.dart', 'widgets.dart', 'material.dart')
+        self.tell(tests={PAGE: [*(line for name in 'abcde' for line in changed(name, '  was: Pay', '  now: Send')), *changed('f', '  now: Send'), {'said': 'On one day'}, {'test': 'works', 'ms': 3}]})
+        self.assertEqual(self.run_tests(PAGE).split('\n')[1:], [
+            'test/tales/written/a.txt, test/tales/written/b.txt, test/tales/written/c.txt and 2 more read differently in the same way. Is every line meant?', '  was: Pay', '  now: Send',
+            'test/tales/written/f.txt reads differently. Is every line meant?', '  now: Send', 'On one day'])
+
+    def test_a_long_file_of_stories_is_split_over_several_testers_and_told_as_one(self):
+        tale = 'test/tales/long_test.dart'
+        self.write({tale: "import '../support/tale.dart';\n\nvoid main() => tale();\n", 'test/support/tale.dart': "final runner = Zone.current[#stories];\n"})
+        def day(name, at, ms=3000, **more):
+            return {'test': name, 'at': at, 'ms': ms, **more}
+        wrong = {'errors': [{'error': 'Step 2 is not as written', 'stack': ''}]}
+        names = [f'on day {number}' for number in range(6)]
+        self.install({'tests': {tale: [day(name, at) for at, name in enumerate(names)], PAGE: [day('works', 0, 20000)]}})
+        self.run_tests(tale, PAGE)
+        self.assertEqual(self.calls('part'), [], 'how long each test takes is not known yet')
+        self.change('test/support/tale.dart', 'runner', 'shares')
+        self.assertRegex(self.run_tests(tale, PAGE), r'^All 7 tests of 2 files passed in [\d.]+ s\.$')
+        parts = self.calls('part')
+        self.assertEqual(sorted(file for file, _, _ in parts), [tale] * 3)
+        only = [name for _, some, _ in parts for name in some or []]
+        ((_, _, others),) = [part for part in parts if part[1] is None]
+        self.assertEqual((sorted(only), len(set(only))), (sorted(others), 4), 'each test runs in one of them')
+        ends = day('(tearDownAll)', 9, 1, errors=[{'error': 'Nobody lives this case', 'stack': ''}])
+        self.tell(tests={tale: [*(day(name, at, **(wrong if at in (0, 1, 2, 5) else {})) for at, name in enumerate(names)), day('a new day', 6), ends, {'said': 'On one day'}]})
+        self.change('test/support/tale.dart', 'shares', 'parts')
+        told = self.run_tests(tale, code=1)
+        self.assertRegex(told, r'^5 of 8 tests of 1 file failed, in [\d.]+ s\.\n')
+        self.assertEqual(told.split('\n')[1:], [f'- `{tale}` 4 tests alike, "on day 0", "on day 1", "on day 2" and 1 more:', '  Step 2 is not as written', f'- `{tale}` "(tearDownAll)":', '  Nobody lives this case', 'On one day'])
+        self.assertEqual(len(self.calls('part')), 3)
+        self.run_tests(tale, '--name', 'on day 0', code=1)
+        self.run_tests(tale, '--take', code=1)
+        self.assertEqual(self.calls('part'), [], 'a part of the tests, or new texts, run in one')
+
+    def test_a_split_file_is_told_and_known_like_a_whole_one(self):
+        tale, wrong = 'test/tales/long_test.dart', [{'error': 'too slow', 'stack': ''}]
+        names = [f'on day {number}' for number in range(4)]
+        self.write({tale: "import '../support/tale.dart';\n\nvoid main() => tale();\n", 'test/support/tale.dart': 'final runner = Zone.current[#stories];\n// 1\n',
+                    'lib/feature/trips/refusal.dart': 'class Refusal extends StatelessWidget {}\n'})
+        day = lambda at, ms=4000, **more: {'test': names[at], 'at': at, 'ms': ms, **more}
+        days = lambda **more: [day(at, 4000 + at, **(more if at == 0 else {})) for at in range(4)]
+        self.install({'tests': {tale: [*days(), {'built': ['TripsPage'], 'with': names[1]}, {'built': ['Refusal'], 'with': names[0]}]}})
+        self.commit()
+        def again(*args, code=0, **state):
+            again.count += 1
+            text = (self.project / 'test/support/tale.dart').read_text()
+            self.write({'test/support/tale.dart': f"{text.split('//')[0]}// {again.count}\n"})
+            if state:
+                self.tell(**state)
+            told = self.run_tests(*args, code=code)
+            return told, self.calls('part')
+        again.count = 1
+        self.run_tests(tale)
+        told, parts = again(tale)
+        self.assertEqual(len(parts), 3)
+        self.commit()
+        self.write({'lib/feature/trips/refusal.dart': 'class Refusal extends StatelessWidget {\n  final seats = 3;\n}\n'})
+        self.assertIn(tale, self.chosen(), 'what only one of the parts has built counts too')
+        self.git('checkout', '-q', '.')
+        slower = [day(at, 9000 - 1000 * at) for at in range(4)]
+        again(tale, tests={tale: slower})
+        _, same = again(tale)
+        only = lambda some: sorted(sorted(names) for _, names, _ in some if names)
+        self.assertEqual(only(same), only(parts), 'the days stay together, however long they take')
+        told, _ = again(tale, code=1, tests={tale: [*days(errors=wrong), day(1, errors=wrong), {'test': names[1], 'at': 1, 'ms': 5}]})
+        self.assertRegex(told, r'^2 of 6 tests of 1 file failed')
+        self.assertIn('"on day 0", "on day 1":\n  too slow', told)
+        told, _ = again(tale, STORE, code=1, tests={tale: days(errors=wrong)})
+        self.assertIn('1 of 5 tests of 2 files failed', told, 'a second try runs all of it')
+        locked = [{'error': "FileSystemException: lock failed, path = 'box.lock' (OS Error: Resource temporarily unavailable, errno = 35)", 'stack': ''}]
+        told, parts = again(tale, tests={tale: days(errors=locked, apart=True)})
+        self.assertRegex(told, r'^All 4 tests of 1 file passed')
+        self.assertEqual(len(parts), 3)
+        self.assertEqual(again(tale)[1], [], 'days that share a file on the disk are never split again')
+
+    def test_a_changed_picture_is_told_by_its_cause(self):
+        card, page, text = 'lib/feature/trips/trip_card.dart', 'lib/feature/trips/trips_page.dart', 'lib/core/widgets/app_text.dart'
+
+        def differs(name, *changes, **more):
+            told = {'picture': f'/x/test/goldens/{name}.png', 'state': 'differs', 'share': 1.5, 'beside': str(self.project / f'build/picture_changes/{name}.png'), 'places': [], 'changes': [{'said': said, 'at': at} for said, at in changes], **more}
+            return [told, {'test': name, 'ms': 5, 'errors': [{'error': f'  Which: Golden "{name}.png": Pixel test failed', 'stack': ''}]}]
+
+        taller = [('box: 300x51, was 300x47', [f'{card}:10', f'{page}:16'])] * 2
+        self.install({'tests': {
+            PAGE: [*differs('trips_light', *taller, ('"Cairo" moved 4 down', [f'{text}:9', f'{card}:19'])), *differs('trips_dark', *taller),
+                   {'picture': '/x/test/goldens/trips_empty.png', 'state': 'same'}, {'test': 'empty', 'ms': 4}],
+            PROFILE: [*differs('profile', changes=None, places=[{'x': 24, 'y': 48, 'w': 72, 'h': 24, 'at': [f'{text}:9', f'{page}:30']}]),
+                      {'picture': '/x/test/goldens/new.png', 'state': 'missing'}, {'test': 'new', 'ms': 4, 'errors': [{'error': '  Which: Could not be compared against non-existent file: "new.png"', 'stack': ''}]}],
+        }})
+        self.change(card, 'icon', 'sign')
+        told = self.run_tests(PAGE, PROFILE, code=1)
+        self.assertRegex(told.splitlines()[0], r'^4 of 5 tests of 2 files failed, in [\d.]+ s, each by its picture\.$')
+        self.assertEqual(told.splitlines()[1:], [
+            '3 pictures of 5 differ from the approved one. What changed, by the widget:',
+            f'- {card}:10, in 2 pictures such as trips_light: box: 300x51, was 300x47 (2 times)',
+            f'- {page}:30, in profile: it differs in 72x24 at 24,48',
+            'Changed: profile, trips_dark, trips_light. Before and after stand side by side in `build/picture_changes/`, with the places marked. If the change is meant, look at a few and approve them with `"pictures": "take"`.',
+            '1 picture has no approved one yet: new. `"pictures": "take"` makes it.',
+        ])
+        ran = [call[0] for call in self.calls('test')]
+        self.assertEqual((ran.count(PAGE), ran.count(PROFILE)), (1, 2))
+        overflow = ['══╡ EXCEPTION CAUGHT BY RENDERING LIBRARY ╞══', 'The following assertion was thrown during layout:', 'A RenderFlex overflowed by 205 pixels.', 'When the exception was thrown, this was the stack:',
+                    '══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞══', 'The following TestFailure was thrown running a test:', '  Which: Golden "trips_dark.png": Pixel test failed, 1.5%', 'When the exception was thrown, this was the stack:']
+        [picture, test] = differs('trips_dark', *taller)
+        self.tell(tests={PAGE: [picture, {**test, 'errors': [{'error': 'Test failed. See exception logs above.', 'stack': ''}], 'prints': overflow}]})
+        told = self.run_tests(PAGE, code=1)
+        self.assertNotIn('each by its picture', told)
+        self.assertIn(f'- `{PAGE}` "trips_dark":\n  A RenderFlex overflowed by 205 pixels.', told)
+
+    def test_a_test_that_fails_after_its_end_has_failed(self):
+        late = lambda name, error: {'late': name, 'errors': [{'error': error, 'stack': '#0 main (org-dartlang-root:///test/trips_store_test.dart:9:5)'}]}
+        self.install({'tests': {STORE: [{'test': 'starts to load', 'ms': 1}, {'test': 'loads', 'ms': 1}, late('starts to load', 'Bad state: used after it was closed'), late('starts to load', 'This test failed after it had already completed.')],
+                                PAGE: [{'test': 'works', 'ms': 1}, late('(tearDownAll)', 'Bad state: too late')]}})
+        told = self.run_tests(PAGE, STORE, code=1)
+        self.assertRegex(told, r'^2 of 4 tests of 2 files failed, in [\d.]+ s\.\n')
+        self.assertIn(f'- `{STORE}` "starts to load" at test/trips_store_test.dart:9, after its end, so something in it is not awaited:\n  Bad state: used after it was closed', told)
+        self.assertIn(f'- `{PAGE}` "(tearDownAll)" at test/trips_store_test.dart:9, after its end, so something in it is not awaited:\n  Bad state: too late', told)
+
+    def test_what_only_the_router_knows_reaches_the_whole_app(self):
+        shows = lambda *names: [{'test': 'works', 'ms': 3}, {'built': [*names]}]
+        self.write({'lib/core/router/sign_in_guard.dart': 'abstract final class SignInGuard {\n  static bool isIn = true;\n}\n', 'lib/core/router/guard.dart': 'abstract class Guard {}\n',
+                    'lib/core/router/role_guard.dart': "import 'guard.dart';\n\nclass RoleGuard extends Guard {\n  final isDriver = true;\n}\n"})
+        self.change('lib/core/router/app_router.dart', 'class AppRouter {}', 'class AppRouter {\n  final isIn = SignInGuard.isIn;\n  final guards = <Guard>[RoleGuard()];\n}')
+        self.change('lib/core/router/app_router.dart', "import '../../feature/profile", "import 'guard.dart';\nimport 'role_guard.dart';\nimport 'sign_in_guard.dart';\nimport '../../feature/profile")
+        self.commit()
+        self.install({'tests': {PAGE: shows('TripsPage'), PROFILE: shows('ProfilePage'), WHOLE: shows('TripsPage')}})
+        self.run_tests('--all')
+        for guard in ('sign_in_guard', 'role_guard'):
+            with self.subTest(guard):
+                self.change(f'lib/core/router/{guard}.dart', 'true', 'false')
+                self.assertEqual(self.chosen(), [WHOLE])
+                self.git('checkout', '-q', '.')
+
+    def test_a_font_that_one_file_loads_never_helps_another(self):
+        loads = "import 'support/fonts.dart';\n\nvoid main() {}\n"
+        fonted, plain, named = [[f'test/{kind}_{number}_test.dart' for number in range(4)] for kind in ('fonted', 'plain', 'named')]
+        self.write({'test/support/fonts.dart': "final loader = FontLoader('Inter');\n", **dict.fromkeys(fonted + named, loads), **dict.fromkeys(plain, 'void main() {}\n')})
+        told = lambda fonts: [{'test': 'works', 'ms': 3}, {'fonts': fonts}]
+        self.install({'tests': {**{name: told('2 Inter=510') for name in fonted[:3]}, fonted[3]: told('2 Cairo=480')}})
+        for round in ('nothing is known yet', 'it knows from the last run which files load some'):
+            with self.subTest(round):
+                self.assertRegex(self.run_tests('--all'), r'^All \d+ tests of \d+ files passed')
+                before, last = {}, {}
+                for pid, file in self.calls('ran'):
+                    last[file] = [*before.get(pid, [])]
+                    before.setdefault(pid, []).append(file)
+                fonts = lambda file: 0 if file not in fonted else 'Cairo' if file == fonted[3] else 'Inter'
+                for file, earlier in last.items():
+                    self.assertTrue({fonts(one) for one in earlier} - {0} <= ({fonts(file)} if fonts(file) else set()), f'{file} ran after {earlier}')
+        self.assertEqual(sum(map(len, before.values())), len(last), 'and then no file runs twice')
+        self.change('test/fonted_0_test.dart', 'void main() {}', "void main() => loadFont('My Font 2');\n")
+        self.write({'pubspec.yaml': SOURCES['pubspec.yaml'] + '  fonts:\n    - family: "Trip Sans"\n'})
+        self.run_tests(fonted[0])
+        self.assertEqual([families for _, families in self.calls('families')], [['Trip Sans', 'My Font 2', 'Inter']])
+
+    def test_what_flutter_test_would_refuse_or_run_in_its_own_way(self):
+        self.install({'tests': {}})
+        self.write({'test/empty_test.dart': '// Nothing yet\n', 'test/slow_test.dart': "@Timeout(Duration(minutes: 1, seconds: 30))\n@Retry(2)\nlibrary;\n\nvoid main() {}\n",
+                    'test/own_test.dart': "@OnPlatform({'windows': Skip('No')})\nlibrary;\n\nvoid main() {}\n"})
+        told = self.run_tests('test/empty_test.dart', 'test/slow_test.dart', 'test/own_test.dart', code=1)
+        self.assertIn('- `test/empty_test.dart` did not run: it does not compile. It has no `main`.', told)
+        self.assertIn('1 file with settings of its own, such as `test/own_test.dart`, ran with `flutter test`: all passed.', told)
+        self.assertEqual([call for call in self.calls('flutter') if 'test/own_test.dart' in call], [['test', '--no-pub', '--reporter', 'failures-only', 'test/own_test.dart']])
+        self.tell(tests={PAGE: []}, code=1, said='own_test.dart: works [E]')
+        self.assertIn('No test of this file has "nobody has this" in its name, so none ran.', self.run_tests(PAGE, '--name', 'nobody has this', code=1))
+        self.tell(tests={PAGE: []}, code=79)
+        self.assertIn('No test of these 2 files has "nobody has this" in its name', self.run_tests(PAGE, 'test/own_test.dart', '--name', 'nobody has this', code=1))
+        named = self.run_tests('test/slow_test.dart', 'test/own_test.dart', '--name', 'works')
+        self.assertRegex(named, r'^The 1 test of 1 file passed')
+        self.assertIn('ran with `flutter test`: none has a test with "works" in its name.', named)
+        self.assertRegex(self.run_tests('test/own_test.dart', '--name', 'works', code=1), r'^No test of this file has "works" in its name')
+        self.tell(code=1, said='own_test.dart: works [E]')
+        told = self.run_tests('test/slow_test.dart', 'test/own_test.dart', code=1)
+        self.assertIn('ran with `flutter test`: some tests failed.\nown_test.dart: works [E]', told)
+        self.assertRegex(told, r'^1 test of 1 file passed in [\d.]+ s, and others did not\.')
+
+    def test_it_ends_its_testers_when_it_is_stopped(self):
+        self.install({'tests': {PAGE: ['waits']}})
+        run = subprocess.Popen([NODE, str(RUNNER), PAGE], cwd=self.project, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        deadline = time.time() + 20
+        while time.time() < deadline and not (self.log.exists() and '"ran"' in self.log.read_text()):
+            time.sleep(0.05)
+        [[pid, _]] = self.calls('ran')
+        run.terminate()
+        run.communicate(timeout=20)
+        time.sleep(0.3)
+        self.assertEqual(subprocess.run(['ps', '-o', 'pid=', '-p', str(pid)], capture_output=True, text=True).stdout.strip(), '')
+
+    def runs(self, pid):
+        return subprocess.run(['ps', '-o', 'pid=', '-p', str(pid)], capture_output=True, text=True).stdout.strip() != ''
+
+    def until(self, is_so, message):
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            if is_so():
+                return
+            time.sleep(0.05)
+        self.fail(message)
+
+    def test_a_cancelled_run_stops_at_once_and_the_next_one_works(self):
+        self.install({'tests': {PAGE: ['waits']}})
+        session = Session(self)
+        self.addCleanup(session.close)
+        session.start(tests=[PAGE])
+        self.until(lambda: self.log.exists() and '"ran"' in self.log.read_text(), 'the test never started')
+        [[pid, _]] = self.calls('ran')
+        session.send('notifications/cancelled', params={'requestId': session.count})
+        self.until(lambda: not self.runs(pid), 'the test still runs')
+        self.tell()
+        self.assertRegex(session.ask(tests=[PAGE]), r'^The 1 test of 1 file passed')
+        self.assertEqual([file for _, file in self.calls('ran')], [PAGE], 'nothing of the cancelled run starts again')
+
+    def test_a_run_of_flutter_ends_with_the_session_too(self):
+        self.install({'waits': True})
+        self.write({'dart_test.yaml': 'timeout: 2x\n'})
+        run = subprocess.Popen([NODE, str(RUNNER), '--all'], cwd=self.project, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.until(lambda: self.log.exists() and '"under"' in self.log.read_text(), 'flutter never started')
+        pids = self.calls('under')[0]
+        run.terminate()
+        run.communicate(timeout=20)
+        self.until(lambda: not any(map(self.runs, pids)), 'flutter or what it started still runs')
+
+    def test_a_runner_that_does_not_compile_leaves_the_run_to_flutter(self):
+        self.install()
+        compiler = self.sdk / 'bin/cache/dart-sdk/bin/dartaotruntime'
+        compiler.write_text(compiler.read_text().replace("print('result key')", "print('result key'); print(\"org-dartlang-root:///runner.dart:9:3: Error: No such class.\"); faults = ['runner.dart']"))
+        self.assertIn('This was `flutter test`', self.run_tests('--all'))
+
+    def test_the_compiler_hears_of_every_file_that_changed(self):
+        shared = self.base / 'shared'
+        (shared / 'lib').mkdir(parents=True)
+        (shared / 'pubspec.yaml').write_text('name: shared\nflutter:\n  assets:\n    - "pictures/"\n')
+        (shared / 'lib/shared.dart').write_text('class Shared {}\n')
+        (shared / 'pictures').mkdir()
+        (shared / 'pictures/a.png').write_text('a')
+        config = self.project / '.dart_tool/package_config.json'
+        known = json.loads(config.read_text())
+        config.write_text(json.dumps({**known, 'packages': [*known['packages'], {'name': 'shared', 'rootUri': shared.as_uri(), 'packageUri': 'lib/'}]}))
+        self.write({'tool/words.dart': "const words = 'one';\n", 'data/list.txt': 'one', 'test/tool_test.dart': "import '../tool/words.dart';\n\nvoid main() {}\n"})
+        self.change('pubspec.yaml', '    - assets/icons/\n', '    - assets/icons/\n    - "data/list.txt" # quoted\n')
+        self.install()
+        session = Session(self)
+        self.addCleanup(session.close)
+        session.ask(all=True)
+        self.calls('flutter', 'compiler')
+        card = self.project / 'lib/feature/trips/trip_card.dart'
+        for title, change, compiled, bundles in (
+            ('a file that is gone', card.unlink, [['recompile', 'lib/feature/trips/trip_card.dart']], 0),
+            ('a file of a package beside the app', lambda: (shared / 'lib/shared.dart').write_text('class Shared { }\n'), [['recompile', f'{shared}/lib/shared.dart'.lstrip('/')]], 0),
+            ('a file beside lib and test', lambda: self.change('tool/words.dart', 'one', 'two'), [['recompile', 'tool/words.dart']], 0),
+            ('an asset between quotes', lambda: self.write({'data/list.txt': 'two'}), [['recompile']], 1),
+            ('an asset of the package', lambda: (shared / 'pictures/a.png').write_text('b'), [['recompile']], 1),
+            ('other packages', lambda: config.write_text(config.read_text().replace('"configVersion": 2', '"configVersion": 2, "generator": "pub"')), [['starts', False], ['compile']], 1),
+        ):
+            with self.subTest(title):
+                change()
+                session.ask(tests=['test/tool_test.dart'])
+                calls = self.calls('flutter', 'compiler')
+                self.assertEqual([call[1:] for call in calls if call[0] == 'compiler'], compiled)
+                self.assertEqual(sum(call[0] == 'flutter' for call in calls), bundles)
+
+    def test_a_record_counts_only_while_nothing_behind_it_changed(self):
+        shows = lambda *names: [{'test': 'works', 'ms': 3}, {'built': [*names]}]
+        self.install({'tests': {PAGE: shows('TripsPage', 'TripCard'), PROFILE: shows('ProfilePage'), WHOLE: shows('TripsPage')}})
+        self.run_tests('--all')
+        card = 'lib/feature/trips/trip_card.dart'
+        self.change(card, 'icon', 'sign')
+        self.assertEqual(self.chosen(), [PAGE], 'the whole app never built the card')
+        self.git('checkout', '-q', '.')
+        self.change('lib/feature/trips/trips_store.dart', '{}', '{ /* opens the card now */ }')
+        self.commit()
+        self.change(card, 'icon', 'sign')
+        self.assertEqual(self.chosen(), [WHOLE, PAGE], 'the logic behind the page has changed since, so it may build the card now')
+
+    def test_flutter_runs_them_where_the_engine_can_not(self):
+        self.install({'code': 1, 'said': '+0 -1: test/trips_page_test.dart: works [E]\n  Expected: <2>'})
+        self.write({'dart_test.yaml': 'tags:\n  golden:\ntimeout: 2x\n'})
+        self.commit()
+        self.change('lib/feature/trips/trip_card.dart', 'icon', 'sign')
+        told = self.run_tests('--name', 'works', code=1)
+        self.assertRegex(told, r'^Some tests failed in [\d.]+ s\. .*This was `flutter test`, since the faster way does not work here\.\n\+0 -1: test/trips_page_test\.dart: works \[E\]\n  Expected: <2>$')
+        quiet = ['--reporter', 'failures-only']
+        self.assertEqual(self.calls('flutter', 'compiler', 'test'), [['flutter', 'test', '--no-pub', *quiet, '--plain-name', 'works', WHOLE, PAGE]])
+        self.tell(old=True)
+        self.assertRegex(self.run_tests('--all'), r'^All tests passed in [\d.]+ s\. This was `flutter test`')
+        self.assertEqual(self.calls('flutter'), [['test', '--no-pub', *quiet], ['test', '--no-pub']])
+
+    def test_a_compiler_that_ends_leaves_the_run_to_flutter(self):
+        self.install()
+        (self.sdk / 'bin/cache/dart-sdk/bin/dartaotruntime').write_text('#!/bin/sh\necho "no memory left" >&2\nexit 1\n')
+        self.assertIn('This was `flutter test`', self.run_tests('--all'))
+
+
+class GuardTests(ProjectCase):
+    def guard(self, command, session='s1', cwd=None, env=None):
+        given = {'session_id': session, 'cwd': str(cwd or self.project), 'tool_name': 'Bash', 'tool_input': {'command': command}}
+        run = subprocess.run([NODE, str(GUARD)], input=json.dumps(given), text=True, capture_output=True, env={**self.env, **(env or {})}, timeout=30)
+        self.assertEqual((run.returncode, run.stderr), (0, ''))
+        return json.loads(run.stdout)['hookSpecificOutput']['permissionDecisionReason'] if run.stdout else None
+
+    def test_an_agent_that_runs_tests_by_hand_is_told_the_tool_with_the_same_call(self):
+        self.install()
+        self.assertIsNone(self.guard('flutter test'))
+        session = Session(self)
+        self.addCleanup(session.close)
+        session.ask(tests=['test/nothing'])
+        for number, (command, call) in enumerate((
+            ('flutter test', '`{"all": true}` for every one'),
+            (f'cd {self.project} && flutter test --reporter failures-only {PAGE} 2>&1 | tail -20', f'`{{"tests":["{PAGE}"]}}`'),
+            (f'flutter test --plain-name "adds a trip" ./{STORE} test/texts/', f'`{{"tests":["./{STORE}","test/texts/"],"name":"adds a trip"}}`'),
+            (f'fvm flutter test --update-goldens {PAGE}; git status', f'`{{"tests":["{PAGE}"],"pictures":"take"}}`'),
+            (f'CI=1 time flutter test --name "adds a trip" {STORE}', f'`{{"tests":["{STORE}"],"name":"adds a trip"}}`'),
+        )):
+            with self.subTest(command):
+                told = self.guard(command, session=f'agent {number}')
+                self.assertIn(call, told or '')
+                self.assertIsNone(self.guard(command, session=f'agent {number}'))
+        for number, command in enumerate((
+            'flutter test --coverage', 'flutter test integration_test/app_test.dart', 'flutter test -d macos', 'flutter test --dart-define=A=1',
+            'git commit -m "run flutter test; and more"', "cat > .github/ci.yml <<'E'\nrun: |\n  flutter test\nE", f'flutter test --name "adds .* trip" {STORE}',
+            'flutter build ios', 'grep -rn "flutter tests" docs', f'cd {self.base} && flutter test', 'echo done',
+        )):
+            with self.subTest(command):
+                self.assertIsNone(self.guard(command, session=f'other {number}'))
+        self.assertIsNone(self.guard('flutter test', session='off', env={'FLUTTER_KNOWLEDGE_TEST_GUARD': '0'}))
+        for number in range(3):
+            told = self.guard(f'flutter test test/{number}_test.dart', session='busy')
+            self.assertEqual(told is None, number == 2)
+
+
+class HintTests(ProjectCase):
+    def after(self, session, transcript='', env=None, **call):
+        (self.base / 'transcript.jsonl').write_text(transcript)
+        given = {'session_id': session, 'cwd': str(self.project), 'transcript_path': str(self.base / 'transcript.jsonl'), 'duration_ms': 40, **call}
+        run = subprocess.run([NODE, str(HINT)], input=json.dumps(given), text=True, capture_output=True, env={**self.env, **(env or {})}, timeout=30)
+        self.assertEqual((run.returncode, run.stderr), (0, ''))
+        return json.loads(run.stdout)['hookSpecificOutput']['additionalContext'] if run.stdout else None
+
+    def test_the_first_test_without_the_skill_names_it_once(self):
+        shell = lambda command, **more: {'tool_input': {'command': command}, **more}
+        time.sleep(2)
+        self.assertIsNone(self.after('older', **shell(f'sed -i s/a/b/ {PAGE}')))
+        self.write({'test/new_test.dart': 'void main() {}\n', 'test/shop_golden_test.dart': "void main() => matchesGoldenFile('a.png');\n", 'lib/not_test.dart': 'class A {}\n'})
+        loaded = '{"name":"Skill","input":{"skill":"flutter-knowledge:flutter-testing"}}\n'
+        write = {'tool_input': {'file_path': str(self.project / 'test/new_test.dart')}, 'tool_response': {'type': 'create'}}
+        for title, call, hinted in (
+            ('a command that wrote it', shell("cat > test/new_test.dart <<'E'\nvoid main() {}\nE"), True),
+            ('the tool that writes files', write, True),
+            ('a script whose files the harness names', shell('python3 make_tests.py', tool_response={'bashEditDiff': {'createdFiles': [str(self.project / 'test/new_test.dart')]}}), True),
+            ('a picture', shell('cat > test/shop_golden_test.dart'), False),
+            ('a file that is no test', shell('cat > lib/not_test.dart'), False),
+            ('the skill is there', {**write, 'transcript': loaded}, False),
+            ('it is switched off', {**write, 'env': {'FLUTTER_KNOWLEDGE_TESTING_HINT': '0'}}, False),
+        ):
+            with self.subTest(title):
+                said = self.after(title, **call)
+                self.assertEqual('`new_test.dart` is a new test' in (said or ''), hinted)
+                self.assertIsNone(self.after(title, **call))
+
+
+if __name__ == '__main__':
+    unittest.main()

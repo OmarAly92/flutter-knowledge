@@ -108,6 +108,7 @@ class GeneratedGuardTests(unittest.TestCase):
         for command in ('dart run easy_localization:generate -o locale_keys.g.dart',
                         'dart run build_runner build && grep a lib/core/l10n/locale_keys.g.dart',
                         'git checkout lib/core/l10n/locale_keys.g.dart', './tool/generate.sh && cat locale_keys.g.dart',
+                        "python3 - <<'EOF'\nsubprocess.run(['dart', 'run', 'easy_localization:generate', '-o', 'locale_keys.g.dart'])\nEOF",
                         "python3 - <<'EOF'\nopen('lib/main.dart', 'a')\nEOF"):
             with self.subTest(command=command):
                 self.assertIsNone(self.run_guard(self.shell(command)))
@@ -117,6 +118,20 @@ class GeneratedGuardTests(unittest.TestCase):
         self.assertIsNone(self.run_guard(without_duration))
         os.utime(keys, (keys.stat().st_atime, keys.stat().st_mtime - 60))
         self.assertIsNone(self.run_guard(self.shell('cat lib/core/l10n/locale_keys.g.dart')))
+
+    def test_keys_that_hold_what_the_texts_hold_are_right_however_they_were_written(self):
+        texts = self.project / 'assets/translations'
+        texts.mkdir(parents=True)
+        (texts / 'en.json').write_text('{"trips": {"title": "Trips", "gender": "Gender", "count": {"one": "One", "other": "{}"}}}')
+        (texts / 'ar.json').write_text('{"trips": {"title": "رحلات", "empty": "لا رحلات"}}')
+        keys = self.project / 'lib/core/l10n/locale_keys.g.dart'
+        held = ('trips.title', 'trips.gender', 'trips.count', 'trips', 'trips.empty')
+        write = self.shell("python3 - <<'EOF'\nopen('lib/core/l10n/locale_keys.g.dart', 'w')\nEOF")
+        for paths, is_right in ((held, True), (held[:-1], False), ((*held, 'trips.gone'), False)):
+            with self.subTest(paths=paths):
+                lines = [f"  static const {path.replace('.', '_')} = '{path}';" for path in paths]
+                keys.write_text('\n'.join(['abstract class LocaleKeys {', *lines, '}', '']))
+                self.assertEqual(self.run_guard(write) is None, is_right)
 
     def test_silent_outside_a_flutter_project_when_disabled_or_on_bad_input(self):
         outside = {'cwd': self.temp.name, 'tool_name': 'Write',
@@ -145,6 +160,26 @@ class GeneratedGuardTests(unittest.TestCase):
         for folder in ('app', 'app/lib', 'app/packages/own', '.'):
             with self.subTest(folder=folder):
                 self.assertIsNone(told(folder, session='three'))
+
+    def test_pictures_put_together_by_hand_are_told_of_the_script_for_it_once(self):
+        by_hand = "python3 - <<'E'\nfrom PIL import Image\nsheet = Image.new('RGB', (800, 900))\nsheet.paste(Image.open('a.png'), (0, 0))\nE"
+        told = lambda command, **extra: self.run_guard(self.shell(command, session_id='one', **extra), env={'TMPDIR': self.temp.name})
+        self.assertIsNone(told("python3 -c \"from PIL import Image; print(Image.open('a.png').size)\""))
+        self.assertIsNone(told(by_hand, cwd=self.temp.name))
+        hint = told(by_hand)['additionalContext']
+        script = Path(hint.split('`python3 "')[1].split('"')[0])
+        self.assertTrue(script.is_file() and script.name == 'sheet.py', hint)
+        self.assertIsNone(told(by_hand))
+        self.assertIsNotNone(told(by_hand, agent_id='helper'))
+
+    def test_files_moved_by_hand_with_their_imports_are_told_of_the_script_for_it_once(self):
+        told = lambda command, **extra: self.run_guard(self.shell(command, session_id='two', **extra), env={'TMPDIR': self.temp.name})
+        by_hand = "git mv lib/a/x.dart lib/b/x.dart && grep -rl 'a/x.dart' lib | xargs sed -i '' 's#a/x.dart#b/x.dart#'"
+        self.assertIsNone(told('git mv lib/a/x.dart lib/b/x.dart'))
+        self.assertIsNone(told("mv build/x.txt notes.txt; sed -i '' 's/a/b/' lib/a.dart"))
+        hint = told(by_hand)['additionalContext']
+        self.assertTrue(Path(hint.split('`node "')[1].split('"')[0]).is_file(), hint)
+        self.assertIsNone(told(by_hand))
 
     def test_claude_code_and_codex_declare_the_guard_for_their_edit_tools(self):
         claude = json.loads((PLUGIN / 'hooks/hooks.json').read_text())['hooks']['PreToolUse']

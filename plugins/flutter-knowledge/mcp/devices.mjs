@@ -8,7 +8,7 @@ import { androidDevices, androidNames, clearApp, closeTasks, installedOn, isOneO
 import { claim, flutterCall, readRecord, readText, release, writeRecord } from './project.mjs';
 import { Refusal } from './refusal.mjs';
 
-const TEST_DEVICE = { id: 'flutter-tester', name: 'Flutter test device' };
+export const TEST_DEVICE = { id: 'flutter-tester', name: 'Flutter test device' };
 const INSTALLED = 'Containers/Bundle/Application';
 const OWNER = '.com.apple.mobile_container_manager.metadata.plist';
 const OPEN_LIMIT = 180000;
@@ -157,23 +157,32 @@ function claimed({ id, simulator, emulator }) {
 
 const spoken = (name) => name.toLowerCase().replaceAll('_', ' ');
 
-export function isCalled({ id = '', name, alias = '' }, wanted) {
-  return id === wanted || [name, alias].some((one) => spoken(one).includes(spoken(wanted)));
+const isNamed = ({ id, name, alias = '' }, wanted) => id === wanted || [name, alias].some((one) => spoken(one) === spoken(wanted));
+const isCalled = ({ name, alias = '' }, wanted) => [name, alias].some((one) => spoken(one).includes(spoken(wanted)));
+
+async function isAnother(root, wanted) {
+  return [...(await simulators(root, bundleIds(root))), ...(await androidsOf(root))].some((device) => isNamed(device, wanted));
+}
+
+export async function isMeant(root, device, wanted) {
+  return isNamed(device, wanted) || (isCalled(device, wanted) && !(await isAnother(root, wanted).catch(() => false)));
 }
 
 export async function onDevice(root, apps, wanted, placeOf) {
-  const found = apps.filter((app) => isCalled(placeOf(app), wanted));
-  if (found.length > 0 || apps.length === 0) return found;
-  const called = await named(root, wanted, await simulators(root, bundleIds(root))).catch(() => undefined);
+  const named = apps.filter((app) => isNamed(placeOf(app), wanted));
+  if (named.length > 0 || apps.length === 0) return named;
+  const near = apps.filter((app) => isCalled(placeOf(app), wanted));
+  if (near.length > 0 && (await isMeant(root, placeOf(near[0]), wanted))) return near;
+  const called = await deviceOf(root, wanted, await simulators(root, bundleIds(root))).catch(() => undefined);
   return apps.filter((app) => {
     const { id, name } = placeOf(app);
     return id ? id === called?.id : name === called?.name;
   });
 }
 
-async function named(root, wanted, known) {
+async function deviceOf(root, wanted, known) {
   if (wanted === TEST_DEVICE.id) return TEST_DEVICE;
-  const match = (devices) => devices.find(({ id, name, alias }) => [id, name, alias].includes(wanted)) ?? devices.find((device) => isCalled(device, wanted));
+  const match = (devices) => devices.find((device) => isNamed(device, wanted)) ?? devices.find((device) => isCalled(device, wanted));
   const others = [];
   for (const more of [() => known, () => androidsOf(root), () => flutterDevices(root)]) {
     const devices = await more();
@@ -198,9 +207,9 @@ export async function runsHere(root, { id, simulator }) {
 export async function pickDevice(root, wanted, { last, isHeld, fresh }) {
   const ids = bundleIds(root);
   const known = await simulators(root, ids);
-  if (wanted) return reserved(await named(root, wanted, known));
+  if (wanted) return reserved(await deviceOf(root, wanted, known));
   const isFree = (device) => !(fresh && !device.ours) && !isHeld(device.id) && claimed(device);
-  const again = last && (await named(root, last, known).catch(() => null));
+  const again = last && (await deviceOf(root, last, known).catch(() => null));
   if (again && isFree(again)) return again;
   const isWanted = (platform) => existsSync(join(root, platform)) && (!again || again.platform === platform);
   const phones = isWanted('ios') ? known.filter(({ phone, name, installed }) => phone && (installed > 0 || name.startsWith('iPhone'))) : [];

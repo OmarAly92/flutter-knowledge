@@ -806,8 +806,10 @@ class _LeavesWithAChoice extends _Turn {
     final isOut = step.left != null || await person._goesOut(byButton: true);
     if (!isOut) throw _Enough();
     final page = person._now;
-    final isTold = _without(page, _opener.before)
-        .any((line) => _choice.now.any((one) => _names(line, one)));
+    final isTold = _without(
+      page,
+      _opener.before,
+    ).any((line) => _choice.now.any((one) => _names(line, one)));
     if (isTold || _without(_said, page).isNotEmpty) throw _Enough();
     if (!await person._redoes(_opener.index)) throw _Enough();
     bool isChosen(List<String> words) => person._now.any(
@@ -1457,7 +1459,7 @@ class _CorrectsWhatIsRefused extends _Turn {
     final (text, path) = (_typed.label, _typed.path ?? '');
     if (!isSaid() || person._at(path) == null) throw _Enough();
     await person._writes(
-      find.byElementPredicate((one) => Person._isAt(one, path)),
+      _Shown((one) => Person._isAt(one, path)),
       text.substring(0, text.length - 1),
     );
     _notes.add('${act.name()} is refused, and they correct "$text"', [
@@ -1711,9 +1713,7 @@ class _HasOneBefore extends _TheOtherWayRound {
     final words = {...theirs.expand(_partsOf)}.difference(known);
     if (words.isEmpty) return const [];
     final isBelow = await person._isThereAtAll(
-      find.byElementPredicate(
-        (one) => words.contains(Person._textOf(one.widget)),
-      ),
+      _Shown((one) => words.contains(Person._textOf(one.widget))),
     );
     return [if (!isBelow) '  the older one is gone: ${theirs.first}'];
   }

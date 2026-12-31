@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { typedIn } from './step-text.mjs';
 
-const SECRET = /pass(?:word|code|phrase|wd)|token|secret|api_?key|authorization|session|cookie|card_?number|iban|(?:^|_)(?:pass|pwd|otp|pin|cvv|cvc)(?:_|$)/;
+const SECRET = /pass(?:word|code|phrase|wd)|token|secret|api_?key|authorization|session|cookie|card_?number|iban|(?:^|_)(?:pass|pwd|otp|pin|cvv|cvc|jwt)(?:_|$)|^(?:access|refresh)$|(?:verif\w*|confirm\w*|reset|sms|log_?in|auth\w*|security|activation)_?code$/;
 const KEYS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g,
   /(?<![A-Za-z\d+/])(?:[A-Za-z\d+/]{60,80}={0,2}(?:\\n|\s){1,8}){2,}[A-Za-z\d+/]{0,80}={0,2}/g,

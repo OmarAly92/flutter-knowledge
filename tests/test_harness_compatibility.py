@@ -125,7 +125,7 @@ class HarnessDiscoveryTests(unittest.TestCase):
 
         claude = declared(read_json(PLUGIN / 'hooks/hooks.json')['hooks'])
         codex = declared(read_json(PLUGIN / '.codex-plugin/plugin.json')['hooks'])
-        self.assertEqual(claude - codex, {('PostToolUse', 'guard-generated-dart.mjs'), ('PreToolUse', 'guard-waiting-cat.mjs'), ('PostToolUse', 'log-script-failure.mjs'), ('PostToolUse', 'suggest-drive-app.mjs'), ('PostToolUseFailure', 'log-script-failure.mjs')})
+        self.assertEqual(claude - codex, {('PostToolUse', 'guard-generated-dart.mjs'), ('PreToolUse', 'guard-waiting-cat.mjs'), ('PreToolUse', 'guard-flutter-test.mjs'), ('PreToolUse', 'answer-analyze.mjs'), ('PostToolUse', 'log-script-failure.mjs'), ('PostToolUse', 'suggest-drive-app.mjs'), ('PostToolUse', 'suggest-testing-skill.mjs'), ('PostToolUseFailure', 'log-script-failure.mjs')})
         self.assertEqual(codex - claude, set())
         self.assertEqual({name for _, name, *_ in claude}, {path.name for path in (PLUGIN / 'hooks').glob('*.mjs')})
 
@@ -140,7 +140,7 @@ class HarnessDiscoveryTests(unittest.TestCase):
         tools = set(re.findall(r"^    name: '(\w+)'", (PLUGIN / 'mcp/server.mjs').read_text(), re.MULTILINE))
         reference = (SKILLS / 'flutter-knowledge/references/dart-mcp.md').read_text().split('## The official server')[0]
         self.assertEqual({tool for tool in tools if f'`{tool}`' not in reference}, set())
-        self.assertEqual({tool for tool in tools if f'`{tool}`' not in map_body()}, {'hot_reload', 'hot_restart'})
+        self.assertEqual({tool for tool in tools if f'`{tool}`' not in map_body()}, {'hot_reload'})
 
     def test_gemini_context_includes_every_skill_and_existing_references(self):
         manifest = read_json(ROOT / 'gemini-extension.json')
@@ -287,9 +287,26 @@ class HarnessRuntimeTests(unittest.TestCase):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(text)
 
-    def layout(self):
+    def layout(self, **more):
         command = read_json(PLUGIN / 'hooks/hooks.json')['hooks']['SessionStart'][0]['hooks'][2]['command']
-        return self.run_session_hook(command, json.dumps({'cwd': str(self.nested)}), self.plain)
+        return self.run_session_hook(command, json.dumps({'cwd': str(self.nested), **more}), self.plain)
+
+    def test_after_a_summary_the_session_gets_what_the_files_and_the_tools_know(self):
+        self.nested.mkdir(parents=True, exist_ok=True)
+        self.write({'lib/trips.dart': 'one\n', 'lib/old.dart': 'one\n'})
+        root = self.flutter
+        git = lambda *args: subprocess.run(['git', '-C', str(root), *args], check=True, capture_output=True)
+        git('init', '-q')
+        self.assertNotIn('Where the work stands', self.layout(source='startup'))
+        git('add', '-A')
+        git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'base')
+        self.assertNotIn('Where the work stands', self.layout(source='compact'))
+        self.write({'lib/trips.dart': 'one\ntwo\nthree\n', 'lib/new.dart': '', 'lib/trips.g.dart': '', 'notes.txt': ''})
+        record = PLUGIN / 'mcp/project.mjs'
+        subprocess.run(['node', '--input-type=module', '-e', f"import {{ projectFolder, writeRecord }} from '{record.as_uri()}'; const root = projectFolder('{self.nested}'); writeRecord(root, {{ at: Date.now() - 300000, isGood: false, said: '1 of 9 tests failed' }}, 'tests'); writeRecord(root, {{ apps: [{{ uri: 'ws://127.0.0.1:1/', device: 'iPhone 17' }}] }}, 'found');"], check=True)
+        told = self.layout(source='compact').split('Where the work stands now')[1].splitlines()[1:]
+        self.assertEqual(told, ['- Changed since the last commit, 2 files: lib/new.dart (new), lib/trips.dart (+2 -0)', '- The last `run_tests`, 5 min ago, failed: 1 of 9 tests failed', '- The app was last seen on iPhone 17: `drive_app` goes on there.'])
+        self.assertNotIn('Where the work stands', self.layout())
 
     def test_the_session_starts_with_the_layout_of_the_project(self):
         sdk = self.root / 'sdk'
