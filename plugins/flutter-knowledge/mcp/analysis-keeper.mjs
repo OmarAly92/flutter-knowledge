@@ -13,6 +13,7 @@ import { dartCommand, eachLine, packageConfig, packagesOf, pathInside, readText 
 
 const KIND = 'analysis';
 const STAYS_OPEN = 2 * 60000;
+const ASKED_WITHIN = 10000;
 const FIRST_WAIT = 5 * 60000;
 const STARTS_WITHIN = 30000;
 const LONGEST = 4 * 60000;
@@ -295,5 +296,5 @@ function serve(isSecond) {
 }
 
 process.on('SIGTERM', end).on('SIGINT', end);
-idle = setTimeout(end, STAYS_OPEN);
+idle = setTimeout(end, ASKED_WITHIN);
 serve(false);

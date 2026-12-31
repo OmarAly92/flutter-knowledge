@@ -230,10 +230,19 @@ class KeeperTests(AnalysisCase):
         (self.project / 'pubspec.yaml').unlink()
         ask = "const socket = require('net').connect(process.argv[1]); socket.on('connect', () => socket.write('{}\\n')); socket.on('data', (told) => process.stdout.write(told));"
         self.assertEqual(json.loads(subprocess.run([NODE, '-e', ask, str(place)], capture_output=True, text=True, timeout=30).stdout), {'answer': None})
-        until = time.time() + 10
-        while self.open_ones() and time.time() < until:
+        def leaves():
+            until = time.time() + 40
+            while (self.open_ones() or place.exists()) and time.time() < until:
+                time.sleep(0.05)
+            self.assertEqual((self.open_ones(), place.exists()), ([], False))
+        leaves()
+        late = subprocess.Popen([NODE, str(PLUGIN / 'mcp/analysis-keeper.mjs'), str(self.project), str(place)], cwd=self.project, env=self.env)
+        until = time.time() + 20
+        while not self.open_ones() and time.time() < until:
             time.sleep(0.05)
-        self.assertEqual((self.open_ones(), place.exists()), ([], False))
+        self.assertEqual(self.open_ones(), [late.pid], 'five came at once, and the last may be late')
+        self.assertEqual(late.wait(timeout=40), 0)
+        leaves()
 
     def test_a_computer_without_room_or_short_of_memory_keeps_none_open(self):
         def on_a(platform, gigabytes, pressure):
