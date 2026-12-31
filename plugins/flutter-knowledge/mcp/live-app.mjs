@@ -7,6 +7,7 @@ import { DartServer } from './dart-server.mjs';
 import { IconNames } from './icon-names.mjs';
 import { WINDOWS, changedAfter, dartCommand, datedApps, launchOf, packageConfig, packageName, pathInside, readRecord, standIns, writeRecord } from './project.mjs';
 import { phoneOf } from './phone.mjs';
+import { SHARP, TABLET } from './pictures.mjs';
 import { Refusal } from './refusal.mjs';
 import { VmLine, isNear } from './vm-line.mjs';
 
@@ -626,7 +627,7 @@ export class LiveApp {
     return false;
   }
 
-  picture(app, scale = 1) {
+  picture(app, scale = `(view.paintBounds.shortestSide / view.flutterView.devicePixelRatio < ${TABLET} ? ${SHARP} : 1)`) {
     return this.#drawn(app, drawn(`${scale} / view.flutterView.devicePixelRatio`, PNG));
   }
 

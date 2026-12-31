@@ -1,4 +1,5 @@
 import { brief, quoted } from './app-screen.mjs';
+import { overload } from './shell.mjs';
 import { choose, chooseField, severalNote, takesTouches, wordsOf } from './step-target.mjs';
 import { BACK_STEP, ENTER_STEP, HOLD_STEP, SCROLL_STEP, SCROLL_TO_STEP, SUBMIT_STEP, TAP_STEP } from './step-text.mjs';
 
@@ -6,6 +7,7 @@ const EDGE = 0.2;
 const TO_REACH = 3;
 const TO_FIND = 10;
 export const QUESTION = 'question';
+export const OWN = 'own ';
 const ANSWER = /^(?:allow|accept|ok|yes|once|deny|refuse|no|don ?t allow|do not allow)$/;
 const ROLES = { allow: /^(?:allow|accept|ok|yes|while using)\b/i, deny: /^(?:deny|refuse|don['’]?t allow|no)\b/i };
 export const WINDOW_STEPS = '`tap`, `hold`, `enter`, `submit`, `scroll` and `back`';
@@ -51,8 +53,14 @@ export class OpenWindow {
   }
 
   async shown() {
-    this.#shown ??= await this.#phone.window(this.#screen);
+    this.#shown ??= await this.#phone.window(this.#screen).catch((error) => (error.isUnread ? this.#untold(error) : Promise.reject(error)));
     return this.#shown;
+  }
+
+  async #untold({ message }) {
+    const { picture } = await this.#phone.shot(this.#screen.width).catch(() => ({}));
+    const said = `${this.#phone.system} shows a window over the app and ${message}${picture ? '. The picture shows it' : ''}.${overload()}`;
+    throw Object.assign(new Error(said), { step: true, isUnread: true, window: { picture } });
   }
 
   async take(step) {

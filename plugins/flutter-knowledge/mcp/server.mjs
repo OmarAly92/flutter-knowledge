@@ -19,8 +19,10 @@ import { errorLines, markTold } from './live-app.mjs';
 import { OpenProject } from './open-project.mjs';
 import { packageList, packageSource } from './packages.mjs';
 import { PhoneScreen } from './phone-screen.mjs';
+import { lighter } from './pictures.mjs';
 import { eachLine, hasWorktrees, pathInside, projectRoot, readRecord, recordServer, writeRecord } from './project.mjs';
 import { Refusal } from './refusal.mjs';
+import { PERSON } from './step-text.mjs';
 import { isNear } from './vm-line.mjs';
 
 const PLUGIN = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -33,7 +35,6 @@ const MAX_SCREEN = 8000;
 const NO_APP = 'No debug build of this project is running, so there is nothing to look at or reload. `drive_app` starts one.';
 const CONSOLE_ONLY = ' An uncaught error in async code shows only in the console of `flutter run`.';
 const OPENING = /^(?:run|fresh)(?:\s+|$)/i;
-const PERSON = /^as\s+([\p{L}\p{N}][\p{L}\p{N} _-]{0,23}?)\s*:\s*(.*)$/isu;
 const APPEARS_WITHIN = 3000;
 const APPEARS_PACE = 80;
 const COMES_WITHIN = 4000;
@@ -383,7 +384,8 @@ async function screenPicture(live, app, { natives = [], width } = {}, window) {
 function byPerson(steps) {
   const groups = [];
   for (const step of steps) {
-    const [, person = groups.at(-1)?.person, rest = step] = PERSON.exec(step.trim()) ?? [];
+    const [who, person = groups.at(-1)?.person] = PERSON.exec(step.trim()) ?? [];
+    const rest = who ? step.trim().slice(who.length) : step;
     if (groups.at(-1)?.person !== person || groups.length === 0) groups.push({ person, steps: [] });
     if (rest) groups.at(-1).steps.push(rest);
   }
@@ -705,7 +707,7 @@ async function callTool({ name, arguments: args, _meta: meta }, id) {
     if (tool.ofApp && projects.size > 1 && !input.project) answer.unshift(aboutLine(project));
     const said = answer.filter((part) => typeof part === 'string').join('\n');
     const checked = await source.report(tool.loads, said);
-    const content = contentOf(checked ? [...answer, checked] : answer);
+    const content = await Promise.all(contentOf(checked ? [...answer, checked] : answer).map(lighter));
     const [stopped] = STOPPED.exec(said) ?? [];
     const call = !tool.aside && note(content, stopped && 'refused');
     if (stopped) journal.refused(name, stopped, call);

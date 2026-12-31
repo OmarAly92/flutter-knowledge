@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isLocked } from './android-phone.mjs';
-import { afterBuild, bundleInputs, changedByBuild, codeOf, dateAnew, differences, dropBuild, filesOfBuild, findBuild, isStored, leftOut, named, nativeInputs, needsBothArchitectures, onlyForThisMac, preparedInputs, resolvePackages, stampsOf, storeBuild, useBuild } from './app-build.mjs';
-import { TEST_DEVICE, allowAhead, isMeant, isOpenedHere, leaveDevice, noteInstalled, onDevice, openDevice, pickDevice, removeApp, runsHere } from './devices.mjs';
+import { afterBuild, bundleInputs, changedByBuild, codeOf, compiledSince, dateAnew, differences, dropBuild, filesOfBuild, findBuild, isStored, leftOut, named, nativeInputs, needsBothArchitectures, onlyForThisMac, preparedInputs, resolvePackages, stampsOf, storeBuild, useBuild } from './app-build.mjs';
+import { TEST_DEVICE, allowAhead, installMark, isMeant, isOpenedHere, leaveDevice, noteInstalled, onDevice, openDevice, pickDevice, removeApp, renewInstalled, runsHere } from './devices.mjs';
 import { LAUNCHES, changedAfter, claim, datedApps, eachLine, flutterCall, packageName, packagesOf, readRecord, release, writeRecord } from './project.mjs';
 import { Refusal } from './refusal.mjs';
 import { endWithAll, overload } from './shell.mjs';
@@ -439,15 +439,30 @@ export class AppLaunch {
 
   async #openLast(now, build) {
     this.#begin(now, { doing: 'opening the last build', build });
+    const start = now.begun;
+    let installed = start;
     await this.#launch(now, ['--use-application-binary', build.app]);
     if (!build.isCurrent) {
-      dateAnew(this.#root, [...build.changed, ...changedAfter(this.#root, now.begun)]);
+      const meanwhile = changedAfter(this.#root, start);
+      dateAnew(this.#root, [...build.changed, ...meanwhile]);
       now.begun = Date.now();
+      if (meanwhile.length === 0) installed = now.begun;
       const { code } = await this.#ask(now, 'app.restart', { fullRestart: true });
       if (code !== 0) throw new Error(`The current code could not be loaded on ${now.device.name}:${this.#lines(now.console, SHOWN_LINES)}`);
     }
     useBuild(build);
-    this.#markUp(now, build.isCurrent ? Date.now() : now.begun);
+    this.#markUp(now, build.isCurrent ? Date.now() : now.begun, build.isCurrent ? installed : null);
+    if (!build.isCurrent) this.#storing = this.#renew(now, build, start).then((renewed) => this.#noteCode(now, renewed ? installed : 0, renewed), () => {});
+  }
+
+  async #renew({ device, args }, { id: name, changed }, start) {
+    const isAnother = [...HELD.values()].some((other) => other !== this && other.#startedBeside(this.#root, args, start));
+    const code = isAnother ? undefined : compiledSince(this.#root, start);
+    return Boolean(code) && renewInstalled(this.#root, device, { code, assets: changed, name }).catch(() => false);
+  }
+
+  #startedBeside(root, args, start) {
+    return this.#now !== null && this.#root === root && `${this.#now.args}` !== `${args}` && !(this.#now.upAt < start);
   }
 
   #ask(now, method, params) {
@@ -466,13 +481,20 @@ export class AppLaunch {
     await Promise.race([now.gone, sleep(STOP_WAIT, undefined, { ref: false })]);
   }
 
-  #markUp(now, up = Date.now()) {
+  #markUp(now, up = Date.now(), code = now.begun) {
     this.#kept.delete(now.device.id);
-    Object.assign(now, { up: true, after: afterBuild(this.#root, now, nativeInputs(this.#root, now.device.platform)) });
-    noteInstalled(this.#root, now.device).catch(() => {});
+    Object.assign(now, { up: true, upAt: Date.now(), after: afterBuild(this.#root, now, nativeInputs(this.#root, now.device.platform)) });
     writeRecord(this.#root, { uri: now.uri, args: now.args, begun: now.begun, up }, this.#record);
+    noteInstalled(this.#root, now.device).catch(() => {});
+    if (code !== null) this.#noteCode(now, code);
     const { by, ...record } = readRecord(this.#root);
     writeRecord(this.#root, { ...record, at: Math.max(record.at ?? 0, now.begun), by: datedApps(by, now.uri, now.begun) });
+  }
+
+  #noteCode(now, code, renewed = false) {
+    const { id, name, platform, dataPath, emulator } = now.device;
+    const note = (mark) => mark && this.#now === now && writeRecord(this.#root, { ...readRecord(this.#root, this.#record), installed: { id, name, platform, dataPath, emulator, code, mark, renewed } }, this.#record);
+    installMark(this.#root, now.device).then(note).catch(() => {});
   }
 
   async #launch(now, more, settings) {

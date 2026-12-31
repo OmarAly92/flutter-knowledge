@@ -19,7 +19,7 @@ import { dart } from './live-app.mjs';
 import { OpenWindow } from './open-window.mjs';
 import { launchOf } from './project.mjs';
 import { NUMBER, choose, chooseField, chooseTitled, holds, isHandle, isSlider, isWheel, plain, pointOf, severalNote, wordsOf } from './step-target.mjs';
-import { BACK_STEP, ENTER_STEP, HOLD_STEP, NEXT_STEP, SCROLL_STEP, SCROLL_TO_STEP, STATES, SUBMIT_STEP, TAP_STEP } from './step-text.mjs';
+import { BACK_STEP, ENTER_ALONE, ENTER_STEP, HOLD_STEP, NEXT_STEP, SCROLL_STEP, SCROLL_TO_STEP, STATES, SUBMIT_STEP, TAP_STEP, unquoted } from './step-text.mjs';
 
 const TARGET_WAIT = 5000;
 const COMES_WITHIN = 1500;
@@ -333,7 +333,10 @@ const NATIVE = {
 const IN_A_LIST = {
   source: `(int id, String text) {
   ${FIND}
-  return index >= 0 && Scrollable.maybeOf(elements[index]) == null ? 'alone' : '';
+  bool goesOn(ScrollPosition position) => position.hasContentDimensions && position.maxScrollExtent > position.minScrollExtent && !'\${position.runtimeType}'.contains('Page');
+  var area = index < 0 ? null : Scrollable.maybeOf(elements[index]);
+  while (area != null && !goesOn(area.position)) area = Scrollable.maybeOf(area.context);
+  return index >= 0 && area == null ? 'alone' : '';
 }`,
 };
 
@@ -633,6 +636,7 @@ export class AppSteps {
     [TAP_STEP, ([step, twice, name]) => this.#touch(this.#nameIn(name), step, twice ? 'twice' : 'tap')],
     [HOLD_STEP, ([step, name, seconds]) => this.#touch(this.#nameIn(name), step, 'hold', seconds && seconds * 1000)],
     [ENTER_STEP, ([, field, text = '']) => this.#enter(field, text)],
+    [ENTER_ALONE, ([, text]) => this.#enterAlone(text)],
     [SCROLL_TO_STEP, ([, target]) => this.#scrollTo(target)],
     [SCROLL_STEP, ([, way]) => this.#scroll(way.toLowerCase())],
     [/^swipe\s+(up|down|left|right)(?:\s+(.+))?$/is, ([, side, start], screen, grips) => this.#swipe(side.toLowerCase(), start && this.#nameIn(start), screen, grips)],
@@ -665,7 +669,7 @@ export class AppSteps {
     this.#follow();
     this.#photos = new AppPhotos(live, app, root);
     this.#face = new AppFace(live, app);
-    this.#messages = new AppMessages(live, app);
+    this.#messages = new AppMessages(live, app, this.notes);
     this.#cubits = new AppCubits(live, app);
     this.#routes = new AppRoutes(live, app, root);
     this.#scanner = new AppScanner(live, app, this.#messages);
@@ -722,9 +726,9 @@ export class AppSteps {
       yield { screen: this.#screen, window, problem: `${await this.#front.about(window)}${none}` };
       return;
     }
-    if (steps.length === 0) yield this.#window ? await this.#windowPart() : { screen: this.#screen };
     for (const calls of this.#held) if (steps.some((step) => calls.step.test(step))) await calls.start(steps);
     try {
+      if (steps.length === 0) yield this.#window ? await this.#windowPart() : { screen: this.#screen };
       const parts = inParts(steps).filter(({ length }) => length > 0);
       for (const [index, part] of parts.entries()) {
         if (isAlone(part[0])) {
@@ -757,12 +761,13 @@ export class AppSteps {
       }
       this.notes.push(...this.#held.flatMap(({ unused }) => unused.map((step) => `\`${brief(step)}\` answered nothing: the app did not ask for it after that.`)));
     } catch (error) {
-      if (!error.step) throw Object.assign(error, { during: `step ${this.#count}, \`${brief(steps[this.#count - 1])}\`` });
+      if (!error.step) throw Object.assign(error, this.#count > 0 && { during: `step ${this.#count}, \`${brief(steps[this.#count - 1])}\`` });
       const rest = steps.length - this.#count;
       const unsent = this.#unsent ? ` \`states\` never sends a change, so the app is still on that screen. To go on from there, take \`${this.#unsent}\` itself first.` : '';
       const skipped = rest > 0 ? ` The ${rest === 1 ? 'step' : `${rest} steps`} after it did not run.` : '';
       if (error.window) {
-        yield { screen: this.#screen, window: error.window, problem: `After step ${this.#count}, \`${brief(steps[this.#count - 1])}\`: ${error.message}${skipped}` };
+        const place = this.#count > 0 ? `${error.isUnread ? 'Step' : 'After step'} ${this.#count}, \`${brief(steps[this.#count - 1])}\`: ` : '';
+        yield { screen: this.#screen, ...(error.window.picture && { window: error.window }), problem: `${place}${error.message}${error.isUnread ? ` Send ${place ? 'the steps from here on' : 'the call'} again.` : ''}${skipped}` };
         return;
       }
       const problem = `Step ${this.#count}, \`${brief(steps[this.#count - 1])}\`: ${error.message}${unsent}${skipped}`;
@@ -1099,7 +1104,7 @@ export class AppSteps {
     }
     for (let done = 0; done < count; done += 1) {
       await this.#takeOnce(tap, grips).catch((error) => {
-        const made = done + (error.window ? 1 : 0);
+        const made = done + (error.window && !error.isUnread ? 1 : 0);
         if (error.step && made > 0) this.notes.push(`\`${step}\` got to ${made} of its ${count} taps.`);
         throw error;
       });
@@ -1512,6 +1517,22 @@ export class AppSteps {
     throw this.#problem('the field went away each time before the text got there.');
   }
 
+  async #enterAlone(given) {
+    const text = unquoted(given);
+    const { items } = await this.#await(({ items: all }) => all.some(({ order }) => order !== undefined));
+    const fields = items.filter(({ order }) => order !== undefined);
+    const isNamed = fields.some(({ text: hint, title }) => [hint, title].some((name) => name && wordsOf(text).includes(wordsOf(name))));
+    if (fields.length !== 1 || isNamed || NEXT_STEP.test(text)) throw this.#problem(`write it as \`enter <field>: <text>\`.${this.#fieldsAmong(items)}`);
+    this.notes.push(`\`enter\` without a field used the field ${fieldName(fields[0], items)}, the only one on the screen.`);
+    await this.#enter('#1', text);
+  }
+
+  #fieldsAmong(items) {
+    const fields = items.filter(({ order }) => order !== undefined);
+    const names = fields.slice(0, MAX_FIELDS).map((field) => fieldName(field, items)).join(', ');
+    return names && ` ${fields.length === 1 ? 'The field there is' : 'The fields there are'} ${names}${fields.length > MAX_FIELDS ? '…' : ''}.`;
+  }
+
   async #field(wanted) {
     const pick = ({ items }) => {
       const chosen = chooseField(items, wanted);
@@ -1524,8 +1545,7 @@ export class AppSteps {
     if (!chosen) {
       const isUnder = choose(items.filter(({ kind, under }) => kind === 'field' && under), wanted).item;
       const why = isUnder ? 'a sheet, dialog or menu is open over that field' : `no field on the screen has that name${further ? ', and scrolling did not bring it up' : ''}`;
-      const names = fields.slice(0, MAX_FIELDS).map((field) => fieldName(field, items)).join(', ');
-      throw this.#problem(`${why}.${names && ` ${fields.length === 1 ? 'The field there is' : 'The fields there are'} ${names}${fields.length > MAX_FIELDS ? '…' : ''}.`}`);
+      throw this.#problem(`${why}.${this.#fieldsAmong(items)}`);
     }
     const { marks } = chosen.field;
     if (marks.includes('read-only')) throw this.#problem('this field is read-only. Tap it instead.');

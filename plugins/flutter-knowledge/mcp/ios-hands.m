@@ -73,6 +73,7 @@ static TouchBuilder buildTouch;
 static KeyBuilder buildKey;
 static NSMutableOrderedSet *known;
 static NSUInteger forgotten;
+static BOOL misfits;
 
 static NSAccessibilityElement *elementOf(id translation) {
   if (!translation) return nil;
@@ -216,6 +217,7 @@ static BOOL sendTouch(CGPoint share, uint64_t kind) {
   memcpy(&down, (char *)message + DownAt, sizeof(double));
   if (fabs(across - share.x) > 0.0001 || fabs(down - share.y) > 0.0001) {
     free(message);
+    misfits = YES;
     return NO;
   }
   dispatch_semaphore_t sent = dispatch_semaphore_create(0);
@@ -231,8 +233,12 @@ static BOOL sendTouch(CGPoint share, uint64_t kind) {
   return isSent;
 }
 
+static BOOL canTouch(void) {
+  return fingers && buildTouch && !misfits;
+}
+
 static BOOL touch(NSArray *shares) {
-  if (!fingers || !buildTouch) return NO;
+  if (!canTouch()) return NO;
   BOOL isSent = YES;
   for (NSUInteger index = 0; index < shares.count && isSent; index++) {
     NSArray *share = shares[index];
@@ -263,7 +269,10 @@ static NSDictionary *answer(NSDictionary *asked) {
   if ([what isEqual:@"front"]) return front([asked[@"app"] intValue]);
   if ([what isEqual:@"trees"]) return trees(asked[@"pids"]);
   if ([what isEqual:@"at"]) return at(asked[@"points"]);
-  if ([what isEqual:@"touch"]) return @{@"done": @(touch(asked[@"shares"]))};
+  if ([what isEqual:@"touch"]) {
+    BOOL isDone = touch(asked[@"shares"]);
+    return @{@"done": @(isDone), @"touches": @(canTouch())};
+  }
   if ([what isEqual:@"key"]) return @{@"done": @(pressKey([asked[@"usage"] unsignedIntValue]))};
   NSAccessibilityElement *element = elementFor(asked[@"key"]);
   if ([what isEqual:@"press"]) return @{@"done": @([element accessibilityPerformPress])};
@@ -317,7 +326,7 @@ int main(int count, const char *values[]) {
     if (count < 3 || !start(@(values[1]), @(values[2]))) return 1;
     CGSize screen = [[bridge.device deviceType] mainScreenSize];
     float scale = [[bridge.device deviceType] mainScreenScale];
-    say(@{@"ready": @YES, @"touches": @(fingers && buildTouch), @"screen": @[@(screen.width / scale), @(screen.height / scale)]});
+    say(@{@"ready": @YES, @"screen": @[@(screen.width / scale), @(screen.height / scale)]});
     char *line = NULL;
     size_t size = 0;
     while (getline(&line, &size, stdin) > 0) {

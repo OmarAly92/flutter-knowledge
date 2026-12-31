@@ -13,6 +13,8 @@ except ImportError:
 
 KINDS = {'.png', '.jpg', '.jpeg', '.webp'}
 LARGEST = 1900
+WIDTHS = ((3, 585), (8, 415))
+LEAST_WIDE = 300
 GAP = 16
 TITLE = 26
 GROUND, INK, MARK, LINE = (236, 236, 239), (24, 24, 27), (255, 45, 85), (190, 190, 196)
@@ -213,8 +215,8 @@ def main():
     if not rows:
         print('No picture has changed.' if args.changed or args.before else 'There is no picture to show.')
         return 0
-    parts = max(len(row.parts) for row in rows)
-    width = args.width or (420 if len(rows) * parts <= 4 else 300 if len(rows) * parts <= 12 else 220)
+    count = len(rows) * max(len(row.parts) for row in rows)
+    width = args.width or next((wide for most, wide in WIDTHS if count <= most), LEAST_WIDE)
     face = font(15)
     pages = sheets([drawn(row, width, crop, args.scale, face) for row in rows])
     args.out.parent.mkdir(parents=True, exist_ok=True)

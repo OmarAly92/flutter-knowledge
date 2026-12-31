@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { gunzipSync } from 'node:zlib';
 import { windowOf } from './android-window.mjs';
+import { pictureWidth } from './pictures.mjs';
 import { pngOf } from './png.mjs';
 import { WINDOWS, readText } from './project.mjs';
 import { Refusal } from './refusal.mjs';
@@ -26,8 +27,13 @@ const LAST_PLACES = "dumpsys location | grep 'last location=Location'; cat /proc
 const LAST_PLACE = /Location\[\w+ (-?[\d.]+),(-?[\d.]+) .*? et=\+(\S+)/g;
 const CLOSES_IN = 0.3;
 const DOWNLOADS = '/sdcard/Download';
+const PUTS_WITHIN = 15000;
 const KEPT_FOR = 5000;
 const PACE = 200;
+const READ_WITHIN = 45000;
+const FILLS_WITHIN = 3000;
+const LEAST_TRY = 5000;
+const IS_GONE = /device\b.*\b(?:not found|offline)|no devices/i;
 const UNITS = { d: 86400000, h: 3600000, m: 60000, s: 1000, ms: 1 };
 const PLACES = ['FINE', 'COARSE'].map((kind) => `android.permission.ACCESS_${kind}_LOCATION`);
 
@@ -53,11 +59,11 @@ export function isOneOf(names, name) {
   return names.some((own) => name === own || name.startsWith(`${own}.`));
 }
 
-export async function installedOn(root, id) {
+export async function installedOn(root, id, time = 'firstInstallTime') {
   const adb = adbOf(root);
   const listed = await done(adb, ['-s', id, 'shell', 'pm list packages -3']);
   const ours = [...listed.matchAll(/^package:(\S+)/gm)].map(([, name]) => name).filter((name) => androidNames(root).some((own) => name.startsWith(own)));
-  const times = await Promise.all(ours.map((name) => done(adb, ['-s', id, 'shell', `dumpsys package ${name} | grep -m1 firstInstallTime`])));
+  const times = await Promise.all(ours.map((name) => done(adb, ['-s', id, 'shell', `dumpsys package ${name} | grep -m1 ${time}`])));
   return times.map((line) => line.trim()).join(' ');
 }
 
@@ -86,6 +92,13 @@ export async function closeTasks(root, id) {
   const tasks = [...(await shell(TASKS)).matchAll(/\* Task\{\w+ #(\d+) .*? [AI]=(?:\d+:)?([\w.]+)/g)];
   const ours = tasks.filter(([, , name]) => isOneOf(androidNames(root), name)).map(([, task]) => task);
   if (ours.length > 0) await shell([...new Set(ours)].map((task) => `am stack remove ${task}`).join('; '));
+}
+
+export async function putCode(root, id, name, code) {
+  const [adb, there, own] = [adbOf(root), `/data/local/tmp/${name}.dill`, 'app_flutter/flutter_assets/kernel_blob.bin'];
+  await done(adb, ['-s', id, 'push', code, there], { timeout: PUTS_WITHIN });
+  const told = await done(adb, ['-s', id, 'shell', `run-as ${name} sh -c 'cp ${there} ${own}.new && mv ${own}.new ${own} && echo renewed'; rm -f ${there}`]);
+  return told.includes('renewed');
 }
 
 export function clearApp(root, device, name) {
@@ -195,16 +208,21 @@ export class AndroidPhone {
     const [, id, name] = /mCurrentFocus=Window\{(\w+) \S+ ([^}\n]+)/.exec(await this.#shell('dumpsys window | grep mCurrentFocus')) ?? [];
     if (!id) return null;
     if (!name.startsWith(NO_ANSWER)) return name.startsWith(`${this.#name}/`) ? '' : id;
-    const { items, scale } = await this.window();
+    const { items, scale } = await this.window({ within: 0 }).catch(() => ({ items: [] }));
     const wait = items.find(({ role }) => role === 'wait');
     if (wait) await this.tap(wait, scale);
     this.waited ||= Boolean(wait);
     return null;
   }
 
-  async window({ width } = {}) {
-    const xml = await done(this.#adb, ['-s', this.id, 'exec-out', 'uiautomator', 'dump', '/dev/tty']);
-    return windowOf(xml, width);
+  async window({ width, within = READ_WITHIN } = {}) {
+    for (const start = Date.now(); ; await sleep(PACE)) {
+      const left = within - (Date.now() - start);
+      if (left < 0) throw Object.assign(new Error(`did not say within ${READ_WITHIN / 1000} seconds what is in it`), { isUnread: true });
+      const told = await done(this.#adb, ['-s', this.id, 'exec-out', 'uiautomator', 'dump', '/dev/tty'], { timeout: Math.max(left, LEAST_TRY) }).catch((error) => (IS_GONE.test(error.message) ? Promise.reject(error) : ''));
+      const window = told.includes('<hierarchy') && windowOf(told, width);
+      if (window && (window.items.length > 0 || Date.now() - start > FILLS_WITHIN)) return window;
+    }
   }
 
   async tap({ x, y }, scale) {
@@ -243,7 +261,7 @@ export class AndroidPhone {
 
   async shot(width, columns = width) {
     const data = gunzipSync(await done(this.#adb, ['-s', this.id, 'exec-out', 'screencap | gzip -1'], { encoding: 'buffer' }));
-    return { picture: { type: 'image', data: pngOf(scaled(data, Math.round(width))).toString('base64'), mimeType: 'image/png' }, pixels: scaled(data, columns) };
+    return { picture: { type: 'image', data: pngOf(scaled(data, pictureWidth(width))).toString('base64'), mimeType: 'image/png' }, pixels: scaled(data, columns) };
   }
 
   #shell(command) {

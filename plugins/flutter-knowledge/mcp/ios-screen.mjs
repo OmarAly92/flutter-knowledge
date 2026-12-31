@@ -1,8 +1,9 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { IosHands } from './ios-hands.mjs';
 import { besides, closerOf, gapsOf, gridOf, insidesOf, isAlert, isLeaf, isLoading, isOutside, isPage, isPageBar, isPhones, isPressed, isUncovered, kindOf, opensChosen, placed, regionOf, toScreen, towardsFiles, windowOf } from './ios-window.mjs';
-import { QUESTION } from './open-window.mjs';
+import { OWN, QUESTION } from './open-window.mjs';
 import { Refusal } from './refusal.mjs';
+import { overload } from './shell.mjs';
 
 const [COLUMNS, ROWS] = [3, 8];
 const PACE = 60;
@@ -39,6 +40,7 @@ export class IosScreen {
   #field;
   #top = 0;
   #isElsewhere = false;
+  #canTouch = true;
   #others = [];
   #texts = [];
 
@@ -194,7 +196,7 @@ export class IosScreen {
   keepOwn() {
     const all = [...new Set(this.#others.map(({ label }) => label))];
     const own = all.filter((label) => !this.#texts.includes(plain(label)));
-    return this.#keep({ id: `own ${all[0]}`, labels: own.length > 0 ? own : all });
+    return this.#keep({ id: `${OWN}${all[0]}`, labels: own.length > 0 ? own : all });
   }
 
   async liesOver(items, places) {
@@ -352,7 +354,8 @@ export class IosScreen {
 
   async #send(points) {
     const { screen: [wide, high] } = await this.#facts();
-    const { done } = await this.#ask('touch', { shares: points.map(([x, y, pause]) => [x / wide, y / high, pause]) });
+    const { done, touches } = await this.#ask('touch', { shares: points.map(([x, y, pause]) => [x / wide, y / high, pause]) });
+    this.#canTouch = touches !== false;
     return Boolean(done);
   }
 
@@ -387,6 +390,7 @@ export class IosScreen {
   }
 
   #cannot(step) {
-    throw new Refusal(`\`${step}\` needs touches, which this version of Xcode does not let the tool send. \`tap\` works without them.`);
+    if (!this.#canTouch) throw new Refusal(`\`${step}\` needs touches, which this version of Xcode does not let the tool send. \`tap\` works without them.`);
+    throw new Refusal(`the touch did not reach the phone, as on a busy computer. Send the step again.${overload()}`);
   }
 }

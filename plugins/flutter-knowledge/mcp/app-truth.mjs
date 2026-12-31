@@ -1,7 +1,7 @@
 import { bodyOf, address, isChange, onlyCounts, typeOf, urlOf } from './app-requests.mjs';
 import { screenLines } from './app-screen.mjs';
 import { isSecret } from './secrets.mjs';
-import { typedIn } from './step-text.mjs';
+import { typedBy, typedIn } from './step-text.mjs';
 
 const MOST_READ = 12;
 const MOST_ASKED = 3;
@@ -123,7 +123,7 @@ function strayed(typed, leaves, field) {
 }
 
 function typedAndSent(steps, changes) {
-  const typed = steps.flatMap((step) => typedIn(step).map(([, before, text]) => ({ field: before.replace(/^\s*(?:enter|type)\s+|\s*:\s*$/gi, ''), text: text.trim() })));
+  const typed = steps.flatMap((step) => typedIn(step).map((one) => ({ field: one[1].replace(/^\s*(?:enter|type)\s+|\s*:\s*$/gi, ''), text: typedBy(one) })));
   const found = new Set();
   for (const change of changes) {
     const all = sentLeaves(change).filter(([, value]) => value !== null);
@@ -131,7 +131,7 @@ function typedAndSent(steps, changes) {
     const leaves = all.filter(([key, value]) => !isSecret(key) && !typed.some(({ text }) => text === `${value}`.trim()));
     for (const { field, text } of typed.filter(({ text }) => !wasSent(text))) {
       const [key, value, but] = strayed(text, leaves, field) ?? [];
-      if (key !== undefined && !isSecret(field)) found.add(`Typed ${quoted(text)} into "${field}", and ${change.method} ${address(change.uri)} sent \`${key}: ${typeof value === 'string' ? quoted(value) : value}\`${but}.`);
+      if (key !== undefined && !isSecret(field)) found.add(`Typed ${quoted(text)} into ${field ? `"${field}"` : 'the only field'}, and ${change.method} ${address(change.uri)} sent \`${key}: ${typeof value === 'string' ? quoted(value) : value}\`${but}.`);
     }
   }
   return [...found].slice(0, MOST_NOTES);

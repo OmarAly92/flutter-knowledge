@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { elsewhere, projectFolder, readRecord, writeRecord } from '../mcp/project.mjs';
+import { elsewhere, projectFolder, readRecord, sessionProject, writeRecord } from '../mcp/project.mjs';
 
 const GENERATED = ['.g.dart', '.freezed.dart', '.mocks.dart', '.gr.dart', '.gen.dart'];
 const GENERATOR = /\b(?:dart|pub)['", ]+run\b|\b(?:build_runner|gen-l10n|fluttergen|slang|make|melos|just|task|git)\b|\.sh\b/;
@@ -16,6 +16,7 @@ const SHEET = join(PLUGIN, 'skills/visual-verification/scripts/sheet.py');
 const MOVE = join(PLUGIN, 'mcp/move.mjs');
 const MOVED = /\b(?:git\s+)?mv\s[^\n;|&]*\blib\/[^\n;|&]*/;
 const REWRITES = /\bsed\s+-\S*i|\.(?:replace|write_text|sub)\(|perl\s+-\S*i/;
+const BY_HAND = /\bsimctl\s+(?:terminate|launch)\b|\bam\s+(?:force-stop|start)\b|\bmonkey\s+-p\b|\bpm\s+clear\b/;
 const PATCH_TARGET = /^[ \t]*\*\*\* (?:Add File|Update File|Move to): (.+?)\s*$/gm;
 
 function readInput() {
@@ -141,16 +142,25 @@ function movedByHand(cwd, { session_id: session, agent_id: agent = '', tool_inpu
   return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext } };
 }
 
-function main() {
+async function openedByHand(cwd, { session_id: session, agent_id: agent = '', tool_input: { command = '' } = {} }) {
+  const root = session && BY_HAND.test(command) && (sessionProject(session) ?? projectFolder(cwd));
+  if (!root) return null;
+  const { olderCode } = await import('../mcp/by-hand.mjs');
+  const older = await olderCode(root, command);
+  const key = `${session}\n${agent}`;
+  if (!older || readRecord(key, 'by hand').code === older.code) return null;
+  writeRecord(key, { code: older.code }, 'by hand');
+  return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: older.text } };
+}
+
+async function main() {
   if (process.env.FLUTTER_KNOWLEDGE_GENERATED_GUARD === '0') return;
   const input = readInput();
   const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
-  const answer = input.hook_event_name === 'PostToolUse' ? (afterCommand(cwd, input) ?? inAnotherCheckout(cwd, input.session_id) ?? picturesByHand(cwd, input) ?? movedByHand(cwd, input)) : beforeEdit(cwd, input);
+  const answer = input.hook_event_name === 'PostToolUse' ? (afterCommand(cwd, input) ?? inAnotherCheckout(cwd, input.session_id) ?? picturesByHand(cwd, input) ?? movedByHand(cwd, input) ?? (await openedByHand(cwd, input))) : beforeEdit(cwd, input);
   if (answer) process.stdout.write(JSON.stringify(answer));
 }
 
-try {
-  main();
-} catch {
+main().catch(() => {
   process.exitCode = 0;
-}
+});

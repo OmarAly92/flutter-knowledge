@@ -531,6 +531,11 @@ class SheetTests(unittest.TestCase):
             self.assertEqual(sheet.convert('RGB').getpixel((40, 60)), (255, 0, 0))
             self.assertLess(sheet.height, 400)
 
+    def test_a_few_pictures_are_large_enough_to_read_their_small_texts(self):
+        self.sheet('test/goldens')
+        with Image.open(self.root / 'build/sheet.png') as sheet:
+            self.assertEqual(sheet.width, 3 * (585 + 16) + 16)
+
     def test_many_pictures_come_on_several_sheets_that_can_be_read_at_once(self):
         for index in range(40):
             Image.new('RGB', (780, 1688), '#ffffff').save(self.goldens / f'more_{index}.png')

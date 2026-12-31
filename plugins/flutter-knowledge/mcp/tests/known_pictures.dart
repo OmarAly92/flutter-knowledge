@@ -115,6 +115,7 @@ abstract final class KnownPictures {
     return mark;
   }
 
+  static const _sharp = 1.5;
   static double get _ratio => WidgetsBinding.instance.platformDispatcher.views.first.devicePixelRatio;
 
   static double _half(double value) => (value * 2).roundToDouble() / 2;
@@ -292,7 +293,9 @@ abstract final class KnownPictures {
     final (scale, gap) = (1 / _ratio, 12.0);
     final size = Size((old.width + image.width) * scale + gap, math.max(old.height, image.height) * scale);
     final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder)..drawRect(Offset.zero & size, Paint()..color = const Color(0xff808080));
+    final canvas = Canvas(recorder)
+      ..scale(_sharp)
+      ..drawRect(Offset.zero & size, Paint()..color = const Color(0xff808080));
     for (final (index, one) in [old, image].indexed) {
       final left = index * (old.width * scale + gap);
       canvas.drawImageRect(one, Offset.zero & Size(one.width.toDouble(), one.height.toDouble()), Rect.fromLTWH(left, 0, one.width * scale, one.height * scale), Paint()..filterQuality = FilterQuality.medium);
@@ -300,7 +303,7 @@ abstract final class KnownPictures {
         canvas.drawRect(place.shift(Offset(left, 0)).inflate(2), Paint()..style = PaintingStyle.stroke..strokeWidth = 2..color = const Color(0xffff2d55));
       }
     }
-    final drawn = await recorder.endRecording().toImage(size.width.ceil(), size.height.ceil());
+    final drawn = await recorder.endRecording().toImage((size.width * _sharp).ceil(), (size.height * _sharp).ceil());
     final png = await drawn.toByteData(format: ui.ImageByteFormat.png);
     final path = '$target/${file.uri.pathSegments.last}';
     File(path)..parent.createSync(recursive: true)..writeAsBytesSync(png!.buffer.asUint8List());

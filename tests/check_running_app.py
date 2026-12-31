@@ -156,6 +156,8 @@ def drive(check, project):
     steps('swipes a row away', 'swipe left Trip 3', expect=('"Removed 3"',))
     steps('opens a sheet and closes it', 'tap Filter', expect=('On the screen now:\n- "Only mine"\n- icon "close", button\n- A sheet, dialog or menu is open over the rest.\n',), absent=('Hidden behind',))
     steps('goes back from a sheet', 'back', absent=('Only mine',))
+    steps('minds no number too many in a list that shows all it has', 'tap Filter', 'tap close #2', expect=('Only one thing matches `close`, so `close #2` used that.',), absent=('Only mine',))
+    steps('refuses it in a list that goes on', 'tap Trip 4 #2', expect=('Step 1, `tap Trip 4 #2`: only one thing matches `Trip 4`.',))
     steps('says that there is nothing to go back from', 'back', 'tap Dead', expect=('`back` did nothing: this is the first screen.',))
     steps('taps a place', 'tap 788,28', expect=('"Plain icon"',))
     steps('taps an icon by its name', 'back', 'tap star', expect=('"Plain icon"',))
@@ -315,7 +317,9 @@ def routes(steps):
     steps('says what the screen of a route asks for', 'open late-meal-screen', 'look', expect=("`late-meal-screen` seems to need a `String` as its argument. Write it behind the name in Dart: `open late-meal-screen 'abc'`.\n", '- error widget "type'))
     steps('names the routes close to one that is not there', 'back', 'open meal', expect=('the app has no route `meal`. Close to it: `meal-screen`, `late-meal-screen`.',))
     steps('goes back to the first screen instead of opening it twice', "open meal-screen MealChoice('Soup')", 'tap Meal: Soup', 'open home-screen', 'look', expect=('`home-screen` is the first screen and was open already, so this closed what lay over it. `reopen` opens it anew.\n', '- "Trips"\n'), absent=('Meal: Soup',))
-    steps('says what is wrong with an argument', 'open meal-screen MealChoices(1)', expect=("`MealChoices(1)` can't be made where the app makes its screens: Method not found: 'MealChoices'.",))
+    steps('says what is wrong with an argument', 'open meal-screen MealChoices(1)', expect=("`MealChoices(1)` can't be made: Method not found: 'MealChoices'.",))
+    steps('makes an argument out of others that the router does not import', "open meal-screen const MealChoice('Soup (hot)', portion: Portion(3, helping: Helping.large))", 'look', expect=('- "Meal: Soup (hot) for 3, large"\n',))
+    steps('names the part of it that is wrong', "open meal-screen MealChoice('Soup', portion: Portion(3, size: 2))", expect=("`Portion(3, size: 2)` can't be made: No named parameter with the name 'size'.",))
     steps('opens the app again in the language that somebody chose', 'back', 'open words-screen', 'tap Nobody is here', 'reopen', 'open words-screen', 'look', expect=('- "لا أحد هنا", button\n',))
     steps('changes it back', 'tap لا أحد هنا', 'reopen', 'open words-screen', 'look', 'back', expect=('- "Nobody is here", button\n', '- "Trips"\n'))
 
@@ -431,7 +435,7 @@ def fit(check, steps):
         'On a 320x568 phone with text at 1.3:\n- "A name that is too long for one line of a small phone", cut off\n- "Mona 4.9 · 3 orders"\n- "السبت 17 أكتوبر"\n- "Reservation", splits Reservation\n- "We go"\n- "Invite", button\n- Hidden behind something else: "Nobody is here"\n',
         'It now reports:\n- A RenderFlex overflowed by', 'With text at 2, also:\n- "', 'In `ar`:\n', '- "Mona 4.9 · 3 طلبات", 3 is drawn away from طلبات\n- "السبت 17 أكتوبر"\n- "Reservation", splits Reservation\n- "We go"\n- "لا أحد هنا"\n', 'In `ar` on a 320x568 phone with text at 2, also:\n- "', 'After `back`:\n- "Trips"\n'))
     sizes = [tuple(int.from_bytes(part[start:start + 4], 'big') for start in (16, 20)) for part in answer if isinstance(part, bytes)]
-    check.that('gives each its own picture', sizes == [(800, 600), (800, 600), (320, 568), (320, 568), (800, 600), (320, 568), (800, 600)], sizes)
+    check.that('gives each its own picture', sizes == [(800, 600), (800, 600), (480, 852), (480, 852), (800, 600), (480, 852), (800, 600)], sizes)
     steps('puts the size and the language back', 'tap Tight', expect=(normal,))
     prompt(check)
     match(steps)

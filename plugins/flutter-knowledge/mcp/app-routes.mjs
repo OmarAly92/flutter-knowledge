@@ -1,5 +1,5 @@
 import { existsSync, readdirSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { join, posix, sep } from 'node:path';
 import { dart } from './live-app.mjs';
 import { packageName, readText } from './project.mjs';
 import { Refusal } from './refusal.mjs';
@@ -17,6 +17,14 @@ const MISSING = /type 'Null' is not a subtype of type '([^']+)'/;
 const SAMPLES = { int: '7', num: '7', double: '7.5', bool: 'true', String: "'abc'" };
 const OWNER = /(?:Cubit|Bloc|Controller|Notifier)$/;
 const LOCATED = /\b(\w+)<\w*(?:Cubit|Bloc|Controller|Notifier)\w*>\(\)/;
+const RAW = String.raw`(?<!\w)r(?:'''.*?'''|""".*?"""|'[^']*'|"[^"]*")`;
+const PLAIN = String.raw`'''(?:\\.|[^\\])*?'''|"""(?:\\.|[^\\])*?"""|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"`;
+const STRING = new RegExp(`${RAW}|${PLAIN}`, 'gs');
+const NAMES = /(?<![\w.])[A-Z]\w*/g;
+const INNERMOST = /(?:\b([A-Z]\w*)(?:<[^()]*>)?(?:\.\w+)?)?\([^()]*\)/;
+const HOLDS = '\u0001';
+const HELD = /\u0001(\d+)\u0001/g;
+const PART_OF = /^part of\s+(['"])([^'"]+)\1/m;
 
 const PUSH = {
   from: 'package:flutter/src/widgets/navigator.dart',
@@ -42,6 +50,8 @@ const PUSH = {
   }
 }`,
 };
+
+const reasonOf = (message) => message.split('Error: ').at(-1);
 
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -91,10 +101,20 @@ export class AppRoutes {
     return locator ? `${locator}<${type}>()` : `${type}(…)`;
   }
 
-  #routers() {
+  #sources() {
     const lib = join(this.#root, 'lib');
     const files = existsSync(lib) ? readdirSync(lib, { recursive: true }).filter((file) => file.endsWith('.dart')) : [];
-    return files.map((file) => ({ file: file.split(sep).join('/'), source: readText(lib, file) })).filter(({ file, source }) => ROUTER.test(file) || MAKES_ROUTES.test(source));
+    return files.map((file) => ({ file: file.split(sep).join('/'), source: readText(lib, file) }));
+  }
+
+  #routers() {
+    return this.#sources().filter(({ file, source }) => ROUTER.test(file) || MAKES_ROUTES.test(source));
+  }
+
+  #librariesOf(files) {
+    const own = packageName(this.#root);
+    const uris = files.map(({ file, source }) => `package:${own}/${posix.join(posix.dirname(file), PART_OF.exec(source)?.[2] ?? posix.basename(file))}`);
+    return uris.map((uri) => this.#app.libraries.find((library) => library.uri === uri)?.id).filter(Boolean);
   }
 
   #nameOf(name, routers) {
@@ -115,17 +135,53 @@ export class AppRoutes {
   }
 
   async #made(argument, routers) {
-    const own = packageName(this.#root);
-    const places = [...routers].sort((one, other) => TAKES_ARGUMENTS.test(other.source) - TAKES_ARGUMENTS.test(one.source)).map(({ file }) => `package:${own}/${file}`);
-    const libraries = places.map((uri) => this.#app.libraries.find((library) => library.uri === uri)?.id).filter(Boolean);
-    let failed;
-    for (const library of [...libraries, this.#app.library]) {
+    const makers = this.#librariesOf([...routers].sort((one, other) => TAKES_ARGUMENTS.test(other.source) - TAKES_ARGUMENTS.test(one.source)));
+    return this.#run(argument, [...makers, this.#app.library]).catch((error) => this.#madeElsewhere(argument, makers, error));
+  }
+
+  async #madeElsewhere(argument, makers, { message }) {
+    const sources = this.#sources();
+    const declaring = (name) => this.#librariesOf(sources.filter(({ source }) => new RegExp(`\\b(?:class|enum|type)\\s+${name}\\b`).test(source)));
+    const names = [...argument.replace(STRING, '').matchAll(NAMES)].map(([name]) => name);
+    const others = [...new Set(names.flatMap(declaring))].filter((library) => !makers.includes(library));
+    const whole = others.length > 0 && (await this.#run(argument, others).catch(() => undefined));
+    if (whole) return whole;
+    if (others.length === 0 || argument.includes(HOLDS)) throw new Refusal(`\`${argument}\` can't be made: ${reasonOf(message)}`);
+    return this.#madeInParts(argument, makers, declaring);
+  }
+
+  async #madeInParts(argument, makers, declaring) {
+    const parts = [];
+    const hold = (text, id) => `${HOLDS}${parts.push({ text, id }) - 1}${HOLDS}`;
+    const written = (text, isMade) => text.replace(HELD, (_, at) => (isMade && parts[at].id ? `part${at}` : written(parts[at].text, isMade)));
+    const run = async (text, own = []) => {
+      const scope = Object.fromEntries(parts.flatMap(({ id }, at) => (id ? [[`part${at}`, id]] : [])));
       try {
-        return (await this.#live.run(this.#app, argument, { library })).id;
+        return await this.#run(written(text, true), [...own, ...makers, this.#app.library], scope);
+      } catch (error) {
+        throw new Refusal(`\`${written(text)}\` can't be made: ${reasonOf(error.message)}`);
+      }
+    };
+    let rest = argument.replace(STRING, (text) => hold(text)).replace(/\b(?:const|new)\s+/g, '');
+    for (let call; (call = INNERMOST.exec(rest)); ) {
+      const [text, name] = call;
+      const own = name ? declaring(name) : [];
+      const id = own.length > 0 ? await run(text, own) : undefined;
+      if (id && text === rest.trim()) return id;
+      rest = `${rest.slice(0, call.index)}${hold(text, id)}${rest.slice(call.index + text.length)}`;
+    }
+    return run(rest);
+  }
+
+  async #run(text, libraries, scope) {
+    let failed;
+    for (const library of libraries) {
+      try {
+        return (await this.#live.run(this.#app, text, { library, scope })).id;
       } catch (error) {
         failed ??= error;
       }
     }
-    throw new Refusal(`\`${argument}\` can't be made where the app makes its screens: ${failed.message.split('Error: ').at(-1)}`);
+    throw failed;
   }
 }

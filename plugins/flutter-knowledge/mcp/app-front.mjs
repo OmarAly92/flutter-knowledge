@@ -1,9 +1,10 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { brief } from './app-screen.mjs';
-import { OpenWindow, WINDOW_STEPS } from './open-window.mjs';
+import { OWN, OpenWindow, WINDOW_STEPS } from './open-window.mjs';
 import { PhoneScreen } from './phone-screen.mjs';
 import { overload } from './shell.mjs';
 
+const SURE_AFTER = 3;
 const PACE = 60;
 const ANSWER_WAIT = 3000;
 const CLOSE_WAIT = 2000;
@@ -51,6 +52,8 @@ function callName(call) {
   const name = path.split('/').findLast((part) => !VAGUE.test(part)) ?? path;
   return `\`${method ? `${name}#${method}` : name.split('.').slice(-2).join('.')}\``;
 }
+
+const textsOf = ({ items }) => JSON.stringify(items.map(({ text, value }) => [text, value])).replace(/\d+/g, '#');
 
 const callNames = (calls) => [...new Set(calls.map(callName))].join(', ');
 
@@ -211,6 +214,11 @@ export class AppFront {
     return `${system} shows a window over the app${calls && ` for ${calls}`}, which these steps can't reach. Answer it with the simulator's own control (device ${id}), then go on here without a pause: the call waits for the app.${this.#untold(asked).map((hint) => ` ${hint}`).join('')}`;
   }
 
+  #unseen(calls) {
+    const quiet = calls.some((call) => !/toast/i.test(call)) ? ', or this one comes without a banner' : '';
+    return `The app called ${callNames(calls)}, and nothing of it appeared over the app: its notifications may be off on this phone${quiet}.`;
+  }
+
   #untold(calls) {
     const hint = this.#stepFor(calls).trim();
     return hint && !this.#notes.includes(hint) ? [hint] : [];
@@ -285,17 +293,25 @@ export class AppFront {
 
   async #window({ passes = false, isStart = false } = {}) {
     let passing;
+    let looks = isStart && this.#app.known.window ? SURE_AFTER : 0;
     for (const start = Date.now(); ; await sleep(PACE)) {
       const { asks = [] } = this.screen;
       const isEarly = isStart || (asks.length > 0 && Date.now() - start < COVERS_WITHIN);
       const window = await this.#phoneScreen.window(this.screen, { isBrief: passes, isEarly, isStart });
+      if (window?.id?.startsWith(OWN) && looks < SURE_AFTER) {
+        const now = await this.#rest.look();
+        const isSame = textsOf(now) === textsOf(this.screen);
+        this.screen = { ...now, asks };
+        looks += 1;
+        if (!isSame) continue;
+      }
       if (window?.id) return this.#opened(await this.#live.phone(this.#app), window.id);
       if (window && ((!window.isSmall && !window.hasFocus) || isAway(this.screen))) return window;
       passing = window ? { ...window, isFree: true } : passing;
       const most = asks.some((call) => OPENS.test(call)) ? OPENS_WITHIN : asks.length > 0 ? WINDOW_WAIT : passes && !passing && window !== undefined ? SHOWS_WITHIN : 0;
       if (Date.now() - start >= most) {
         if (window && asks.length > 0 && !window.hasFocus) return window;
-        if (window === null && passes && !passing) this.#notes.push(`Nothing of ${callNames([...this.#rest.calls].filter((call) => PASSES.test(call)))} appeared on the phone, such as when notifications are not allowed.`);
+        if (window === null && passes && !passing) this.#notes.push(this.#unseen([...this.#rest.calls].filter((call) => PASSES.test(call))));
         if (asks.length > 0) this.#notes.push(`The app waits for the phone to answer ${callNames(asks)}.${window === undefined ? " When that opened a window of the phone, these steps can't reach it." : ''}${this.#stepFor(asks)}`);
         return passing;
       }

@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { typedIn } from './step-text.mjs';
+import { typedBy, typedIn } from './step-text.mjs';
 
 const SECRET = /pass(?:word|code|phrase|wd)|token|secret|api_?key|authorization|session|cookie|card_?number|iban|(?:^|_)(?:pass|pwd|otp|pin|cvv|cvc|jwt)(?:_|$)|^(?:access|refresh)$|(?:verif\w*|confirm\w*|reset|sms|log_?in|auth\w*|security|activation)_?code$/;
 const KEYS = [
@@ -37,7 +37,8 @@ const HOME = /(?<![\w.~}\])-])(?:\/Users|\/home|[A-Z]:\\Users)[/\\][^/\\\s"'`:]+
 const E_MAIL = /[\p{L}\p{N}_.+-]{1,64}@(?!\d(?:\.\d)?x[.~])[\p{L}\p{N}-]{1,64}(?:\.[\p{L}\p{N}-]{1,64}){0,6}\.\p{L}{2,}/gu;
 const NUMBERS =
   /\+\d[\d -]{7,}\d|\b0[1-9]\d{1,2}[ -]\d{3,4}[ -]\d{3,4}\b|\(0\d{1,4}\)[ -]?\d{3,4}[ -]?\d{3,4}\b|\b[A-Z]{2}\d{2}(?: ?[\dA-Z]{4}){3,7}(?: ?[\dA-Z]{1,3})?\b|\b\d{4}([ -])\d{4}\1\d{4}\1\d{1,7}\b|(?<!\d\.|[\da-f]{4}-)\b\d{9,}\b/g;
-const QUOTED_STEP = /(`(?:[^`]*?\s)?(?:enter|type)\s[^`:]+:\s*)([^`]+)`/gi;
+const QUOTED = /`([^`]+)(?=`)/g;
+const STEP = /^(?:as\s[^:]{1,30}:\s*)?(?:(?:double[ -]?)?(?:tap|click)|enter|type(?!\s+'[^']*'\s+is\b)|states|submit|scroll|swipe|drag|hold|back|reopen)\b/i;
 
 export function isSecret(key) {
   return SECRET.test(key.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase());
@@ -71,17 +72,17 @@ export function withoutSecrets(text, root) {
     .replace(/(--dart-define[= ][\w-]+=)\S+/g, '$1(hidden)')
     .replace(E_MAIL, '(e-mail)')
     .replace(NUMBERS, '(number)')
-    .replace(QUOTED_STEP, (_, field, typed) => `${field}(${typed.length} characters)\``);
+    .replace(QUOTED, (_, text) => `\`${withoutTyped(text, STEP.test(text))}`);
 }
 
-function withoutTyped(step, root) {
+function withoutTyped(step, isStep = true, kept = (text) => text) {
   let from = 0;
-  const parts = typedIn(step).map((found) => {
+  const parts = typedIn(step, isStep).map((found) => {
     const before = step.slice(from, found.index + found[1].length);
     from = found.index + found[0].length;
-    return `${withoutSecrets(before, root)}(${found[2].length} characters)`;
+    return `${kept(before)}(${found[2].length} characters)`;
   });
-  return `${parts.join('')}${withoutSecrets(step.slice(from), root)}`;
+  return `${parts.join('')}${kept(step.slice(from))}`;
 }
 
 export function inputWithoutSecrets(value, root, key = '') {
@@ -90,9 +91,9 @@ export function inputWithoutSecrets(value, root, key = '') {
   if (value === null || typeof value === 'boolean') return value;
   if (isSecret(key) && !(/token/i.test(key) && NAME.test(value))) return '(hidden)';
   if (typeof value !== 'string') return value;
-  return key === 'steps' ? withoutTyped(value, root) : withoutSecrets(value, root);
+  return key === 'steps' ? withoutTyped(value, true, (text) => withoutSecrets(text, root)) : withoutSecrets(value, root);
 }
 
 export function typedTexts({ steps } = {}) {
-  return (Array.isArray(steps) ? steps : []).flatMap((step) => typedIn(`${step}`)).map(([, , typed]) => typed.trim()).filter((typed) => typed.length > 2);
+  return (Array.isArray(steps) ? steps : []).flatMap((step) => typedIn(`${step}`)).map(typedBy).filter((typed) => typed.length > 2);
 }

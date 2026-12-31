@@ -2,22 +2,19 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart' hide RangeSlider;
 
 import 'cars.dart';
+import 'choice.dart';
 import 'notes.dart';
 import 'rides.dart';
 import 'stats.dart';
 import 'talk.dart';
 
-class MealChoice {
-  const MealChoice(this.name);
-
-  final String name;
-}
-
 Route<void>? makeRoute(RouteSettings settings) {
   switch (settings.name) {
     case 'meal-screen':
       final choice = settings.arguments as MealChoice;
-      return MaterialPageRoute(builder: (_) => MealScreen(name: choice.name));
+      return MaterialPageRoute(
+        builder: (_) => MealScreen(name: '${choice.name}${choice.portion}'),
+      );
     case 'late-meal-screen':
       return MaterialPageRoute(
         builder: (_) => MealScreen(name: settings.arguments as String),

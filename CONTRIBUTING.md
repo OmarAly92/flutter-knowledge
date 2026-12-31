@@ -311,11 +311,12 @@ ignores.
 - `open` with the name of a route asks the app's own `onGenerateRoute` for the screen, in
   `mcp/app-routes.mjs`, and catches what it throws, since `pushNamed` would report a missing
   argument as an error of the app. The argument is compiled in the library that makes the
-  screens, because that one imports the types it casts to. Many routers answer a wrong name
-  with a page of their own, so a name that no router of the project holds is refused before.
-  The name of the first screen goes back to it, since a second one over it would hold its
-  global keys twice. When the argument is a state owner, the answer shows it with the locator
-  of the app.
+  screens, because that one imports the types it casts to. When that one doesn't know a name in
+  it, the libraries that declare those names are tried, and then each object is made in the
+  library of its own class, from the inside out. Many routers answer a wrong name with a page of
+  their own, so a name that no router of the project holds is refused before. The name of the
+  first screen goes back to it, since a second one over it would hold its global keys twice.
+  When the argument is a state owner, the answer shows it with the locator of the app.
 - A screen is listed as a person would use it, whatever roles the app gave its widgets, in
   `mcp/app-screen.mjs`. Most apps build a card, a row or an icon on a plain detector, so what
   takes taps is `tappable`, the texts of one card share a line and an icon without a name in it
@@ -333,7 +334,8 @@ ignores.
   "1.5" would stand for "15". Part of a word finds nothing, since the step could delete the
   wrong row. Of several, what a person can read comes before a label or an icon. A card also
   goes by several of its texts, as its line shows them. A number too many, as in `tap Meals #2`,
-  is refused only inside something that scrolls, where another row may be meant.
+  is refused only inside a list that goes on, where another row may be meant. A text without a
+  field goes into the only one on the screen.
 - A step scrolls every list around a thing, from the inside out, and leaves alone what shows it
   already. In a `NestedScrollView` the header and the page have a position each, and neither
   moves the other when it is set, so `SCROLL` sends them what a finger would. A search goes
@@ -402,10 +404,15 @@ ignores.
   Flutter doesn't know that one is open. When a call to the phone stays without an answer or a
   step changed nothing, `mcp/phone-screen.mjs` compares the phone with the picture that the app
   draws of itself. It takes both in cells and each cell with its neighbors, since the phone
-  draws an edge a little beside, and leaves out what moves, such as a video. `simctl` is asked
-  for round corners: without them it takes over a second for each picture of an iPad.
-  `mcp/open-window.mjs` takes the steps of such a window. On Android `mcp/android-window.mjs`
-  reads it, but only when a step needs that: one read takes two seconds.
+  draws an edge a little beside, and leaves out what moves, such as a video. Each picture of the
+  phone lies between two of the app, and a difference counts only where those two are the same,
+  twice in a row while the phone stands still: a page that came in between them was taken for an
+  alert of iOS. A cursor or a spinner may move meanwhile, and a toast counts with one picture,
+  since it can be gone with the next. `simctl` is asked for round corners: without them it takes
+  over a second for each picture of an iPad. `mcp/open-window.mjs` takes the steps of such a
+  window. On Android `mcp/android-window.mjs` reads it, but only when a step needs that: one
+  read takes two seconds. Android gives nothing while another program reads the same window, so
+  that is tried again for 45 seconds, and then the window is told with its picture.
 - `mcp/ios-hands.m` is a small program on the Mac that reads and touches a simulator from
   outside, through the services that Xcode itself has for this. XCUITest could do it too, but its
   runner is an app of its own and pushes ours into the background. `mcp/ios-hands.mjs` compiles
@@ -445,6 +452,11 @@ ignores.
   its channel back after ten minutes at the latest, also when the server is gone. `file_picker`
   speaks over the channel that iOS answers, so `file` puts the file where its window finds it and
   chooses it there.
+- A picture has 1.5 times as many pixels as the phone has points (`mcp/pictures.mjs`). With as many
+  as points small text is a guess, and twice as many cost 1.8 times the tokens and show no more. A
+  tablet is large enough as it is. What still weighs over 200 KB goes as JPEG.
+- A push carries its own fields in `data`, and only as text. `push` puts stray ones there, makes
+  them text and says both, since the app would drop them without a word.
 - After a saved change `mcp/app-truth.mjs` asks the server again for what the screen was made
   from, with the headers the app sent, and names what the screen still shows although the
   answer is another. It speaks only when the old value stands on the screen and the new one
@@ -531,6 +543,14 @@ ignores.
   busy Mac `ps` once took a minute, and the server stayed as long. A child that never started, as
   without `flutter` on the `PATH`, has no process id, and to look for the descendants of nothing
   once found every process of the computer.
+- `flutter run` sends the current code to the app that it runs and leaves the installed one as
+  it was built. An agent that closed the app and opened it by hand got the old code without a
+  word. So `renewInstalled` in `mcp/devices.mjs` puts the code of each start into the installed
+  app, on a simulator with the changed assets and on an emulator only when none changed. An
+  asset that Flutter stores under another name or transforms, and code of two programs compiled
+  at once, leave the app as it is. For what is saved after the start,
+  `hooks/guard-generated-dart.mjs` says it once when an agent closes or opens the app itself
+  (`mcp/by-hand.mjs`).
 - `fresh` takes the app off the simulator and opens that build, since agents removed the app
   themselves to see a first start and then waited minutes for the same build again. It takes
   off only a copy that the tool installed, which it knows by the date of the installation: any

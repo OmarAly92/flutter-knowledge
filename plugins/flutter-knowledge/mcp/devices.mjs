@@ -1,16 +1,19 @@
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { androidDevices, androidNames, clearApp, closeTasks, installedOn, isOneOf } from './android-phone.mjs';
+import { androidDevices, androidNames, clearApp, closeTasks, installedOn, isOneOf, putCode } from './android-phone.mjs';
 import { claim, flutterCall, readRecord, readText, release, writeRecord } from './project.mjs';
 import { Refusal } from './refusal.mjs';
 
 export const TEST_DEVICE = { id: 'flutter-tester', name: 'Flutter test device' };
 const INSTALLED = 'Containers/Bundle/Application';
 const OWNER = '.com.apple.mobile_container_manager.metadata.plist';
+const BUNDLED = 'Frameworks/App.framework/flutter_assets';
+const CODE = 'kernel_blob.bin';
+const [AS_IT_IS, OF_A_PACKAGE, TRANSFORMS] = [/^[\w./@~-]+$/, /^(?:\.\.|packages)\//, /^\s+(?:-\s+)?transformers\s*:/m];
 const OPEN_LIMIT = 180000;
 const STAYS_OPEN = 30 * 60000;
 const SELF = fileURLToPath(import.meta.url);
@@ -39,7 +42,7 @@ function succeeds(command, args) {
   });
 }
 
-function bundleIds(root) {
+export function bundleIds(root) {
   const project = readText(root, 'ios/Runner.xcodeproj/project.pbxproj');
   return new Set([...project.matchAll(/PRODUCT_BUNDLE_IDENTIFIER = "?([\w.-]+)"?;/g)].map(([, id]) => id));
 }
@@ -59,13 +62,36 @@ function isOurs(folder, ids) {
   }
 }
 
-function installedAt(folder, ids) {
+const timeOf = (app) => statSync(join(app, OWNER)).mtimeMs;
+
+function appsIn(folder, ids) {
   try {
     const ours = readdirSync(join(folder, INSTALLED)).map((name) => join(folder, INSTALLED, name)).filter((app) => isOurs(app, ids));
-    return Math.max(0, ...ours.map((app) => statSync(join(app, OWNER)).mtimeMs));
+    return ours.sort((one, other) => timeOf(other) - timeOf(one));
   } catch {
-    return 0;
+    return [];
   }
+}
+
+function installedAt(folder, ids) {
+  const [newest] = appsIn(folder, ids);
+  return newest ? timeOf(newest) : 0;
+}
+
+export async function renewInstalled(root, { id, simulator, dataPath, emulator }, { code, assets, name }) {
+  if (emulator) return assets.length === 0 && Boolean(name) && putCode(root, id, name, code);
+  const [newest] = simulator ? appsIn(dataPath, bundleIds(root)) : [];
+  const app = newest && readdirSync(newest).find((one) => one.endsWith('.app'));
+  const inside = app && join(newest, app, BUNDLED);
+  if (!inside || !existsSync(join(inside, CODE)) || assets.some((file) => !AS_IT_IS.test(file) || OF_A_PACKAGE.test(file))) return false;
+  if (assets.length > 0 && TRANSFORMS.test(readText(root, 'pubspec.yaml'))) return false;
+  for (const [from, to] of [...assets.map((file) => [join(root, file), file]), [code, CODE]]) {
+    const place = join(inside, to);
+    mkdirSync(dirname(place), { recursive: true });
+    copyFileSync(from, `${place}.new`, constants.COPYFILE_FICLONE);
+    renameSync(`${place}.new`, place);
+  }
+  return true;
 }
 
 const installKey = (id, ids) => [id, ...ids].join(' ');
@@ -79,6 +105,11 @@ export async function noteInstalled(root, { id, dataPath, platform, emulator, ou
   if (!ours || !(dataPath || isAndroid)) return;
   const ids = isAndroid ? androidNames(root) : bundleIds(root);
   writeRecord(installKey(id, ids), { at: isAndroid ? await installedOn(root, id) : installedAt(dataPath, ids) }, 'installed');
+}
+
+export async function installMark(root, { id, dataPath, platform, emulator }) {
+  if (platform === 'android') return emulator ? installedOn(root, id, 'lastUpdateTime') : undefined;
+  return dataPath && installedAt(dataPath, bundleIds(root));
 }
 
 async function simulators(root, ids) {

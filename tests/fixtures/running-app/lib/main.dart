@@ -82,11 +82,13 @@ class HomeScreen extends StatelessWidget {
             tooltip: 'Filter',
             onPressed: () => showModalBottomSheet<void>(
               context: context,
-              builder: (sheet) => ListTile(
-                title: const Text('Only mine'),
-                trailing: IconButton(
-                  onPressed: Navigator.of(sheet).pop,
-                  icon: const Icon(Icons.close),
+              builder: (sheet) => SingleChildScrollView(
+                child: ListTile(
+                  title: const Text('Only mine'),
+                  trailing: IconButton(
+                    onPressed: Navigator.of(sheet).pop,
+                    icon: const Icon(Icons.close),
+                  ),
                 ),
               ),
             ),

@@ -352,6 +352,12 @@ export function findBuild(root, args, device) {
   return { reasons: reasons.sort((one, other) => one.length - other.length)[0] ?? [] };
 }
 
+export function compiledSince(root, start) {
+  const fresh = filesIn(join(root, 'build')).filter((name) => /cache\.dill(?:\.track\.dill)?$/.test(name) && timeOf(join(root, 'build', name)) >= start);
+  const isOne = new Set(fresh.map((name) => name.replace(/\.track\.dill$/, ''))).size === 1;
+  return isOne ? fresh.map((name) => join(root, 'build', name)).sort((one, other) => timeOf(other) - timeOf(one))[0] : undefined;
+}
+
 export function useBuild({ folder }) {
   const now = new Date();
   utimesSync(join(folder, 'build.json'), now, now);

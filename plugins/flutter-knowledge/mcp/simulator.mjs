@@ -2,6 +2,7 @@ import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'no
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { IosScreen } from './ios-screen.mjs';
+import { AS_JPEG, pictureWidth } from './pictures.mjs';
 import { done } from './shell.mjs';
 
 const PLACE = /^.*\/CoreSimulator\/Devices\/([\w-]+)\/.*?\.app(?=\/)/;
@@ -68,7 +69,7 @@ export class Simulator extends IosScreen {
     try {
       await done('xcrun', ['simctl', 'io', this.id, 'screenshot', '--type=png', '--mask=alpha', full]);
       await Promise.all([
-        done('sips', ['--resampleWidth', `${Math.round(width)}`, '-s', 'format', 'jpeg', '-s', 'formatOptions', '80', full, '--out', shown]),
+        done('sips', ['--resampleWidth', `${pictureWidth(width)}`, ...AS_JPEG, full, '--out', shown]),
         done('sips', ['--resampleWidth', `${columns}`, '-s', 'format', 'bmp', full, '--out', small]),
       ]);
       return { picture: { type: 'image', data: readFileSync(shown).toString('base64'), mimeType: 'image/jpeg' }, pixels: readBitmap(small) };
