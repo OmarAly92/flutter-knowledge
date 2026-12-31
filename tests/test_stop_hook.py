@@ -46,7 +46,7 @@ class StopHookTests(unittest.TestCase):
         dart.chmod(0o755)
         self.log = base / 'dart.log'
         self.env = {**os.environ, 'PATH': str(tools) + os.pathsep + os.environ['PATH'], 'FK_DART_LOG': str(self.log),
-                    'TMPDIR': str(base), 'FLUTTER_KNOWLEDGE_HOT_RELOAD': '0'}
+                    'TMPDIR': str(base), 'FLUTTER_KNOWLEDGE_HOT_RELOAD': '0', 'FLUTTER_KNOWLEDGE_OPEN_ANALYSIS': '0'}
         for switch in ('FLUTTER_KNOWLEDGE_STOP_HOOK', 'FLUTTER_KNOWLEDGE_CONVENTION_SCAN'):
             self.env.pop(switch, None)
 

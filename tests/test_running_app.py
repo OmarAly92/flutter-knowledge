@@ -904,7 +904,8 @@ class RunningAppCase(unittest.TestCase):
         adb.chmod(0o755)
         (self.fake / 'hands').write_text(FAKE_HANDS)
         (self.fake / 'hands').chmod(0o755)
-        self.env = {**os.environ, 'PATH': str(tools) + os.pathsep + os.environ['PATH'], 'FK_FAKE': str(self.fake), 'TMPDIR': str(self.base), 'ANDROID_HOME': str(self.base / 'sdk')}
+        self.env = {**os.environ, 'PATH': str(tools) + os.pathsep + os.environ['PATH'], 'FK_FAKE': str(self.fake), 'TMPDIR': str(self.base), 'ANDROID_HOME': str(self.base / 'sdk'),
+                    'FLUTTER_KNOWLEDGE_OPEN_ANALYSIS': '0'}
         for name in ('CLAUDE_PROJECT_DIR', 'FLUTTER_KNOWLEDGE_STOP_HOOK', 'FLUTTER_KNOWLEDGE_HOT_RELOAD'):
             self.env.pop(name, None)
         self.state = {'daemons': [{'wsUri': 'ws://daemon', 'workspaceRoot': str(self.project)}], 'apps': {'ws://app': self.app()}}

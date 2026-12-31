@@ -54,7 +54,7 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
             tool.write_text(stub)
             tool.chmod(0o755)
         self.env = {**os.environ, 'PATH': str(self.tool_dir) + os.pathsep + os.environ['PATH'],
-                    'FK_REVIEW_LOG': str(self.log), 'TMPDIR': str(self.base)}
+                    'FK_REVIEW_LOG': str(self.log), 'TMPDIR': str(self.base), 'FLUTTER_KNOWLEDGE_OPEN_ANALYSIS': '0'}
 
     def write(self, path, text):
         target = self.project / path

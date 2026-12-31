@@ -296,7 +296,7 @@ class FocusedCheckSelectionTests(unittest.TestCase):
             self.assertNotEqual(code, 0)
             self.assertEqual(len(list((root / 'ran').iterdir())), 37)
             self.assertIn('Failed: bad, broken\n', told.getvalue())
-            self.assertIn('FAIL: test_11 (test_bad.Some.test_11)', told.getvalue())
+            self.assertRegex(told.getvalue(), r'FAIL: test_11 \(test_bad\.Some(\.test_11)?\)')
             self.assertIn("No module named 'nothing_like_it'", told.getvalue())
 
     def test_missing_designated_runtime_fails_before_checks(self):

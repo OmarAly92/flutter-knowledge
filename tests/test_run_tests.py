@@ -157,6 +157,14 @@ for line in sys.stdin:
 """
 
 
+TEN_IDLE_CORES = """
+import { syncBuiltinESMExports } from 'node:module';
+import os from 'node:os';
+Object.assign(os, { availableParallelism: () => 10, loadavg: () => [1, 1, 1] });
+syncBuiltinESMExports();
+"""
+
+
 @unittest.skipUnless(NODE and shutil.which('git'), 'node and git are required to run the tests of a project')
 class ProjectCase(unittest.TestCase):
     def setUp(self):
@@ -165,8 +173,10 @@ class ProjectCase(unittest.TestCase):
         self.base = Path(self.temp.name).resolve()
         self.project = self.base / 'shop'
         self.sdk = self.base / 'flutter'
-        self.env = {**os.environ, 'TMPDIR': str(self.base / 'tmp'), 'PATH': f'{self.sdk / "bin"}{os.pathsep}{os.environ["PATH"]}'}
         (self.base / 'tmp').mkdir()
+        idle = self.base / 'idle.mjs'
+        idle.write_text(TEN_IDLE_CORES)
+        self.env = {**os.environ, 'TMPDIR': str(self.base / 'tmp'), 'PATH': f'{self.sdk / "bin"}{os.pathsep}{os.environ["PATH"]}', 'NODE_OPTIONS': f'--import={idle.as_uri()}'}
         for name in ('CLAUDE_PROJECT_DIR', 'CLAUDE_CODE_SESSION_ID', 'FLUTTER_KNOWLEDGE_TEST_GUARD'):
             self.env.pop(name, None)
         self.write(SOURCES)
