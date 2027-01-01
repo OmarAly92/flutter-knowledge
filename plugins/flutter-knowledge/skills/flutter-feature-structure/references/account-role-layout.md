@@ -4,7 +4,7 @@ Read this before placing, naming, routing or wiring any file in an app with two 
 
 ## Folders and names
 
-Use it when the app has two or more **account roles that each get their own interface after login** (client and owner, driver and rider, student and teacher). Evidence: the design has a separate set of screens per role, the API returns a role or user type that decides where the user lands, or the request says so. Permissions inside one shared interface (an admin sees an extra button) are not separate roles; keep the flat layout. When the evidence is unclear, ask before choosing.
+Use it when the app has two or more **account roles that each get their own interface after login** (client and owner, seller and buyer, student and teacher). Evidence: the design has a separate set of screens per role, the API returns a role or user type that decides where the user lands, or the request says so. Permissions inside one shared interface (an admin sees an extra button) are not separate roles; keep the flat layout. When the evidence is unclear, ask before choosing.
 
 ```
 lib/feature/

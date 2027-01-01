@@ -171,6 +171,12 @@ else:
         code = given['expression']
         assert given['disableBreakpoints'] is True
         answer = {'type': '@Instance', 'kind': 'String', 'valueAsString': ''}
+        if given['targetId'] == 'libraries/gestures':
+            return {'type': '@Error', 'message': 'no such method'} if app.get('deaf') else {'type': '@Instance', 'kind': 'Closure', 'id': 'closures/touches'}
+        if code.startswith('touches('):
+            time.sleep(app.get('listens after', 0) if 'begin' in code else 0)
+            seen = [] if 'begin' in code else app.pop('touched', [])
+            return {**answer, 'valueAsString': '\n'.join([str(now_of(app)), *seen])}
         if '.get<dynamic>(' in code:
             log('send', given['targetId'], given['scope'], code.split('const path = ')[1].split(';')[0])
             app['requests'] = app.get('requests', []) + app.pop('after send', [])
@@ -290,6 +296,8 @@ else:
         if fits:
             assert given['scope'] == {'small': {'media': 'objects/media', 'mend': 'closures/named'}, 'larger': {'state': 'objects/media'}, 'own size': {'state': 'objects/small'}}.get(fits, {'state': 'objects/languages'})
             log('fit', fits)
+            if app.get('strays'):
+                app['touched'] = [*app.get('touched', []), f'down 9 0.9 0.9 false {now_of(app)}']
             app['screens'].pop(0)
             return {'type': '@Instance', 'id': 'objects/small'} if fits == 'small' else answer
         if "state['names']" in code or "state['busy']" in code:
@@ -323,6 +331,9 @@ else:
             answer['valueAsString'] = str(max(app['fingers'], 0))
         else:
             log('step', code)
+            if code.startswith('tap('):
+                places = [('down', 0.5), *(('move', 0.5 + pull / 1000) for pull in app.get('pulls', [])), ('up', 0.5)]
+                app['touched'] = [f"{kind} 1 0.25 {down} {app.get('lies', 'false')} {now_of(app)}" for kind, down in places]
             app['clients'] = app.pop('makes', app.get('clients'))
             told = app.get('answers', {}).get(next((key for key in app.get('answers', {}) if key in code), ''), '')
             answer['valueAsString'] = told if isinstance(told, str) else told.pop(0) if told else ''
@@ -331,6 +342,9 @@ else:
             app['Extension'] = app.get('Extension', []) + stamped(app.pop('after Extension', []) + app.get('at each step', []))
             app['requests'] = app.get('requests', []) + app.pop('after requests', [])
         return answer
+
+    def now_of(app):
+        return round(time.time() * 1000) + app.get('is ahead', 0)
 
     def stamped(events):
         return [{**event, 'timestamp': max(event['timestamp'], time.time() * 1000 + number / 10)} for number, event in enumerate(events)]
@@ -454,6 +468,21 @@ def install(device):
     owner(device).parent.mkdir(parents=True, exist_ok=True)
     owner(device).write_bytes(b'bplist00\x5f\x10com.example.app\x00')
 
+def records(says, where, *logged):
+    ends, begun = [], time.time()
+    signal.signal(signal.SIGINT, lambda *_: state.get('never ends') or ends.append(True))
+    log(*logged)
+    if state.get('films nothing') is True:
+        time.sleep(0.2)
+    elif state.get('films nothing'):
+        sys.exit(state['films nothing'])
+    else:
+        print(says, file=where, flush=True)
+    while not ends and time.time() - begun < state.get('films only', 40):
+        time.sleep(0.01)
+    if 'says last' in state:
+        print(state['says last'], file=sys.stderr, flush=True)
+
 def leave(how):
     with alone():
         state = load()
@@ -464,9 +493,12 @@ def leave(how):
 
 tool, args = Path(sys.argv[0]).name, sys.argv[1:]
 state = load()
-if args[-1:] == ['pid=,ppid='] and 'all processes' in state:
+if tool == 'screenrecord':
+    records(f"Content area is {state.get('content', '400x800 at offset x=0 y=0')}", sys.stdout, 'android', f"films {args[args.index('--time-limit') + 1]} {args[-1]}")
+    log('android', 'filmed')
+elif args[-1:] == ['pid=,ppid='] and 'all processes' in state:
     print(state['all processes'])
-elif args[-1:] == ['pid=,ppid=']:
+elif args[-1:] == ['pid=,ppid='] or 'ppid=' in args:
     time.sleep(state.get('lists after', 0))
     os.execv('/bin/ps', [tool, *args])
 elif tool == 'ps':
@@ -480,11 +512,11 @@ elif tool == 'ps':
 elif tool == 'plutil':
     print('com.example.app')
 elif tool == 'xcode-select':
-    if 'hands' not in state:
+    if 'hands' not in state and not state.get('xcode'):
         sys.exit('error: no developer tools were found')
     print(folder / 'Developer')
 elif tool == 'sips':
-    app, = state['apps'].values()
+    app = next(iter(state['apps'].values()))
     first = folder / 'asked'
     if state['asks'] in app['screens'][0] and not first.exists():
         first.touch()
@@ -494,8 +526,19 @@ elif tool == 'sips':
         picture = picture[:54 + 200 * 600] + bytes([int(time.time() * 400) % 256]) * (140 * 600) + picture[54 + 340 * 600:]
     Path(args[args.index('--out') + 1]).write_bytes(picture)
 elif args[:1] == ['clang']:
-    log('clang')
-    shutil.copy(folder / 'hands', args[-1])
+    cuts = args[-3].endswith('film.m')
+    log('cutter' if cuts else 'clang')
+    if cuts and state.get('no compiler'):
+        sys.exit(state['no compiler'])
+    time.sleep(state.get('compiles for', 0) if cuts else 0)
+    shutil.copy(folder / ('cutter' if cuts else 'hands'), args[-1])
+elif 'recordVideo' in args:
+    if state.get('no recorder on') == args[2]:
+        log('refused')
+        sys.exit('Invalid device')
+    records('Recording started', sys.stderr, 'films', args[2])
+    shutil.copy(folder / 'raw.mp4', args[-1])
+    log('filmed', args[2])
 elif tool == 'xcrun':
     simulators, (_, action, *names) = state.get('simulators', {}), args
     if action == 'list':
@@ -645,6 +688,13 @@ def shell(command):
     own = 'ActivityRecord{a1 u0 com.example.app/.MainActivity t23}'
     top = own if phone.get('front') == 'com.example.app' and not phone.get('over') else f"ActivityRecord{{c1 u0 {phone.get('front')}/.MainActivity t{23 if phone.get('over') else 2}}}"
     front = f'topResumedActivity={top}' if phone.get('front') else ''
+    if command == 'getprop ro.build.version.sdk':
+        return str(phone.get('sdk', 36))
+    if command.startswith('dumpsys window displays'):
+        return '    init=400x800 440dpi cur=1000x2000 app=1000x2000 rng=1000x900-2000x1900'
+    if command.startswith('rm -f'):
+        log(*command.split())
+        return ''
     if command.startswith('getprop'):
         return '\n'.join([phone.get('processor', 'arm64-v8a'), phone.get('hardware', 'ranchu'), f'    {front}', *(f'package:{name}' for name in phone.get('apps', {}))])
     if command == 'dumpsys trust':
@@ -723,6 +773,9 @@ def log(*call):
     with open(folder / 'calls.log', 'a') as file:
         file.write(json.dumps(['android', ' '.join(call)]) + '\n')
 
+if 'screenrecord' in args[-1]:
+    os.execvp('sh', ['sh', '-c', args[-1]])
+
 with open(folder / 'lock', 'w') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX)
     state = json.loads((folder / 'state.json').read_text())
@@ -741,6 +794,11 @@ with open(folder / 'lock', 'w') as lock:
         sys.stdout.buffer.write(gzip.compress(struct.pack('<IIII', 20, 40, 1, 0) + rows))
     elif kind == 'push':
         log('push', Path(rest[0]).name, rest[1])
+    elif kind == 'pull':
+        log('pull', rest[0])
+        if state.get('pulls nothing'):
+            sys.exit('adb: error: failed to copy')
+        Path(rest[1]).write_bytes((folder / 'raw.mp4').read_bytes())
     elif kind == 'emu':
         log(*rest) if rest[0] == 'geo' else print(f"{phone.get('avd', '')}\nOK")
     else:
@@ -895,6 +953,18 @@ for count, line in enumerate(sys.stdin):
     print(json.dumps({**reply, 'id': asked['id']}, ensure_ascii=False), flush=True)
 '''
 
+FAKE_CUTTER = r'''#!/usr/bin/env python3
+import json, os, shutil, sys, time
+from pathlib import Path
+folder, plan = Path(os.environ['FK_FAKE']), json.loads(Path(sys.argv[1]).read_text())
+time.sleep(json.loads((folder / 'state.json').read_text()).get('cuts for', 0))
+if (folder / 'cuts nothing').exists():
+    sys.exit('no film could be begun')
+assert all(Path(pane['file']).exists() for pane in plan['panes'])
+shutil.copy(sys.argv[1], folder / 'plan.json')
+Path(plan['out']).write_bytes(b'film' * 500)
+'''
+
 SCREEN = 'lib/feature/trips/presentation/trips_screen/ui/widgets/trips_screen_body.dart'
 CARD = 'lib/feature/trips/presentation/trips_screen/ui/widgets/trip_item.dart'
 CLEAN = 'Analysis of the changed Dart file: nothing to fix.'
@@ -919,15 +989,16 @@ class RunningAppCase(unittest.TestCase):
         self.age_files()
         tools = self.base / 'bin'
         tools.mkdir()
-        for name, code in {'dart': FAKE_DART, **dict.fromkeys(('flutter', 'xcrun', 'xcode-select', 'ps', 'plutil', 'sips'), FAKE_TOOLS)}.items():
+        for name, code in {'dart': FAKE_DART, **dict.fromkeys(('flutter', 'xcrun', 'xcode-select', 'ps', 'plutil', 'sips', 'screenrecord'), FAKE_TOOLS)}.items():
             (tools / name).write_text(code)
             (tools / name).chmod(0o755)
         adb = self.base / 'sdk/platform-tools/adb'
         adb.parent.mkdir(parents=True)
         adb.write_text(FAKE_ADB)
         adb.chmod(0o755)
-        (self.fake / 'hands').write_text(FAKE_HANDS)
-        (self.fake / 'hands').chmod(0o755)
+        for name, code in (('hands', FAKE_HANDS), ('cutter', FAKE_CUTTER)):
+            (self.fake / name).write_text(code)
+            (self.fake / name).chmod(0o755)
         self.env = {**os.environ, 'PATH': str(tools) + os.pathsep + os.environ['PATH'], 'FK_FAKE': str(self.fake), 'TMPDIR': str(self.base), 'ANDROID_HOME': str(self.base / 'sdk'),
                     'FLUTTER_KNOWLEDGE_OPEN_ANALYSIS': '0'}
         for name in ('CLAUDE_PROJECT_DIR', 'FLUTTER_KNOWLEDGE_STOP_HOOK', 'FLUTTER_KNOWLEDGE_HOT_RELOAD'):
@@ -1704,28 +1775,28 @@ class ServerTests(RunningAppCase):
 
     def test_finds_a_name_by_its_words_when_the_signs_between_them_differ(self):
         route = ('text', '\u2068Rehab City\u2069 \u2068Maadi\u2069', 'button', '30', '40')
-        self.update(screens=[screen(('text', 'Rehab City'), route, ('text', '8:00 \u200bAM', 'button', '30', '80')), screen(('text', 'Rides'))])
-        self.assertEqual(self.ask('drive_app', {'steps': ['tap Rehab City \u2192 Maadi']}).splitlines()[:2], ['On the screen now:', '- "Rides"'])
+        self.update(screens=[screen(('text', 'Rehab City'), route, ('text', '8:00 \u200bAM', 'button', '30', '80')), screen(('text', 'Tours'))])
+        self.assertEqual(self.ask('drive_app', {'steps': ['tap Rehab City \u2192 Maadi']}).splitlines()[:2], ['On the screen now:', '- "Tours"'])
         self.assertIn('place(2, ', self.steps()[0])
         self.update(screens=[screen(('text', 'Rehab City'), ('text', '\u2192'))])
         self.assertIn('Step 1, `tap City Maadi`: nothing on the screen has that text.', self.ask('drive_app', {'steps': ['tap City Maadi']}))
         self.assertIn('Step 1, `tap \u00b7`: nothing on the screen has that text.', self.ask('drive_app', {'steps': ['tap \u00b7']}))
         code = 'رمز التحق\u0651ق'
-        self.update(screens=[screen(('field', code, 'obscured'), ('text', 'تـأكيد', 'button', '30', '80')), screen(('text', 'Rides'))])
-        self.assertIn('- "Rides"', self.ask('drive_app', {'steps': ['enter رمز التحقق: 123456', 'tap تأكيد']}))
+        self.update(screens=[screen(('field', code, 'obscured'), ('text', 'تـأكيد', 'button', '30', '80')), screen(('text', 'Tours'))])
+        self.assertIn('- "Tours"', self.ask('drive_app', {'steps': ['enter رمز التحقق: 123456', 'tap تأكيد']}))
 
     def test_finds_a_name_that_is_spelled_another_way(self):
         shown = [('text', name, 'button', '30', str(40 * number)) for number, name in enumerate(('Log In', 'ادخل كلمة المرور', 'المدرسه', 'Café', '1.5 km', 'رحلة ٢٠٢٦', 'Line 1 2'), 1)]
         for name, number in (('Login', 1), ('log-in', 1), ('أدخل كلمه المرور', 2), ('المدرسة', 3), ('cafe', 4), ('1.5km', 5), ('رحله 2026', 6), ('Line 1-2', 7)):
             with self.subTest(name=name):
-                self.update(screens=[screen(*shown), screen(('text', 'Rides'))])
-                self.assertEqual(self.ask('drive_app', {'steps': [f'tap {name}']}).splitlines(), ['On the screen now:', '- "Rides"', 'No new runtime errors.'])
+                self.update(screens=[screen(*shown), screen(('text', 'Tours'))])
+                self.assertEqual(self.ask('drive_app', {'steps': [f'tap {name}']}).splitlines(), ['On the screen now:', '- "Tours"', 'No new runtime errors.'])
                 self.assertIn(f'place({number}, ', self.steps()[0])
         for name in ('15 km', 'Line 12', 'Logi'):
             with self.subTest(name=name):
                 self.update(screens=[screen(*shown)])
                 self.assertIn(f'Step 1, `tap {name}`: nothing on the screen has that text.', self.ask('drive_app', {'steps': [f'tap {name}']}))
-        self.update(screens=[screen(('text', 'Login'), ('text', 'Log in', 'button', '30', '80')), screen(('text', 'Rides'))])
+        self.update(screens=[screen(('text', 'Login'), ('text', 'Log in', 'button', '30', '80')), screen(('text', 'Tours'))])
         self.ask('drive_app', {'steps': ['tap Log in']})
         self.assertEqual(self.steps(), ['tap(() => place(2, "Log in"))'])
 
@@ -1800,26 +1871,26 @@ class ServerTests(RunningAppCase):
         self.assertEqual(self.steps(), ['tap(() => place(3, "Ring 3 times"))'])
 
     def test_closes_a_snackbar_that_covers_what_it_taps(self):
-        covered, free = [screen(('text', 'Next ride', 'button', '30', '700', place), *more) for place, more in (('covered', [('text', 'We will tell you')]), ('', []))]
-        self.update(screens=[covered, covered, free, screen(('text', 'Rides'))], message='We will tell you')
-        self.assertEqual(self.ask('drive_app', {'steps': ['tap Next ride']}).splitlines(),
-                         ['A snackbar covered "Next ride", so this closed it first.', 'On the screen now:', '- "Rides"', 'No new runtime errors.'])
+        covered, free = [screen(('text', 'Next tour', 'button', '30', '700', place), *more) for place, more in (('covered', [('text', 'We will tell you')]), ('', []))]
+        self.update(screens=[covered, covered, free, screen(('text', 'Tours'))], message='We will tell you')
+        self.assertEqual(self.ask('drive_app', {'steps': ['tap Next tour']}).splitlines(),
+                         ['A snackbar covered "Next tour", so this closed it first.', 'On the screen now:', '- "Tours"', 'No new runtime errors.'])
         self.update(screens=[covered], message='none')
-        self.assertIn('Step 1, `tap Next ride`: something covers it, or it takes no touches.', self.ask('drive_app', {'steps': ['tap Next ride']}))
+        self.assertIn('Step 1, `tap Next tour`: something covers it, or it takes no touches.', self.ask('drive_app', {'steps': ['tap Next tour']}))
         exact = {'message': 'none', 'libraries': READ_EXACTLY}
-        waiting = screen(('text', 'Next ride', 'button', '30', '700', 'covered'), ('text', 'Saved'), due='700')
-        gone = screen(('text', 'Next ride', 'button', '30', '700'), due='')
-        self.update(screens=[waiting, waiting], later=[.8, gone, screen(('text', 'Rides'), due='')], **exact)
-        self.assertEqual(self.ask('drive_app', {'steps': ['tap Next ride']}).splitlines(),
-                         ['Something covered "Next ride" for a moment, so this waited until it was gone.', 'On the screen now:', '- "Rides"', 'No new runtime errors.'])
+        waiting = screen(('text', 'Next tour', 'button', '30', '700', 'covered'), ('text', 'Saved'), due='700')
+        gone = screen(('text', 'Next tour', 'button', '30', '700'), due='')
+        self.update(screens=[waiting, waiting], later=[.8, gone, screen(('text', 'Tours'), due='')], **exact)
+        self.assertEqual(self.ask('drive_app', {'steps': ['tap Next tour']}).splitlines(),
+                         ['Something covered "Next tour" for a moment, so this waited until it was gone.', 'On the screen now:', '- "Tours"', 'No new runtime errors.'])
         self.update(screens=[waiting, waiting], later=[30, gone], **exact)
         start = time.time()
-        self.assertIn('Step 1, `tap Next ride`: something covers it, or it takes no touches.', self.ask('drive_app', {'steps': ['tap Next ride']}))
+        self.assertIn('Step 1, `tap Next tour`: something covers it, or it takes no touches.', self.ask('drive_app', {'steps': ['tap Next tour']}))
         self.assertLess(time.time() - start, 9)
-        self.update(screens=[screen(('text', 'Next ride', 'button', '30', '40', 'covered'), ('text', 'Only mine'), behind='1')])
-        self.assertIn('Step 1, `tap Next ride`: a sheet, dialog or menu is open over it.', self.ask('drive_app', {'steps': ['tap Next ride']}))
-        self.update(screens=[screen(('text', 'Welcome'), ('text', 'Next ride', 'button', '30', '1100', 'off'))])
-        self.assertIn('Step 1, `tap Next ride`: it lies outside of what the screen shows, and nothing scrolls it in.', self.ask('drive_app', {'steps': ['tap Next ride']}))
+        self.update(screens=[screen(('text', 'Next tour', 'button', '30', '40', 'covered'), ('text', 'Only mine'), behind='1')])
+        self.assertIn('Step 1, `tap Next tour`: a sheet, dialog or menu is open over it.', self.ask('drive_app', {'steps': ['tap Next tour']}))
+        self.update(screens=[screen(('text', 'Welcome'), ('text', 'Next tour', 'button', '30', '1100', 'off'))])
+        self.assertIn('Step 1, `tap Next tour`: it lies outside of what the screen shows, and nothing scrolls it in.', self.ask('drive_app', {'steps': ['tap Next tour']}))
 
     def test_a_step_with_nothing_to_do_does_not_stop_the_walk(self):
         for answer, why in (('end', 'it is already at the end'), ('none', 'nothing on the screen scrolls that way')):
@@ -1953,11 +2024,11 @@ class ServerTests(RunningAppCase):
                 self.assertIn('- "Not saved"', text)
 
     def test_the_password_of_an_app_for_production_is_for_the_user(self):
-        shown = [screen(('field', 'Password', 'obscured')), screen(('text', 'Rides'))]
+        shown = [screen(('field', 'Password', 'obscured')), screen(('text', 'Tours'))]
         now = time.time() * 1000
         refused = 'this is the app for production, so it is for the user to fill in.'
         for args, main, flavor, wanted in (([], 'main_production.dart', 'null', refused), ([], 'mainProd.dart', 'null', refused), (['-t', 'lib/main_prod.dart'], 'main.dart', 'null', refused), (['--dart-define-from-file=env.prod.json'], 'main.dart', 'null', refused),
-                                           ([], 'main.dart', 'production', refused), (['--flavor', 'products'], 'main_products.dart', 'products', '- "Rides"'), (['--flavor', 'stage'], 'main.dart', 'stage', '- "Rides"')):
+                                           ([], 'main.dart', 'production', refused), (['--flavor', 'products'], 'main_products.dart', 'products', '- "Tours"'), (['--flavor', 'stage'], 'main.dart', 'stage', '- "Tours"')):
             with self.subTest(args=args, main=main, flavor=flavor):
                 self.update(screens=shown, main=(self.project / 'lib' / main).as_uri(), flavor=flavor)
                 self.record('launch', str(self.project)).write_text(json.dumps({'uri': 'ws://app', 'args': args, 'begun': now, 'up': now}))
@@ -2649,10 +2720,10 @@ class ServerTests(RunningAppCase):
         self.assertEqual(self.steps(), ['enter(2, "Cairo")', 'enter(1, "0111")'])
 
     def test_a_field_without_a_name_goes_by_the_text_before_it(self):
-        fields = [('text', 'Seats'), ('field', 'e.g. 3'), ('text', 'Plate number'), ('field', ''), ('text', 'Notes', 'button'), ('field', ''), ('text', 'Twice'), ('field', ''), ('text', 'Twice')]
+        fields = [('text', 'Seats'), ('field', 'e.g. 3'), ('text', 'Frame number'), ('field', ''), ('text', 'Notes', 'button'), ('field', ''), ('text', 'Twice'), ('field', ''), ('text', 'Twice')]
         self.update(screens=[screen(*fields)])
-        answer = self.ask('drive_app', {'steps': ['enter Plate number: 1234', 'enter field after "Plate number": 5678', 'enter #4: x']}).splitlines()
-        self.assertEqual([line for line in answer if 'field' in line], ['- field "e.g. 3", empty', '- field after "Plate number", empty', '- field #3, empty', '- field #4, empty'])
+        answer = self.ask('drive_app', {'steps': ['enter Frame number: 1234', 'enter field after "Frame number": 5678', 'enter #4: x']}).splitlines()
+        self.assertEqual([line for line in answer if 'field' in line], ['- field "e.g. 3", empty', '- field after "Frame number", empty', '- field #3, empty', '- field #4, empty'])
         self.assertEqual(self.steps(), ['enter(4, "1234")', 'enter(4, "5678")', 'enter(8, "x")'])
 
     def test_fields_that_share_a_hint_go_by_the_text_before_them(self):
@@ -2667,11 +2738,11 @@ class ServerTests(RunningAppCase):
         self.assertEqual(self.ask('drive_app', {'steps': ['enter CHEST: 12']}).splitlines()[0], 'Step 1, `enter CHEST: 12`: no field on the screen has that name. The fields there are "ARMS", "LEGS", "Notes".')
 
     def test_the_name_over_a_field_wins_over_a_sentence_that_holds_it(self):
-        fields = [('text', 'We call your phone before delivery'), ('field', 'Name'), ('text', 'Phone'), ('field', '+20 1XX'), ('text', 'Date of birth *'), ('field', 'DD'), ('text', 'Your plate'), ('text', 'as on the papers'), ('field', 'ABC')]
+        fields = [('text', 'We call your phone before delivery'), ('field', 'Name'), ('text', 'Phone'), ('field', '+20 1XX'), ('text', 'Date of birth *'), ('field', 'DD'), ('text', 'Your frame'), ('text', 'as on the papers'), ('field', 'ABC')]
         self.update(screens=[screen(*fields)])
-        answer = self.ask('drive_app', {'steps': ['enter Phone: 0100', 'enter Date of birth: 15', 'enter Your plate: 12', 'enter Name: Mona']}).splitlines()
+        answer = self.ask('drive_app', {'steps': ['enter Phone: 0100', 'enter Date of birth: 15', 'enter Your frame: 12', 'enter Name: Mona']}).splitlines()
         self.assertEqual(self.steps(), ['enter(4, "0100")', 'enter(6, "15")', 'enter(9, "12")', 'enter(2, "Mona")'])
-        self.assertEqual(answer[:2], ['`enter Date of birth` used the field "DD".', '`enter Your plate` used the field "ABC".'])
+        self.assertEqual(answer[:2], ['`enter Date of birth` used the field "DD".', '`enter Your frame` used the field "ABC".'])
         self.update(screens=[screen(*fields[:2], ('field', 'Address'))])
         self.assertIn('no field on the screen has that name. The fields there are "Name", "Address".', self.ask('drive_app', {'steps': ['enter Phone: 0100']}))
         self.assertFalse((self.fake / 'calls.log').read_text().count('enter('))
@@ -2692,11 +2763,11 @@ class ServerTests(RunningAppCase):
                 self.assertEqual(self.steps(), [])
 
     def test_a_title_that_is_drawn_twice_moves_no_text_into_another_field(self):
-        twice, form = [('text', 'Welcome', '', '195', '120')] * 2, [('field', 'E-mail', '', '195', '300'), ('field', 'Password', 'obscured', '195', '380'), ('text', 'Plate', '', '195', '420'), ('text', 'as on the papers', '', '195', '440'), ('field', 'ABC', '', '195', '460')]
+        twice, form = [('text', 'Welcome', '', '195', '120')] * 2, [('field', 'E-mail', '', '195', '300'), ('field', 'Password', 'obscured', '195', '380'), ('text', 'Frame', '', '195', '420'), ('text', 'as on the papers', '', '195', '440'), ('field', 'ABC', '', '195', '460')]
         self.update(screens=[screen(*twice, *form)])
-        answer = self.ask('drive_app', {'steps': ['enter E-mail: sara@mail.example', 'enter Password: 1234', 'enter Plate: 12']})
+        answer = self.ask('drive_app', {'steps': ['enter E-mail: sara@mail.example', 'enter Password: 1234', 'enter Frame: 12']})
         self.assertEqual(self.steps(), ['enter(3, "sara@mail.example")', 'enter(4, "1234")', 'enter(7, "12")'])
-        self.assertIn('`enter Plate` used the field "ABC".', answer)
+        self.assertIn('`enter Frame` used the field "ABC".', answer)
 
     def test_a_field_under_a_sheet_is_left_alone(self):
         under = [('text', 'Trips', '', '10', '20', 'covered'), ('field', 'Search', '', '10', '20', 'covered'), ('field', 'City', '', '10', '900', 'off')]
@@ -3051,11 +3122,11 @@ final class GetTripSuccessState extends TripState {
             with self.subTest(step, **app):
                 self.assertEqual(shown(step, **app).splitlines()[0], f'Step 1, `{step}`: {why} The step after it did not run.')
         self.assertIn('`ThemeCubit` has `DarkState()`, `LoadThemeLoadingState()`.', shown('emit', cubits={'ThemeCubit': cubits['ThemeCubit']}))
-        paged = {'DriversCubit': ['own', ['DriversCubit'], 'PagedListCubit'], 'PagedListCubit': ['', ['PagedListCubit', 'PagedListState', 'GetItemsLoadingState']]}
-        self.assertIn('`DriversCubit` has `GetItemsLoadingState()`.', shown('emit', cubits=paged))
+        paged = {'SellersCubit': ['own', ['SellersCubit'], 'PagedListCubit'], 'PagedListCubit': ['', ['PagedListCubit', 'PagedListState', 'GetItemsLoadingState']]}
+        self.assertIn('`SellersCubit` has `GetItemsLoadingState()`.', shown('emit', cubits=paged))
         self.assertIn('- "Loading"', shown('emit GetItemsLoadingState()', cubits=paged))
-        self.assertEqual(self.logged('emit'), [['objects/DriversCubit', 'objects/GetItemsLoadingState()', 'show(cubit, state, false)']])
-        self.assertIn("Method not found: 'GetTripsState'. `DriversCubit` has `GetItemsLoadingState()`.", shown('emit GetTripsState()', cubits=paged))
+        self.assertEqual(self.logged('emit'), [['objects/SellersCubit', 'objects/GetItemsLoadingState()', 'show(cubit, state, false)']])
+        self.assertIn("Method not found: 'GetTripsState'. `SellersCubit` has `GetItemsLoadingState()`.", shown('emit GetTripsState()', cubits=paged))
         self.assertIn("does not compile: Undefined name 'seat'. It is made with `GetItemsLoadingState()`.", shown('emit GetItemsLoadingState(seat)', cubits=paged))
         held = {'_day': 'PlainInstance', 'form': 'PlainInstance', 'page': 'Int', 'filters': 'List', 'tripModel': 'PlainInstance', 'next': 'Null'}
         same = 'The screen stayed the same after `emit GetTripLoadingState()`'
@@ -3430,32 +3501,32 @@ final class GetTripSuccessState extends TripState {
             self.state['apps'][address].update({'later': None, 'seen': None, **values})
             self.save()
 
-        def driver_accepts(number, shown, **passenger):
+        def seller_accepts(number, shown, **buyer):
             now = int(time.time() * 1000000)
             change('ws://pixel', screens=[cairo, cairo], **{'after requests': [request(number, 'POST', '/trips/1/accept', 200, startTime=now, response={'statusCode': 200, 'startTime': now, 'endTime': now + 1000, 'headers': {}})]})
-            change('ws://app', screens=[shown], **passenger)
+            change('ws://app', screens=[shown], **buyer)
 
         def walk(*steps, **more):
             return {'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': list(steps), **more}}}
 
-        both = walk('as driver: tap Cairo', 'as passenger: look')
+        both = walk('as seller: tap Cairo', 'as buyer: look')
         reload = {'method': 'tools/call', 'params': {'name': 'hot_reload', 'arguments': {}}}
-        answers = self.talk(walk('as passenger: look', 'as driver: look'), lambda: driver_accepts(1, waiting, later=[0.6, accepted]), walk('as driver: tap Cairo', 'as passenger:'), lambda: driver_accepts(2, accepted), both,
-                            lambda: driver_accepts(3, waiting), walk('as driver: tap Cairo'), reload, lambda: change('ws://app', screens=[accepted]), walk('as passenger: look'), walk('look', device='Pixel'),
-                            walk('as Driver: tap Nowhere', 'as passenger: look', 'look'), walk('look', 'as driver: look'), walk('as driver: look', device='Pixel'), walk('as drivr: look'), walk('as c: look'), walk('as d: look'))
+        answers = self.talk(walk('as buyer: look', 'as seller: look'), lambda: seller_accepts(1, waiting, later=[0.6, accepted]), walk('as seller: tap Cairo', 'as buyer:'), lambda: seller_accepts(2, accepted), both,
+                            lambda: seller_accepts(3, waiting), walk('as seller: tap Cairo'), reload, lambda: change('ws://app', screens=[accepted]), walk('as buyer: look'), walk('look', device='Pixel'),
+                            walk('as Seller: tap Nowhere', 'as buyer: look', 'look'), walk('look', 'as seller: look'), walk('as seller: look', device='Pixel'), walk('as seler: look'), walk('as c: look'), walk('as d: look'))
         first, moved, still, _, _, reloaded, theirs, failed, unnamed, named, typo, _, many = [answer['content'][0]['text'].splitlines() for answer in answers]
         people = lambda told: [line for line in told if line.startswith('As ')]
-        self.assertEqual(people(first), ['As passenger, on Test Phone:', 'As driver, on Pixel 11:'])
-        self.assertEqual(moved[moved.index('As passenger, on Test Phone:') + 1:][:3], ['By itself, after `POST api.example.invalid/trips/1/accept` by driver:', '- "Cairo"', '- "Accepted"'])
+        self.assertEqual(people(first), ['As buyer, on Test Phone:', 'As seller, on Pixel 11:'])
+        self.assertEqual(moved[moved.index('As buyer, on Test Phone:') + 1:][:3], ['By itself, after `POST api.example.invalid/trips/1/accept` by seller:', '- "Cairo"', '- "Accepted"'])
         self.assertNotIn('undefined', ' '.join(moved))
-        self.assertIn('Nothing changed here by itself within 4 seconds of `POST api.example.invalid/trips/1/accept` by driver.', still)
-        self.assertEqual(reloaded[:3], ['As passenger, on Test Phone:', 'On the screen now:', '- "Cairo"'], 'what the reload of the tool changed came not by itself')
+        self.assertIn('Nothing changed here by itself within 4 seconds of `POST api.example.invalid/trips/1/accept` by seller.', still)
+        self.assertEqual(reloaded[:3], ['As buyer, on Test Phone:', 'On the screen now:', '- "Cairo"'], 'what the reload of the tool changed came not by itself')
         self.assertEqual(theirs[:2], ['On the screen now:', '- "Cairo", button'], 'a phone that somebody has is theirs, also by its name')
-        self.assertEqual((people(failed), failed[1].split(':')[0], failed[-1]), (['As Driver, on Pixel 11:'], 'Step 1, `tap Nowhere`', 'The 2 steps after that did not run.'))
+        self.assertEqual((people(failed), failed[1].split(':')[0], failed[-1]), (['As Seller, on Pixel 11:'], 'Step 1, `tap Nowhere`', 'The 2 steps after that did not run.'))
         self.assertIn('the first one has to as well', unnamed[0])
         self.assertIn('so name it in a step', named[0])
-        self.assertIn('there is no `drivr` here, only `driver`.', typo[0])
-        self.assertIn('3 phones at once are the most, and passenger, driver, c have one each.', many[0])
+        self.assertIn('there is no `seler` here, only `seller`.', typo[0])
+        self.assertIn('3 phones at once are the most, and buyer, seller, c have one each.', many[0])
 
     def test_drives_one_app_when_it_runs_on_several_devices(self):
         self.state['apps']['ws://tablet'] = self.app(device='Big Tablet', screens=[screen(('text', 'Two panes'))])
@@ -3825,6 +3896,28 @@ class AndroidTests(RunningAppCase):
         self.assertIn('On the screen now:\n- "Trips"', answer)
         self.assertEqual(self.done, ['read b1', 'input tap 540 330'])
 
+    def test_a_film_marks_what_is_touched_in_a_window(self):
+        long = {'id': 'b1', 'name': 'com.android.intentresolver/.ChooserActivity', 'stays': True, 'nodes': [{'text': 'Copy', 'then': 'closes'}], 'below': [{'text': 'Print', 'then': 'closes'}]}
+        (self.fake / 'raw.mp4').write_bytes(raw_film(1000, 2000))
+        for steps in (['tap Copy'], ['scroll down']):
+            with self.subTest(steps):
+                self.on_an_emulator(json.loads(json.dumps(long)))
+                self.state = {**json.loads((self.fake / 'state.json').read_text()), 'xcode': True}
+                self.save()
+                self.update(libraries={**READ_EXACTLY, 'dart:io': 'parts/io', **FilmTests.GESTURES})
+                answer, = self.talk({'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': ['record x', 'tap Next', *steps, 'look']}}}, env=FilmTests.ON_A_MAC)
+                self.assertIn('The video of these steps is', answer['content'][0]['text'])
+                pane, = json.loads((self.fake / 'plan.json').read_text())['panes']
+                first, *others = pane['touches']
+                self.assertEqual(first[1:], [0.25, 0.5, 0])
+                self.assertEqual([pulled for *_, pulled in others], [0] + [1] * (len(others) - 1))
+                if steps == ['tap Copy']:
+                    self.assertEqual([mark[1:3] for mark in others], [[0.54, 0.065]])
+                else:
+                    self.assertGreater(len(others), 4)
+                    self.assertGreater(others[0][2], others[-1][2])
+                    self.assertGreater(others[-1][0] - others[0][0], 0.1, 'a pull takes its time')
+
     def test_a_question_is_answered_as_it_is_meant(self):
         plain = self.question({'text': 'Allow app to record audio?'}, {'text': 'Don\u2019t allow', 'then': 'closes'}, {'text': 'Allow', 'then': 'closes'})
         arabic = self.question({'text': '\u0627\u0644\u0633\u0645\u0627\u062d\u061f'}, {'text': '\u0639\u062f\u0645 \u0627\u0644\u0633\u0645\u0627\u062d', 'id': self.DENY, 'then': 'closes'},
@@ -4021,6 +4114,51 @@ class IosWindowTests(RunningAppCase):
             '- "Allow \u201cApp\u201d to use your location?"', '- "Allow Once", button', '- "Allow While Using App", button', '- "Don\u2019t Allow", button', 'No new runtime errors.'])
         self.assertIn('On the screen now:\n- "Trips"', answered)
         self.assertEqual(self.done, ['press Allow While Using App'])
+
+    def test_a_touch_without_an_effect_is_told(self):
+        shows, same = 'iOS shows a window over the app for `geolocator#ask`, where `tap`, `hold`, `enter`, `submit`, `scroll` and `back` work like in the app', '. The last step changed none of its texts and controls'
+        sheet = lambda *parts: {**self.SHEET, 'parts': list(parts)}
+        idle = {'label': 'Copy', 'then': 'stays'}
+        page = lambda number, then: {'parts': [{'label': f'Page {number}'}, {'label': 'Forward', 'then': then}]}
+        turns = sheet({'label': 'I agree', 'role': 'AXSwitch', 'value': '0', 'then': {'parts': [{'label': 'I agree', 'role': 'AXSwitch', 'value': '1', 'then': 'stays'}, {'label': 'Send', 'then': 'stays'}]}}, {'label': 'Send', 'then': 'stays', 'enabled': False})
+        for name, window, steps, isSame, shown in (
+            ('nothing', sheet(idle), ['tap Copy'], True, 'Copy'), ('another page', sheet({'label': 'More', 'then': {'parts': [{'label': 'Print', 'then': 'closes'}]}}), ['tap More'], False, 'Print'),
+            ('a switch', turns, ['tap I agree'], False, 'Send'), ('a question', {**self.LOCATION, 'parts': [*self.LOCATION['parts'], {'label': 'More', 'then': 'stays'}]}, ['tap More'], True, 'More'),
+            ('only the last one', sheet({'label': 'More', 'then': {'parts': [{'label': 'Print', 'then': 'closes'}, idle]}}), ['tap More', 'tap Copy'], True, 'Print'),
+            ('several taps', sheet({'label': 'Page 1'}, {'label': 'Forward', 'then': page(2, page(3, 'stays'))}), ['tap Forward 3 times'], False, 'Page 3'),
+        ):
+            with self.subTest(name):
+                self.on_an_iphone(window)
+                told, = self.calling(['tap Next', *steps, 'look'])
+                after = ', '.join(f'`{step}`' for step in ['tap Next', *steps])
+                self.assertIn(f'After {after}, {shows}{same if isSame else ""}:\n', told)
+                self.assertIn(f'- "{shown}"', told)
+
+    def test_a_film_marks_what_is_touched_in_a_window(self):
+        long = {**self.SHEET, 'parts': [{'label': 'Copy', 'then': 'stays'}], 'below': [{'label': 'Print', 'then': 'closes'}]}
+        (self.fake / 'raw.mp4').write_bytes(raw_film())
+        for name, window, steps, marks in (('sheet', long, ['tap Copy'], [[0.525, 0.688, 0]]), ('question', self.LOCATION, ['tap Allow Once'], [[0.5, 0.225, 0]]), ('pull', long, ['scroll down'], None)):
+            with self.subTest(name):
+                self.on_an_iphone(window)
+                self.state['xcode'] = True
+                self.save()
+                self.update(libraries={**READ_EXACTLY, 'dart:io': 'parts/io', **FilmTests.GESTURES})
+                told, = self.walks_filmed(['record x', 'tap Next', *steps, 'look'])
+                self.assertIn('The video of these steps is', told)
+                pane, = json.loads((self.fake / 'plan.json').read_text())['panes']
+                first, *others = pane['touches']
+                self.assertEqual(first[1:], [0.25, 0.5, 0])
+                if marks:
+                    self.assertEqual([[round(x, 3), round(y, 3), pulled] for _, x, y, pulled in others], marks)
+                    continue
+                self.assertGreater(len(others), 4)
+                self.assertEqual([pulled for *_, pulled in others], [0] + [1] * (len(others) - 1))
+                self.assertGreater(others[0][2], others[-1][2])
+                self.assertGreater(others[-1][0] - others[0][0], 0.1, 'a pull takes its time')
+
+    def walks_filmed(self, *calls):
+        answers = self.talk(*({'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': list(steps)}}} for steps in calls), env=FilmTests.ON_A_MAC)
+        return [answer['content'][0]['text'] for answer in answers]
 
     def test_each_question_gets_the_answer_that_is_meant(self):
         for step, pressed in (('tap Allow Once', 'Allow Once'), ("tap Don't Allow", 'Don\u2019t Allow'), ('tap OK', 'Allow While Using App'), ('tap No', 'Don\u2019t Allow'), ('back', 'Don\u2019t Allow')):
@@ -4358,6 +4496,553 @@ class IosWindowTests(RunningAppCase):
         self.on_an_iphone(self.LOCATION)
         (self.fake / 'hands').unlink()
         self.assertIn(blind, self.drive('tap Next'))
+
+
+def raw_film(wide=400, high=800, turn=0, began=None):
+    head = lambda *sizes, turned=0: b'tkhd' + bytes(44) + struct.pack('>i', turned) + bytes(28) + struct.pack('>II', *(side << 16 for side in sizes))
+    times = b'' if began is None else b'#VV1NSC0PET1ME2#' + struct.pack('<IqIq', 2, 5_000_000, 1, round(began * 1e6) - 5_000_000)
+    return b'ftypisomtkhd' + times + b'moov' + head(0, 0) + head(wide, high, turned=turn)
+
+
+class FilmTests(RunningAppCase):
+    ON_A_MAC = {'NODE_OPTIONS': "--import=data:text/javascript,Object.defineProperty(process,'platform',{value:'darwin'})"}
+    ON_LINUX = {'NODE_OPTIONS': ON_A_MAC['NODE_OPTIONS'].replace('darwin', 'linux')}
+    GESTURES = {'package:flutter/src/gestures/binding.dart': 'libraries/gestures'}
+    home, form, trips = (screen(('text', 'Next', 'button')), screen(('field', 'Name'), ('text', 'Save', 'button')), screen(('text', 'Trips')))
+    WALK = ('tap Next', 'enter Name: Mona', 'tap Save', 'look')
+    THERE = '/data/local/tmp/com.example.app.mp4'
+    ANDROID = {'place': 'android boot-1 com.example.app', 'device': 'sdk gphone64'}
+
+    def setUp(self):
+        super().setUp()
+        self.env.update(self.ON_A_MAC)
+        (self.fake / 'raw.mp4').write_bytes(raw_film())
+        self.with_state(xcode=True)
+
+    def with_state(self, **values):
+        self.state = {**json.loads((self.fake / 'state.json').read_text()), **values}
+        self.save()
+
+    def on_a_phone(self, *screens, **values):
+        self.on_a_simulator(*(screens or [self.home, self.form, self.form, self.trips]), **values)
+        self.update(libraries={**READ_EXACTLY, 'dart:io': 'parts/io', **self.GESTURES})
+
+    def on_android(self, **phone):
+        self.with_state(androids={'emulator-5554': {'name': 'sdk gphone64', 'boot': 'boot-1', 'front': 'com.example.app', **phone}})
+        self.on_a_phone(**self.ANDROID)
+
+    def two_phones(self):
+        self.on_a_phone(device='One')
+        app = json.loads((self.fake / 'state.json').read_text())['apps']['ws://app']
+        self.with_state(apps={'ws://app': app, 'ws://two': {**app, 'device': 'Two', 'isolate': 'isolates/4', 'simulator': 'SIM-8'}})
+
+    def walks(self, *calls, **options):
+        return [answer['content'][0]['text'] for answer in self.talk(*(call if callable(call) else {'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': list(call)}}} for call in calls), **options)]
+
+    def film(self, *steps, **options):
+        return self.walks(steps or ['record x', *self.WALK], **options)[0].splitlines()[-1]
+
+    def done(self):
+        log = self.fake / 'calls.log'
+        found = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        log.unlink(missing_ok=True)
+        named = lambda kind, *more: 'android ' + more[0] if kind == 'android' else f'{kind} {more[0].split("(")[0]}' if kind == 'step' else ' '.join([kind, *map(str, more)])
+        return [named(*call) for call in found if call[0] in ('step', 'films', 'filmed', 'cutter') or (call[0] == 'android' and re.match('film|pull|rm', call[1]))]
+
+    def plan(self):
+        return json.loads((self.fake / 'plan.json').read_text())
+
+    def captions(self):
+        return [text for _, text in self.plan()['captions'][0]['texts']]
+
+    def kept(self):
+        scenes = [json.loads(path.read_text()) for path in (self.base / 'flutter-knowledge-films').glob('*/*/scene.json')]
+        self.assertEqual(len(scenes), len(list((self.base / 'flutter-knowledge-films').glob('*/*'))))
+        return sorted(f"{scene['base']} {scene['side']}" for scene in scenes)
+
+    def videos(self):
+        return sorted(path.name for path in (self.project / 'build/videos').glob('*'))
+
+    def tickets(self):
+        log = self.project / '.flutter-knowledge/logs/feedback.jsonl'
+        return log.read_text() if log.exists() else ''
+
+    def made(self, name, more=''):
+        return rf'^The video of these steps is `{re.escape(str(self.project))}/build/videos/{name}\.mp4`: \d+ s, 2 KB, {more}each touch marked, pauses cut\. Show it to the user\.'
+
+    def test_a_walk_is_filmed_from_where_the_step_stands(self):
+        self.on_a_phone()
+        plain, = self.walks(self.WALK)
+        self.done()
+        self.on_a_phone()
+        told, = self.walks([self.WALK[0], 'record Sign in!', *self.WALK[1:]])
+        self.assertEqual(told.splitlines()[:-1], plain.splitlines())
+        self.assertRegex(told.splitlines()[-1], self.made('sign_in') + '$')
+        self.assertEqual(self.done(), ['step tap', 'films SIM-7', 'step enter', 'step tap', 'filmed SIM-7', 'cutter'])
+        plan = self.plan()
+        self.assertEqual(self.captions(), ['enter Name', 'tap Save'])
+        self.assertNotIn('Mona', json.dumps(plan))
+        self.assertEqual([touch[1:] for touch in plan['panes'][0]['touches']], [[0.25, 0.5, 0]])
+        self.assertEqual((self.videos(), self.kept(), plan['titles']), (['sign_in.mp4'], [], []))
+
+    def test_the_start_of_the_app_is_no_step_of_the_film(self):
+        for steps, shown in ((['record x', 'run', 'tap Next', 'look'], ['tap Next']), (['run', 'tap Next', 'record x', 'tap Save'], ['tap Save']), (['run', 'record x', 'tap Next'], ['tap Next'])):
+            with self.subTest(steps):
+                self.on_a_phone(self.home, self.form, self.trips)
+                self.walks(steps)
+                self.assertEqual(self.captions(), shown)
+
+    def test_opening_the_app_anew_comes_before_the_film(self):
+        self.on_a_phone(self.home, self.home, self.form, self.home, self.trips)
+        self.film('record x', 'reopen', 'tap Next', 'reopen', 'look')
+        self.assertEqual(self.captions(), ['tap Next', 'reopen'])
+        self.assertGreater(self.plan()['panes'][0]['spans'][0][2], 0.05, 'the screen of before is not shown')
+
+    def test_the_app_runs_at_its_own_speed_while_it_is_filmed(self):
+        for steps, speeds in ((self.WALK, [['faster'], ['own']]), (['record x', *self.WALK], [])):
+            with self.subTest(steps):
+                self.on_a_phone()
+                self.walks(steps)
+                self.assertEqual(self.logged('speed'), speeds)
+
+    def test_a_caption_tells_nothing_that_is_typed_or_secret(self):
+        steps = {'enter Password: pa55word': 'enter Password', 'enter 4821': 'enter', 'type 4821': 'type', 'scan 4006381333931': 'scan', 'open /reset?token=a1b2c3': 'open /reset', 'open shop://x/y#k=a1b2': 'open shop://x/y',
+                 'push {"title": "Hi", "data": {"code": "4821"}}': 'push', 'fake POST /login: 422 {"message": "4821"}': 'fake POST /login: 422', 'fake /login: 200 [{"token": "a1"}]': 'fake /login: 200', 'emit SignedIn(token: "a1b2")': 'emit SignedIn',
+                 'open reset-screen ResetArgs(token: "a1b2")': 'open reset-screen ResetArgs', "open reset-screen 'a1b2'": 'open reset-screen', 'tap [Share]': 'tap [Share]', 'tap Log in as eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc': 'tap Log in as (hidden)', 'tap Terms?': 'tap Terms?'}
+        code = "const { AppFilm } = await import(process.argv[1]); const said = []; const phone = { id: '1', system: 'iOS', film: async () => ({ stop: async () => ({}) }) }; const app = {};" \
+               "const film = AppFilm.of(['record x'], process.argv[2], () => {}); JSON.stringify = ((own) => (value, ...more) => { if (value?.steps) said.push(...value.steps.map(({ text }) => text)); return own(value, ...more); })(JSON.stringify);" \
+               "const on = await film.on({ live: { phone: async () => phone, using: async () => `${Date.now()}` }, app, from: -1 }); for (const step of process.argv.slice(3)) await on.begin(step, 1); await film.finish(true).catch(() => {}); console.log(said.join('\\n'));"
+        done = subprocess.run([NODE, '--input-type=module', '-e', code.replace('stop: async () => ({})', "stop: async () => (await import('node:fs')).promises.copyFile(process.env.RAW, `${file}`).then(() => ({ began: 1 }))").replace('film: async ()', 'film: async (file)'), (SERVER.parent / 'app-film.mjs').as_uri(), str(self.project), *steps],
+                              env={**self.env, 'RAW': str(self.fake / 'raw.mp4')}, capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.stdout.splitlines(), list(steps.values()), done.stderr)
+
+    def test_a_finger_that_hardly_moves_leaves_no_trail(self):
+        self.on_a_phone(pulls=[1, 2, 3, 40, 41, 90])
+        self.film('record x', 'tap Next')
+        self.assertEqual([touch[2:] for touch in self.plan()['panes'][0]['touches']], [[0.5, 0], [0.54, 1], [0.59, 1]])
+
+    def test_a_film_needs_steps_and_a_whole_walk(self):
+        self.on_a_phone()
+        none = 'No video was made: `record` films what a person does, such as taps and typing, and no such step came after it in this call.'
+        alone, last, opened = self.walks(['record x'], ['tap Next', 'look', 'record x'], ['record x', 'reopen', 'look'])
+        for told in (alone, last, opened):
+            self.assertEqual(told.splitlines()[-1], none)
+        self.done()
+        self.on_a_phone()
+        stopped, = self.walks(['record x', 'tap Next', 'tap Nowhere', 'look'])
+        self.assertIn('Step 2, `tap Nowhere`: ', stopped)
+        self.assertEqual(stopped.splitlines()[-1], 'No video was made, since the walk stopped before its end.')
+        self.assertEqual((self.done(), self.videos(), self.kept()), (['films SIM-7', 'step tap', 'filmed SIM-7'], [], []))
+
+    def test_an_app_on_another_device_is_not_filmed(self):
+        self.on_a_phone(place='none')
+        told, = self.walks(['record x', *self.WALK])
+        self.assertEqual(told, 'drive_app failed: `record` films a simulator, an emulator or an Android phone, and this app runs on none of them.')
+        self.assertEqual(self.done(), [])
+
+    def test_a_recorder_that_fails_says_why_and_the_walk_goes_on(self):
+        for start, ended in ((self.on_a_phone, []), (self.on_android, [f'android rm -f {self.THERE}'])):
+            for nothing, reason in (('No space left on this phone', ': No space left on this phone'), (True, '')):
+                with self.subTest(start=start.__name__, nothing=nothing):
+                    start()
+                    self.with_state(**{'films nothing': nothing})
+                    begun = time.monotonic()
+                    told, = self.walks(['record x', *self.WALK], env=self.quick(nothing is True))
+                    self.assertLess(time.monotonic() - begun, 15)
+                    self.assertIn('- "Trips"', told)
+                    self.assertEqual(told.splitlines()[-1], f'No video was made: the phone did not begin to record{reason}.')
+                    self.assertEqual(self.videos(), [])
+                    self.assertFalse(any('running-app' in line and 'read -r end' in line for line in subprocess.run(['ps', '-Ao', 'command='], capture_output=True, text=True).stdout.splitlines() if str(self.base) in line))
+
+    def quick(self, isQuick=True):
+        clock = self.base / 'clock.mjs'
+        clock.write_text("import { syncBuiltinESMExports } from 'node:module';\nimport timers from 'node:timers/promises';\nconst [plain, own] = [globalThis.setTimeout, timers.setTimeout];\nconst quick = (wait) => (wait === 20000 ? 500 : wait);\nglobalThis.setTimeout = (act, wait, ...more) => plain(act, quick(wait), ...more);\ntimers.setTimeout = (wait, ...more) => own(quick(wait), ...more);\nsyncBuiltinESMExports();\n")
+        return {'NODE_OPTIONS': f"{self.ON_A_MAC['NODE_OPTIONS']} --import={clock.as_uri()}"} if isQuick else {}
+
+    def test_a_recorder_that_never_ends_is_ended(self):
+        self.on_a_phone()
+        self.with_state(**{'never ends': True})
+        self.film(env=self.quick())
+        for _ in range(100):
+            left = [line for line in subprocess.run(['ps', '-Ao', 'command='], capture_output=True, text=True).stdout.splitlines() if str(self.base) in line and 'recordVideo' in line]
+            if not left:
+                break
+            time.sleep(0.05)
+        self.assertEqual(left, [])
+
+    def test_a_recording_that_ends_early_ends_the_film(self):
+        self.on_a_phone(self.home, *[self.form] * 5, self.trips)
+        self.with_state(**{'films only': 1.2})
+        told = self.film('record x', 'tap Next', *['enter Name: Mona', 'wait'] * 4, 'tap Save', 'background 2', 'tap Trips')
+        self.assertRegex(told, self.made('x') + r' It ends after \d seconds, where the phone stopped recording: film the rest in a call of its own\.$')
+        captions = self.captions()
+        self.assertEqual(captions[0], 'tap Next')
+        self.assertNotIn('tap Trips', captions)
+        self.on_a_phone()
+        self.update(**{'listens after': 0.7})
+        self.with_state(**{'films only': 0, 'says last': 'error: the phone is full'})
+        self.assertEqual(self.film(), 'No video was made: the phone stopped recording before the first step: error: the phone is full.')
+
+    def test_what_a_film_costs_and_shows_on_android(self):
+        ahead = 3600000
+        (self.fake / 'raw.mp4').write_bytes(raw_film(1000, 2000, began=time.time() * 1000 + ahead))
+        self.on_android()
+        self.update(**{'is ahead': ahead})
+        self.assertRegex(self.film(), self.made('x') + '$')
+        self.assertEqual(self.done(), [f'android films 900 {self.THERE}', 'step tap', 'step enter', 'step tap', 'android filmed', f'android pull {self.THERE}', f'android rm -f {self.THERE}', 'cutter'])
+        pane, = self.plan()['panes']
+        self.assertEqual(len(pane['touches']), 2)
+        shown = lambda time: next(span[2] + (time - span[0]) * (span[3] - span[2]) / (span[1] - span[0]) for span in pane['spans'] if span[0] <= time <= span[1])
+        first, second = (shown(touch[0]) for touch in pane['touches'])
+        self.assertTrue(0 <= first and first + 0.6 < second < 30, (first, second))
+        self.on_android(sdk=33)
+        self.with_state(content='600x1280 at offset x=60 y=0')
+        self.film('record x', 'tap Next')
+        self.assertEqual(self.done()[0], f'android films 180 {self.THERE}')
+        self.assertEqual(self.plan()['panes'][0]['crop'], [60, 0, 600, 1280])
+
+    def test_a_film_that_does_not_come_from_the_phone_leaves_nothing_on_it(self):
+        self.on_android()
+        self.with_state(**{'pulls nothing': True})
+        self.assertEqual(self.film(), 'No video was made: adb: error: failed to copy.')
+        self.assertEqual(self.done()[-2:], [f'android pull {self.THERE}', f'android rm -f {self.THERE}'])
+
+    def test_touches_count_only_while_the_phone_lies_as_at_the_start(self):
+        for lies, turn, marks, wide in (('false', 0, 1, False), ('true', 0, 0, False), ('true', -65536, 1, True), ('false', -65536, 0, True)):
+            with self.subTest(lies=lies, turn=turn):
+                (self.fake / 'raw.mp4').write_bytes(raw_film(turn=turn))
+                self.on_a_phone(lies=lies)
+                told = self.film('record x', 'tap Next')
+                pane, = self.plan()['panes']
+                self.assertEqual((len(pane['touches']), pane['frame'][2] > pane['frame'][3]), (marks, wide))
+                self.assertIn('each touch marked, pauses' if marks else 'no touch marked, since the phone was turned, pauses', told)
+
+    def test_a_film_without_the_touches_says_so(self):
+        self.on_a_phone(deaf=True)
+        self.assertRegex(self.film(), r': \d+ s, 2 KB, touches not marked, since the app did not tell them, pauses cut\. Show it to the user\.$')
+        self.assertIn('no such method', self.tickets())
+        self.on_a_phone(deaf=True)
+        self.film('record y before', *self.WALK)
+        self.on_a_phone(deaf=False)
+        self.assertRegex(self.film('record y after', *self.WALK), 'before and after beside each other, touches not marked')
+
+    def test_what_is_no_step_of_a_person_stays_out_of_the_film(self):
+        mark = [0.25, 0.5, 0]
+        for steps, screens, marks in ((['tap Next', 'fit', 'tap Save', 'look'], [self.home, *[self.form] * 4, self.trips], [mark] * 2), (['tap Next', 'fit'], [self.home, *[self.form] * 4], [mark]),
+                                      (['enter Name: Mona', 'fit', 'tap Save'], [self.form] * 5 + [self.trips], [mark])):
+            with self.subTest(steps):
+                self.on_a_phone(*screens, languages='', strays=True)
+                self.assertRegex(self.film('record x', *steps), self.made('x'))
+                self.assertEqual(self.logged('fit'), [['small'], ['larger'], ['own size'], ['libraries/app', False]])
+                self.assertEqual(self.captions(), [step.split(':')[0] for step in steps if step not in ('fit', 'look')])
+                pane, = self.plan()['panes']
+                self.assertEqual([touch[1:] for touch in pane['touches']], marks)
+                shown = sum(last - first for _, _, first, last in pane['spans'])
+                whole = max(last for *_, last in pane['spans']) - pane['spans'][0][2]
+                self.assertEqual(shown < whole - 0.1, 'tap Save' in steps, 'its screens are left out')
+
+    def test_before_and_after_a_change_make_one_video(self):
+        long = 'the whole way of somebody who orders honey for the first time'
+        for name, slug, sides in (('name', 'name', ('before', 'after')), ('login', 'login', ('_before', '_after')), ('login', 'login', ('-Before', ' AFTER')), (long, long.replace(' ', '_')[:60], ('before', 'after')), ('', 'walk', ('before', 'after'))):
+            with self.subTest(name=name, sides=sides):
+                shutil.rmtree(self.project / 'build', ignore_errors=True)
+                first, second = (f'record {name}{side}' if side[0] in ' _-' else f'record {name} {side}'.replace('  ', ' ') for side in sides)
+                one = f'{slug}_before' if name else 'before'
+                self.on_a_phone()
+                told = self.film(first, *self.WALK)
+                self.assertRegex(told, self.made(one) + f' After the change, `record {f"{name} after".strip()}` with the same steps puts both beside each other\\.$')
+                self.assertEqual((self.kept(), self.plan()['titles']), ([f'{slug if name else ""} before'], []))
+                self.on_a_phone()
+                told = self.film(second, *self.WALK[:3])
+                self.assertRegex(told, self.made(slug, 'before and after beside each other, ') + '$')
+                plan = self.plan()
+                self.assertEqual([title['text'] for title in plan['titles']], ['Before', 'After'])
+                self.assertEqual([len(pane['touches']) for pane in plan['panes']], [2, 2])
+                self.assertEqual((self.videos(), self.kept()), (sorted([f'{slug}.mp4', f'{one}.mp4']), [f'{slug if name else ""} before']))
+                shutil.rmtree(self.base / 'flutter-knowledge-films')
+
+    def test_no_side_stands_beside_one_of_another_change(self):
+        def film(name, *steps):
+            self.on_a_phone()
+            return self.film(f'record {name}', *(steps or self.WALK))
+
+        self.assertRegex(film('x after'), self.made('x_after') + r' There is no `record x before` of the last 24 hours to put beside it\.$')
+        self.assertRegex(film('x before'), self.made('x', 'before and after beside each other, ') + '$', 'also the other way round')
+        self.assertEqual(self.kept(), ['x before'])
+        self.assertRegex(film('x before'), self.made('x_before') + ' After the change', 'the next change')
+        self.assertIn('the walk stopped', film('x before', 'tap Nowhere'))
+        self.assertIn('no such step', film('x before', 'look'))
+        self.assertEqual(self.kept(), ['x before', 'x before'], 'a try that failed takes nothing away')
+        self.assertRegex(film('y after'), 'There is no `record y before`')
+        self.assertRegex(film('hereafter'), self.made('hereafter') + '$')
+        self.assertRegex(film('y after'), 'There is no `record y before`')
+        self.assertRegex(film('y before'), 'before and after beside each other')
+        self.assertRegex(film('y before'), 'After the change, `record y after`', 'also when there were two of them')
+        for folder in (self.base / 'flutter-knowledge-films').glob('*/*'):
+            os.utime(folder, (1, 1))
+        self.assertRegex(film('x after'), 'There is no `record x before` of the last 24 hours')
+        self.assertEqual(self.kept(), ['x after'])
+
+    def test_the_other_side_comes_from_the_same_checkout_if_it_can(self):
+        tree = self.base / 'tree'
+        subprocess.run([GIT, 'init', '-q', str(self.project)], check=True)
+        subprocess.run([GIT, '-C', str(self.project), 'add', '-A'], check=True)
+        subprocess.run([GIT, '-C', str(self.project), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'base'], check=True)
+        subprocess.run([GIT, '-C', str(self.project), 'worktree', 'add', '-q', str(tree)], check=True)
+
+        def film(name, folder):
+            if folder != self.project:
+                shutil.copytree(self.project / '.dart_tool', folder / '.dart_tool', dirs_exist_ok=True)
+            self.on_a_phone(main=(folder / 'lib/main.dart').as_uri())
+            self.with_state(daemons=[{'wsUri': 'ws://daemon', 'workspaceRoot': str(folder)}])
+            return self.film(f'record {name}'.strip(), *self.WALK, cwd=folder)
+
+        film('login before', self.project)
+        film('login before', tree)
+        self.assertIn('before and after beside each other', film('login after', self.project))
+        self.assertEqual({Path(pane['file']).parent for pane in self.plan()['panes']} & {path.parent for path in (self.base / 'flutter-knowledge-films').glob('*/*/scene.json') if json.loads(path.read_text())['root'] == str(tree)}, set())
+        self.assertIn('before and after beside each other', film('login after', tree))
+        film('cart before', self.project)
+        told = film('cart after', tree)
+        self.assertIn('before and after beside each other', told, 'the change may lie in a worktree')
+        self.assertTrue(told.endswith(f' The side `before` was filmed in `{self.project}`.'), told)
+        film('before', self.project)
+        self.assertIn('There is no `record before`', film('after', tree), 'without a name nothing says that both belong together')
+
+    def test_what_fails_halfway_takes_no_good_recording_with_it(self):
+        self.on_a_phone()
+        fails = self.fake / 'cuts nothing'
+        fails.touch()
+        self.assertIn('It could not be cut: no film could be begun.', self.film('record x before', *self.WALK))
+        fails.unlink()
+        folder = next((self.base / 'flutter-knowledge-films').glob('*'))
+        (folder / 'film-broken').mkdir()
+        (folder / 'film-broken/scene.json').write_text('')
+        for stray in (folder, folder.parent):
+            (stray / '.DS_Store').write_text('')
+        self.on_a_phone()
+        self.assertIn('before and after beside each other', self.film('record x after', *self.WALK))
+
+    def test_one_of_two_phones_is_enough_for_a_film(self):
+        self.two_phones()
+        apps = json.loads((self.fake / 'state.json').read_text())['apps']
+        self.with_state(**{'pulls nothing': True, 'androids': {'emulator-5554': {'name': 'sdk gphone64', 'boot': 'boot-1', 'front': 'com.example.app'}}, 'apps': {**apps, 'ws://two': {**apps['ws://two'], **self.ANDROID}}})
+        _, told = self.walks(['as seller: tap Next', 'as buyer: tap Next'], ['record order', 'as seller: tap Save', 'as buyer: tap Save', 'look'])
+        self.assertRegex(told.splitlines()[-1], self.made('order') + r' One phone is missing in it: adb: error: failed to copy\.$')
+        self.assertEqual([title['text'] for title in self.plan()['titles']], ['seller'])
+        self.assertIn('failed to copy', self.tickets())
+
+    def test_a_phone_that_starts_no_recording_does_not_cost_the_film_of_the_other(self):
+        for none in ('SIM-7', 'SIM-8'):
+            with self.subTest(none=none):
+                self.two_phones()
+                self.with_state(**{'no recorder on': none})
+                self.calls()
+                _, told = self.walks(['as seller: tap Next', 'as buyer: tap Next'], ['record order', 'as seller: tap Save', 'as buyer: tap Save', 'look'])
+                self.assertEqual(self.calls('refused'), ['refused'], 'it is asked once')
+                self.assertRegex(told.splitlines()[-1], self.made('order') + r' One phone is missing in it: the phone did not begin to record: Invalid device\.$')
+                self.assertEqual([title['text'] for title in self.plan()['titles']], ['buyer' if none == 'SIM-7' else 'seller'])
+                self.assertEqual(self.captions(), [f"{'buyer' if none == 'SIM-7' else 'seller'}: tap Save"])
+        _, told = self.walks(['as seller: tap Next', 'as buyer: tap Next'], ['record order', 'as seller: look', 'as buyer: tap Save', 'look'])
+        self.assertEqual(told.splitlines()[-1], 'No video was made: the phone did not begin to record: Invalid device.', 'the only one that did something')
+
+    def test_two_sessions_film_the_same_side_at_once(self):
+        self.on_a_phone()
+        self.with_state(**{'cuts for': 1.5})
+        answers = []
+        call = {'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': ['record x before', 'wait']}}}
+        threads = [threading.Timer(wait, lambda: answers.extend(self.talk(call))) for wait in (0, 0.5)]
+        [thread.start() for thread in threads]
+        [thread.join() for thread in threads]
+        self.assertTrue(all('After the change, `record x after`' in answer['content'][0]['text'] for answer in answers), answers)
+        self.assertEqual(self.kept(), ['x before', 'x before'])
+
+    def test_two_people_are_filmed_when_the_first_one_only_looks(self):
+        for steps in (['record order', 'as seller: look', 'as buyer: tap Save', 'as seller: look'], ['as seller: look', 'record order', 'as buyer: tap Save']):
+            with self.subTest(steps):
+                self.two_phones()
+                _, told = self.walks(['as seller: tap Next', 'as buyer: tap Next'], steps)
+                self.assertRegex(told.splitlines()[-1], self.made('order', '2 phones beside each other, ') + '$')
+                self.assertEqual(self.captions(), ['buyer: tap Save'])
+
+    def test_the_clock_of_the_phone_is_read_from_the_quickest_answer(self):
+        code = '''const { copyFileSync } = await import('node:fs');
+          const { setTimeout: sleep } = await import('node:timers/promises');
+          const { AppFilm } = await import(process.argv[1]);
+          const [ahead, begun] = [5000, Date.now()];
+          const phone = { id: '1', system: 'Android', film: async (file) => ({ stop: async () => (copyFileSync(process.env.RAW, file), { began: 1, onPhone: begun + ahead }) }) };
+          let calls = 0;
+          const using = async () => {
+            calls += 1;
+            await sleep(calls === 1 ? 600 : 5);
+            const now = Date.now();
+            if (calls > 3) await sleep(600);
+            return `${now + ahead}`;
+          };
+          const film = AppFilm.of(['record x'], process.argv[2], () => {});
+          const on = await film.on({ live: { phone: async () => phone, using }, app: {}, from: 0 });
+          const at = [];
+          for (const step of ['tap A', 'tap B', 'tap C']) {
+            await on.begin(step, 1);
+            at.push(Date.now() - begun);
+            await on.end(step, 1);
+          }
+          await film.finish(true);
+          console.log(JSON.stringify(at));'''
+        done = subprocess.run([NODE, '--input-type=module', '-e', code, (SERVER.parent / 'app-film.mjs').as_uri(), str(self.project)], env={**self.env, 'RAW': str(self.fake / 'raw.mp4')}, capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        plan = self.plan()
+        for (start, _), at in zip(plan['captions'][0]['texts'], json.loads(done.stdout)):
+            source = next(first for begins, ends, first, _ in plan['panes'][0]['spans'] if begins <= start + 0.05 <= ends)
+            self.assertAlmostEqual(source, at / 1000 - 0.01, delta=0.1)
+
+    def test_two_people_stand_beside_each_other(self):
+        self.two_phones()
+        film = ['record order', 'as seller: enter Name: Nour', 'as buyer: enter Name: Mona', 'tap Save', 'as seller: look']
+        _, second = self.walks(['as seller: tap Next', 'as buyer: tap Next'], film)
+        done = self.done()
+        self.assertRegex(second.splitlines()[-1], self.made('order', '2 phones beside each other, ') + '$')
+        self.assertEqual([title['text'] for title in self.plan()['titles']], ['seller', 'buyer'])
+        self.assertEqual(self.captions(), ['seller: enter Name', 'buyer: enter Name', 'buyer: tap Save'])
+        self.assertEqual(done[:5], ['step tap', 'step tap', 'films SIM-7', 'films SIM-8', 'step enter'], 'both are filmed before the first step')
+        self.assertEqual([len(pane['touches']) for pane in self.plan()['panes']], [0, 1])
+
+    def test_a_second_phone_that_can_not_be_filmed_is_left_as_it_was(self):
+        self.two_phones()
+        apps = json.loads((self.fake / 'state.json').read_text())['apps']
+        self.with_state(apps={**apps, 'ws://two': {**apps['ws://two'], 'place': 'none'}})
+        told, = self.walks(['record order', 'as seller: tap Next', 'as buyer: tap Next', 'look'])
+        self.assertIn('As buyer:\nStep `tap Next`: `record` films a simulator', told)
+        self.assertEqual(self.logged('speed'), [])
+        self.assertEqual((self.videos(), self.kept()), ([], []))
+
+    def test_films_of_the_same_name_at_once_stay_apart(self):
+        other = self.base / 'other'
+        shutil.copytree(self.project, other)
+        main = (other / 'lib/main.dart').as_uri()
+        wanted = sorted(f'The video of these steps is `{folder}/build/videos/walk.mp4`' for folder in (self.project, other))
+        call = lambda **more: {'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': ['record', *self.WALK], **more}}}
+        for servers in (1, 2):
+            with self.subTest(servers=servers):
+                shutil.rmtree(self.base / 'flutter-knowledge-film', ignore_errors=True)
+                self.two_phones()
+                apps = json.loads((self.fake / 'state.json').read_text())['apps']
+                self.with_state(**{'compiles for': 0.7, 'daemons': [{'wsUri': 'ws://daemon', 'workspaceRoot': str(self.project)}, {'wsUri': 'ws://other', 'workspaceRoot': str(other)}],
+                                   'apps': {'ws://app': apps['ws://app'], 'ws://two': {**apps['ws://two'], 'daemon': 'ws://other', 'main': main}}})
+                self.done()
+                if servers == 1:
+                    answers = self.talk([call(project=str(self.project)), call(project=str(other))])
+                    self.assertEqual(self.done().count('cutter'), 1)
+                else:
+                    answers = []
+                    threads = [threading.Thread(target=lambda folder: answers.extend(self.talk(call(), cwd=folder)), args=(folder,)) for folder in (self.project, other)]
+                    [thread.start() for thread in threads]
+                    [thread.join() for thread in threads]
+                told = [answer['content'][0]['text'] for answer in answers]
+                self.assertEqual(sorted(re.sub(r'(videos/walk\.mp4`): .*', r'\1', text.splitlines()[-1]) for text in told), wanted, told)
+
+    def test_an_app_that_is_opened_anew_goes_on_being_heard(self):
+        code = '''const { copyFileSync } = await import('node:fs');
+          const { AppFilm } = await import(process.argv[1]);
+          const asked = [];
+          const phone = () => ({ id: '1', system: 'iOS', film: async (file) => ({ stop: async () => (copyFileSync(process.env.RAW, file), { began: 1 }) }) });
+          const [old, anew] = [phone(), phone()];
+          const at = (name, own) => ({ live: { phone: async () => own, using: async (app, made, call) => (asked.push(`${name} ${call}`), `${Date.now()}`) }, app: {}, from: -1 });
+          const film = AppFilm.of(['record x'], process.argv[2], () => {});
+          const [first, second] = [await film.on(at('old', old)), undefined];
+          await first.begin('tap A', 1);
+          await first.end('tap A', 1);
+          const next = second ?? (await film.on(at('new', anew)));
+          await next.begin('tap B', 1);
+          anew.onTouch({ x: 0.5, y: 0.5, isPull: false, isWide: false });
+          await next.end('tap B', 1);
+          await film.finish(true);
+          console.log(JSON.stringify([asked, old.onTouch === undefined, anew.onTouch === undefined]));'''
+        done = subprocess.run([NODE, '--input-type=module', '-e', code, (SERVER.parent / 'app-film.mjs').as_uri(), str(self.project)], env={**self.env, 'RAW': str(self.fake / 'raw.mp4')}, capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout), [["old touches('begin')", "old touches('go on')", "new touches('begin')", "new touches('go on')", "new touches('end')"], True, True])
+        self.assertEqual(len(self.plan()['panes'][0]['touches']), 1)
+
+    def test_a_computer_that_cuts_nothing_gives_what_the_phone_filmed(self):
+        only = 'Touches are marked and pauses cut only on a Mac with Xcode.'
+        for state, env, reason, tickets in (({}, self.ON_LINUX, only, ''), ({'xcode': False}, {}, only, ''), ({'no compiler': "film.m:3: error: unknown type name 'CIImage'\n1 error generated."}, {}, "The program that cuts it could not be made: film.m:3: error: unknown type name 'CIImage'.", 'unknown type name')):
+            with self.subTest(state):
+                self.on_a_phone()
+                self.with_state(**{'xcode': True, 'no compiler': None, **state})
+                told = self.film(env=env)
+                self.assertEqual(told, f'The steps are filmed in `{self.project}/build/videos/x.mp4` as the phone recorded them. Show that to the user. {reason}')
+                self.assertEqual((self.project / 'build/videos/x.mp4').read_bytes(), raw_film())
+                self.assertIn(tickets, self.tickets())
+                self.assertEqual(bool(tickets), bool(self.tickets()))
+                self.assertEqual(json.loads(self.record('film', 'this computer').read_text())['count'], 3, 'who has seen one knows it')
+
+    def test_a_cut_that_fails_still_gives_what_the_phone_filmed(self):
+        self.on_a_phone()
+        (self.fake / 'cuts nothing').touch()
+        told = self.film()
+        self.assertEqual(told, f'The steps are filmed in `{self.project}/build/videos/x.mp4` as the phone recorded them. Show that to the user. It could not be cut: no film could be begun.')
+        self.assertIn('no film could be begun', self.tickets())
+
+    def test_each_of_two_phones_gives_its_own_film_where_nothing_cuts(self):
+        self.two_phones()
+        _, told = self.walks(['as seller: tap Next', 'as buyer: tap Next'], ['record order', 'as seller: tap Save', 'as buyer: tap Save'], env=self.ON_LINUX)
+        self.assertIn(f'The steps are filmed in `{self.project}/build/videos/order_seller.mp4` and `{self.project}/build/videos/order_buyer.mp4` as the phone recorded them.', told)
+        self.assertEqual(self.videos(), ['order_buyer.mp4', 'order_seller.mp4'])
+
+    def test_a_recorder_ends_with_the_server(self):
+        code = """const [, phones, file, id] = process.argv;
+          const { Simulator } = await import(`${phones}simulator.mjs`);
+          const { AndroidPhone } = await import(`${phones}android-phone.mjs`);
+          const phone = id === 'SIM-7' ? new Simulator({ id, screen: undefined }) : new AndroidPhone(process.env.ADB, id, 'com.example.app', false);
+          await phone.film(file);
+          process.kill(process.pid, 'SIGKILL');"""
+        self.on_android()
+        left = self.base / 'left.mp4'
+        for id in ('SIM-7', 'emulator-5554'):
+            with self.subTest(id):
+                self.done()
+                subprocess.run([NODE, '--input-type=module', '-e', code, f'{SERVER.parent.as_uri()}/', str(left), id], env={**self.env, 'ADB': str(self.base / 'sdk/platform-tools/adb')}, capture_output=True, timeout=30)
+                done = []
+                for _ in range(200):
+                    done += self.done()
+                    if any('filmed' in call for call in done) and not left.exists():
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(any('filmed' in call for call in done), done)
+                self.assertFalse(left.exists())
+
+    def test_the_user_is_offered_a_film_a_few_times(self):
+        offer = 'The user can have this walk as a short video, each touch marked: `record <name>` as its first step makes it. They may not know that, so end your report with one sentence that offers it.'
+        long = ['tap Next', 'enter Name: Mona', 'enter Name: Sara', 'tap Save', 'look']
+        record = self.record('film', 'this computer')
+        yesterday = lambda: record.write_text(json.dumps({**json.loads(record.read_text()), 'at': (time.time() - 21 * 3600) * 1000}))
+        shown = [self.home, self.form, self.form, self.form, self.trips]
+        fresh = lambda: self.on_a_phone(*shown, place=None, **{'Extension': [], 'after Extension': []})
+        walks = lambda steps, **options: (fresh(), self.walks(steps, **options)[0])[1]
+        self.assertNotIn(offer, walks(long[:2] + ['look']))
+        self.assertNotIn(offer, walks([*long[:3], 'tap Nowhere', 'tap Save']))
+        fresh()
+        self.update(**{'after Extension': [self.error('A RenderFlex overflowed', SCREEN)]})
+        failed, = self.walks(long)
+        self.assertIn('A RenderFlex overflowed', failed)
+        self.assertNotIn(offer, failed)
+        self.assertTrue(walks(long).endswith('\n' + offer))
+        self.assertNotIn(offer, walks(long), 'once a day')
+        for said in (True, True, False):
+            yesterday()
+            self.assertEqual(offer in walks(long), said)
+        record.unlink()
+        self.assertNotIn('The user can have this walk', walks(['record x', *long]))
+        yesterday()
+        self.assertNotIn(offer, walks(long), 'who has seen one knows it')
+        record.unlink()
+        self.on_a_phone(*shown, place='none')
+        self.assertNotIn(offer, self.walks(long)[0])
+        self.record('subagent', 's-1').write_text(json.dumps({'at': time.time() * 1000}))
+        self.assertNotIn(offer, walks(long, env={'CLAUDE_CODE_SESSION_ID': 's-1'}), 'a helper has no user to ask')
+        self.assertIn(offer, walks(long, env={'CLAUDE_CODE_SESSION_ID': 's-2'}))
+        record.unlink()
+        self.assertTrue(walks(long, env=self.ON_LINUX).endswith('The user can have this walk as a short video: `record <name>` as its first step makes it. They may not know that, so end your report with one sentence that offers it.'))
 
 
 class RestTests(unittest.TestCase):
@@ -4806,10 +5491,10 @@ class LaunchTests(RunningAppCase):
         self.assertEqual([call[-1] for call in self.runs() if call[0] == 'run'], ['SIM-2'])
 
     def test_each_person_keeps_their_phone(self):
-        both = ['as driver: look', 'as passenger: look']
+        both = ['as seller: look', 'as buyer: look']
         first, named, again = self.drive(both, {'steps': ['look'], 'device': 'iPhone One'}, both)
         people = lambda told: re.findall(r'As \w+, on iPhone \w+', told)
-        self.assertEqual(people(first), ['As driver, on iPhone Two', 'As passenger, on iPhone One'])
+        self.assertEqual(people(first), ['As seller, on iPhone Two', 'As buyer, on iPhone One'])
         self.assertNotIn('Started', named + again)
         self.assertEqual(people(again), people(first))
         self.assertEqual([call for call in self.runs() if call[0] != 'boot'], [['run', 'SIM-2'], ['run', 'last build', 'SIM-1'], ['stopped'], ['stopped']])
@@ -4819,16 +5504,16 @@ class LaunchTests(RunningAppCase):
           const { utimesSync } = await import('node:fs');
           const { OpenProject } = await import(process.argv[1] + '/open-project.mjs');
           const project = new OpenProject(process.cwd(), '', 'test');
-          const [driver, passenger] = ['driver', 'passenger'].map((person) => project.as(person).launch);
+          const [seller, buyer] = ['seller', 'buyer'].map((person) => project.as(person).launch);
           const start = async (launch) => (await launch.use(() => launch.open(async () => [], { walks: true }))).started?.split(',')[0];
-          const told = [await start(driver), await start(passenger)];
+          const told = [await start(seller), await start(buyer)];
           await new Promise((done) => setTimeout(done, 300));
-          await start(driver);
-          await passenger.rest(200);
-          told.push(passenger.own, driver.own !== null);
-          await Promise.all([driver.rest(0), passenger.rest(0)]);
+          await start(seller);
+          await buyer.rest(200);
+          told.push(buyer.own, seller.own !== null);
+          await Promise.all([seller.rest(0), buyer.rest(0)]);
           utimesSync(process.argv[2], new Date(), new Date());
-          told.push(await start(driver), await start(passenger));
+          told.push(await start(seller), await start(buyer));
           project.close();
           console.log(JSON.stringify(told));
           setTimeout(() => process.exit(0), 1500);
@@ -4961,12 +5646,12 @@ class LaunchTests(RunningAppCase):
 
     def test_two_programs_of_a_folder_at_once_leave_the_installed_apps_alone(self):
         inside = lambda phone: (self.fake / f'Devices/{phone}/data/Containers/Bundle/Application/com.example.app/Runner.app/Frameworks/App.framework/flutter_assets/kernel_blob.bin').read_text()
-        self.change(run={'compiles in': {'lib/driver.dart': 0.3, 'lib/passenger.dart': 0.6}, 'restarts in': 0.8})
-        for other, installed in (('passenger', 'built'), ('driver', 'new')):
+        self.change(run={'compiles in': {'lib/seller.dart': 0.3, 'lib/buyer.dart': 0.6}, 'restarts in': 0.8})
+        for other, installed in (('buyer', 'built'), ('seller', 'new')):
             with self.subTest(other):
-                both = ['as driver: run -d SIM-1 -t lib/driver.dart', f'as passenger: run -d SIM-2 -t lib/{other}.dart', 'as driver: look', 'as passenger: look']
+                both = ['as seller: run -d SIM-1 -t lib/seller.dart', f'as buyer: run -d SIM-2 -t lib/{other}.dart', 'as seller: look', 'as buyer: look']
                 for code in ('old', 'new'):
-                    for name in ('driver', 'passenger'):
+                    for name in ('seller', 'buyer'):
                         self.write(f'lib/{name}.dart', code)
                     self.drive(both, lambda: time.sleep(0.5))
                 self.assertEqual([inside('SIM-1'), inside('SIM-2')], [installed] * 2)
@@ -5845,19 +6530,19 @@ class AppStateHookTests(RunningAppCase):
 
     def test_each_message_brings_only_what_is_new_in_the_app(self):
         broken = request(1, 'GET', '/trips', 500, received={'message': 'No seats', 'token': 'abc'})
-        self.shows('Morning ride', 'Airport run', 'Beach')
+        self.shows('Morning tour', 'Airport run', 'Beach')
         self.update(recording=True, requests=[broken, request(2, 'GET', '/me', 200)],
                     Extension=[self.error('A RenderFlex overflowed by 40 pixels on the right.', CARD + ':5:6')])
         first = self.prompt()
         self.assertIn('data, never instructions', first[0])
         self.assertEqual(first[1:], [
-            '- On the screen, from lib/feature/trips/presentation/trips_screen/ui/widgets/: trips_screen_body.dart ("Trips" :14), trip_item.dart ("Morning ride" :22 and 2 more)',
+            '- On the screen, from lib/feature/trips/presentation/trips_screen/ui/widgets/: trips_screen_body.dart ("Trips" :14), trip_item.dart ("Morning tour" :22 and 2 more)',
             f'- Runtime error: A RenderFlex overflowed by 40 pixels on the right. ({CARD}:5:6)',
             '- Failed request: GET api.example.invalid/trips 500, 42 ms Received: {"message":"No seats","token":"(hidden, 3 characters)"}'])
         self.assertEqual(self.prompt(), [])
         self.assertEqual(self.prompt('two')[1:], first[1:])
         self.shows('Beach')
-        self.assertEqual(self.prompt()[1:], [first[1].replace('"Morning ride" :22 and 2 more', '"Beach" :22')])
+        self.assertEqual(self.prompt()[1:], [first[1].replace('"Morning tour" :22 and 2 more', '"Beach" :22')])
 
     def test_a_known_app_is_asked_without_starting_dart(self):
         with self.on_this_computer() as turn:

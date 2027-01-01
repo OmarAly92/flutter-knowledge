@@ -343,14 +343,14 @@ class MoveTests(AnalysisCase):
 
     def test_files_and_folders_take_their_imports_along(self):
         self.write({'lib/feature/trips/notes.txt': 'kept', 'lib/feature/trips/trip_card.g.dart': "part of 'trip_card.dart';\n"})
-        self.assertEqual(self.move('lib/feature/trips', 'lib/feature/rides'), [
-            f'Moved {len(list((self.project / "lib/feature/rides").rglob("*.dart"))) + 1} files and changed what imports them in {self.importers()}.', 'Generated files went along: run the generator once.', 'Dart finds no new error.'])
+        self.assertEqual(self.move('lib/feature/trips', 'lib/feature/tours'), [
+            f'Moved {len(list((self.project / "lib/feature/tours").rglob("*.dart"))) + 1} files and changed what imports them in {self.importers()}.', 'Generated files went along: run the generator once.', 'Dart finds no new error.'])
         self.assertFalse((self.project / 'lib/feature/trips').exists())
-        self.assertEqual((self.project / 'lib/feature/rides/notes.txt').read_text(), 'kept')
+        self.assertEqual((self.project / 'lib/feature/tours/notes.txt').read_text(), 'kept')
         self.assertEqual([path for path in self.project.rglob('*.dart') if 'feature/trips/' in path.read_text()], [])
-        self.assertTrue(any(line.startswith('R') and 'rides/trip_card.dart' in line for line in self.changed()), self.changed())
-        first, = self.move('lib/feature/rides/trip_card.dart', 'lib/feature/rides/trips_page.dart', code=1)
-        self.assertEqual(first, 'lib/feature/rides/trips_page.dart is there already.')
+        self.assertTrue(any(line.startswith('R') and 'tours/trip_card.dart' in line for line in self.changed()), self.changed())
+        first, = self.move('lib/feature/tours/trip_card.dart', 'lib/feature/tours/trips_page.dart', code=1)
+        self.assertEqual(first, 'lib/feature/tours/trips_page.dart is there already.')
 
     def test_a_file_takes_what_was_made_from_it_along_and_none_is_lost(self):
         self.write({'lib/a.dart': "part 'a.g.dart';\n", 'lib/a.g.dart': "// Made\n\npart of 'a.dart';\n", 'lib/a.other.dart': '', 'lib/b.dart': "import 'package:shop/a.dart';\n"})
@@ -403,8 +403,8 @@ class MoveTests(AnalysisCase):
         self.assertIn('Another package still uses the old name, in ../admin/bin/run.dart, ../admin/lib/admin.dart, ../tools/lib/tools.dart. The check below is only for this one.', self.move('--name', 'TripCard', 'TripTile'))
 
     def importers(self):
-        moved = self.project / 'lib/feature/rides'
-        return ', '.join(sorted(str(path.relative_to(self.project)) for path in self.project.rglob('*.dart') if 'feature/rides/' in path.read_text() and moved not in path.parents))
+        moved = self.project / 'lib/feature/tours'
+        return ', '.join(sorted(str(path.relative_to(self.project)) for path in self.project.rglob('*.dart') if 'feature/tours/' in path.read_text() and moved not in path.parents))
 
     def test_a_class_gets_its_new_name_everywhere_and_new_errors_are_told(self):
         self.write({'lib/old.dart': 'final a = WRONG;\n', 'lib/uses.dart': 'TripCard one(TripCard other) => other;\nfinal all = <TripCard>[];\n'})

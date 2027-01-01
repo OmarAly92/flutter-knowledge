@@ -631,6 +631,7 @@ export class AppSteps {
   #window;
   #file;
   notes = [];
+  film;
   #forms = [
     [/^wait\b/i, () => undefined],
     [TAP_STEP, ([step, twice, name]) => this.#touch(this.#nameIn(name), step, twice ? 'twice' : 'tap')],
@@ -735,13 +736,16 @@ export class AppSteps {
           this.#count += 1;
           this.#checkCancelled();
           if (this.#window) this.#refuse('a window is open over the app. Answer it first.');
+          this.film?.leave();
           yield* isStates(part[0]) ? this.#states(part[0]) : isMatch(part[0]) ? this.#match(part[0]) : EXPLORE.test(part[0]) ? this.#explore(part[0]) : this.#fit(part[0]);
           continue;
         }
         for (const step of part) {
           this.#count += 1;
           this.#checkCancelled();
+          await this.film?.begin(step, this.#count);
           await this.#take(step);
+          await this.film?.end(step, this.#count);
           if (!LOOKS.test(step)) this.#unsent = undefined;
         }
         const quiet = !part.every((step) => LOOKS.test(step));
@@ -781,7 +785,7 @@ export class AppSteps {
 
   async #windowPart(title) {
     const { items } = await this.#window.shown();
-    return { title, screen: this.#screen, window: { items, about: await this.#front.about(this.#window) } };
+    return { title, screen: this.#screen, window: { items, about: await this.#front.about(this.#window, await this.#window.isAsBefore()) } };
   }
 
   async #closeWindow() {
@@ -1109,6 +1113,7 @@ export class AppSteps {
         throw error;
       });
     }
+    if (count > 1 && this.#window) this.#window.before = undefined;
   }
 
   async #takeOnce(step, grips, agreed = new Set()) {

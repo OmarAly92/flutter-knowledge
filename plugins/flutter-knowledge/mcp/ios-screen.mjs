@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { IosHands } from './ios-hands.mjs';
-import { besides, closerOf, gapsOf, gridOf, insidesOf, isAlert, isLeaf, isLoading, isOutside, isPage, isPageBar, isPhones, isPressed, isUncovered, kindOf, opensChosen, placed, regionOf, toScreen, towardsFiles, windowOf } from './ios-window.mjs';
+import { besides, closerOf, extentOf, gapsOf, gridOf, insidesOf, isAlert, isLeaf, isLoading, isOutside, isPage, isPageBar, isPhones, isPressed, isUncovered, kindOf, opensChosen, placed, regionOf, toScreen, toUpright, towardsFiles, windowOf } from './ios-window.mjs';
 import { OWN, QUESTION } from './open-window.mjs';
 import { Refusal } from './refusal.mjs';
 import { overload } from './shell.mjs';
@@ -41,6 +41,7 @@ export class IosScreen {
   #top = 0;
   #isElsewhere = false;
   #canTouch = true;
+  onTouch;
   #others = [];
   #texts = [];
 
@@ -98,7 +99,11 @@ export class IosScreen {
     await this.#comeIn();
     this.#field = item.kind === 'field' ? item : undefined;
     if (item.isFocused) return undefined;
-    if (this.#isQuestion) return this.#choose(item);
+    if (this.#isQuestion) {
+      const { screen, quarter } = this.#view;
+      this.#tell([toScreen([item.x, item.y], screen, quarter)], screen, quarter);
+      return this.#choose(item);
+    }
     if (!(await this.#touch([item, TOUCHED]))) await this.#ask('press', { key: item.key });
     return this.#field ? undefined : (await this.#effect()) !== 'gone';
   }
@@ -120,8 +125,8 @@ export class IosScreen {
     const seen = hits.map((key, index) => ({ key, point: points[index] })).filter(({ key }) => key !== null);
     const { quarter, shift: [across, down] } = placed(elements, seen, screen, { size: elements[0]?.frame.slice(2) });
     const at = ({ x, y }, pause) => [...toScreen([x + across, y + down], screen, quarter), pause];
-    if (to) return this.#send(this.#way(from, to).map(([place, pause]) => at(place, pause)));
-    const tap = (pause) => this.#send([at(from, 0), at(from, pause)]);
+    if (to) return this.#send(this.#way(from, to).map(([place, pause]) => at(place, pause)), quarter);
+    const tap = (pause) => this.#send([at(from, 0), at(from, pause)], quarter);
     return how === 'twice' ? (await tap(TOUCHED)) && tap(TOUCHED) : tap(how === 'hold' ? held : TOUCHED);
   }
 
@@ -159,7 +164,7 @@ export class IosScreen {
     const { hits, elements } = await this.#ask('at', { points });
     const key = elements.find(({ name }) => /^return$/i.test(name))?.key;
     const [x, y] = points[hits.indexOf(key)] ?? [];
-    if (key === undefined || !(await this.#send([[x, y, 0], [x, y, TOUCHED]]))) await this.#ask('key', { usage: RETURN_KEY });
+    if (key === undefined || !(await this.#send([[x, y, 0], [x, y, TOUCHED]], quarter))) await this.#ask('key', { usage: RETURN_KEY });
   }
 
   async back() {
@@ -349,11 +354,23 @@ export class IosScreen {
     const [[start, held], ...rest] = stops;
     const { screen, quarter } = this.#view;
     const at = ({ x, y }, pause) => [...toScreen([x, y], screen, quarter), pause];
-    return this.#send(rest.length > 0 ? stops.map(([place, pause]) => at(place, pause)) : [at(start, 0), at(start, held)]);
+    return this.#send(rest.length > 0 ? stops.map(([place, pause]) => at(place, pause)) : [at(start, 0), at(start, held)], quarter);
   }
 
-  async #send(points) {
-    const { screen: [wide, high] } = await this.#facts();
+  #tell(points, screen, quarter) {
+    const [wide, high] = extentOf(screen, quarter);
+    let after = 0;
+    points.forEach(([across, down, pause = 0], index) => {
+      const [x, y] = toUpright([across, down], screen, quarter);
+      after += pause;
+      this.onTouch?.({ x: x / wide, y: y / high, isPull: index > 0, isWide: wide > high, after });
+    });
+  }
+
+  async #send(points, quarter) {
+    const { screen } = await this.#facts();
+    const [wide, high] = screen;
+    this.#tell(points, screen, quarter);
     const { done, touches } = await this.#ask('touch', { shares: points.map(([x, y, pause]) => [x / wide, y / high, pause]) });
     this.#canTouch = touches !== false;
     return Boolean(done);

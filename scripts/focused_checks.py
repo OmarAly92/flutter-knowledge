@@ -26,7 +26,7 @@ SUITES = {
         'golden_handoff', 'html_to_theme', 'layout_tree', 'benchmark_grade', 'core_references',
         'stop_hook', 'generated_guard', 'package_guard', 'running_app', 'weak_tests',
         'plugin_feedback', 'project_folder', 'web_pages', 'ios_windows', 'run_tests', 'open_analysis',
-        'pictures', 'app_truth', 'app_explore', 'real_use',
+        'pictures', 'app_truth', 'app_explore', 'real_use', 'film',
     )
 }
 SUITES['calibration'] = SKILLS + 'visual-verification/tests/test_calibration.py'
@@ -130,11 +130,13 @@ def select(paths):
         if not faster_tests and (real_app or path.startswith('plugins/flutter-knowledge/mcp/')):
             manual.add('Run python3 tests/check_running_app.py with Flutter and Node on PATH; '
                        'this CI answers for the running app itself, so the Dart that the tools send to it is not compiled.')
+        if path in {'tests/check_film.py', 'plugins/flutter-knowledge/mcp/film.m', 'plugins/flutter-knowledge/mcp/mac-program.mjs'}:
+            manual.add('Run python3 tests/check_film.py on a Mac with Xcode; this CI compiles no Objective-C.')
         if path.startswith('.github/workflows/') or path in {
             'scripts/focused_checks.py', 'tests/test_focused_checks.py',
         } or name in DEPENDENCIES or (name.startswith('requirements') and name.endswith('.txt')):
             selected.update(SUITES)
-        elif core_reference or real_app:
+        elif core_reference or real_app or path == 'tests/check_film.py':
             pass
         elif path in SUITES.values():
             selected.update(key for key, value in SUITES.items() if value == path)
@@ -156,6 +158,8 @@ def select(paths):
                 selected.add('web_pages')
             if name == 'ios-window.mjs':
                 selected.add('ios_windows')
+            if name == 'film-cut.mjs':
+                selected.add('film')
         elif path == 'scripts/real_use.py':
             selected.add('real_use')
         elif path == 'benchmark/known_faults.py':

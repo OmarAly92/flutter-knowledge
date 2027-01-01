@@ -335,10 +335,10 @@ class ChoiceTests(ProjectCase):
         known = json.loads(config.read_text())
         config.write_text(json.dumps({**known, 'packages': [*known['packages'], {'name': 'words', 'rootUri': '../packages/words', 'packageUri': 'lib/'}]}))
         test = lambda *imports: ''.join(f"import '{one}';\n" for one in imports) + '\nvoid main() {}\n'
-        enum = 'enum Status {\n' + ',\n'.join(f"  {name}('{name.upper()}', {number})" for number, name in enumerate(('open', 'waiting_for_the_driver', 'on_the_way_to_you', 'over', 'taken_back_by_the_driver', 'taken_back_by_the_rider', 'run_out_of_time', 'full'))) + ';\n\n  const Status(this.key, this.order);\n\n  final String key;\n  final int order;\n'
+        enum = 'enum Status {\n' + ',\n'.join(f"  {name}('{name.upper()}', {number})" for number, name in enumerate(('open', 'waiting_for_the_seller', 'on_the_way_to_you', 'over', 'taken_back_by_the_seller', 'taken_back_by_the_buyer', 'run_out_of_time', 'full'))) + ';\n\n  const Status(this.key, this.order);\n\n  final String key;\n  final int order;\n'
         self.write({
             'lib/core/ends.dart': "abstract final class Ends {\n  static const base = '/v1';\n  static const trips = '$base/trips';\n  static const cars = '${base}/cars';\n  static const people = '/people';\n  static const stops = '/stops';\n}\n",
-            'lib/core/sizes.dart': "abstract final class Sizes {\n  static const small = 4.0;\n  static const middle = 8.0;\n  static const large = 16.0;\n  static const larger = 24.0;\n  static const huge = 32.0;\n  // The driver's card\n  static double get card => small * 3; // as the design's\n}\n",
+            'lib/core/sizes.dart': "abstract final class Sizes {\n  static const small = 4.0;\n  static const middle = 8.0;\n  static const large = 16.0;\n  static const larger = 24.0;\n  static const huge = 32.0;\n  // The seller's card\n  static double get card => small * 3; // as the design's\n}\n",
             'lib/core/status.dart': enum + '  static Status of(String key) => values.firstWhere((one) => one.key == key);\n}\n',
             'lib/core/trip.dart': "import 'package:shop/core/status.dart';\n\nfinal isOver = Status.of('OVER').order;\n",
             'lib/core/pictures.dart': "abstract final class Pictures {\n  static const _icons = 'assets/icons';\n  static const heart = '$_icons/heart.svg';\n}\n",
@@ -722,7 +722,7 @@ class RunTests(ProjectCase):
     def test_what_only_the_router_knows_reaches_the_whole_app(self):
         shows = lambda *names: [{'test': 'works', 'ms': 3}, {'built': [*names]}]
         self.write({'lib/core/router/sign_in_guard.dart': 'abstract final class SignInGuard {\n  static bool isIn = true;\n}\n', 'lib/core/router/guard.dart': 'abstract class Guard {}\n',
-                    'lib/core/router/role_guard.dart': "import 'guard.dart';\n\nclass RoleGuard extends Guard {\n  final isDriver = true;\n}\n"})
+                    'lib/core/router/role_guard.dart': "import 'guard.dart';\n\nclass RoleGuard extends Guard {\n  final isSeller = true;\n}\n"})
         self.change('lib/core/router/app_router.dart', 'class AppRouter {}', 'class AppRouter {\n  final isIn = SignInGuard.isIn;\n  final guards = <Guard>[RoleGuard()];\n}')
         self.change('lib/core/router/app_router.dart', "import '../../feature/profile", "import 'guard.dart';\nimport 'role_guard.dart';\nimport 'sign_in_guard.dart';\nimport '../../feature/profile")
         self.commit()

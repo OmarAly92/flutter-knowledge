@@ -16,6 +16,7 @@ const SHEET = join(PLUGIN, 'skills/visual-verification/scripts/sheet.py');
 const MOVE = join(PLUGIN, 'mcp/move.mjs');
 const MOVED = /\b(?:git\s+)?mv\s[^\n;|&]*\blib\/[^\n;|&]*/;
 const REWRITES = /\bsed\s+-\S*i|\.(?:replace|write_text|sub)\(|perl\s+-\S*i/;
+const FILMS = /\bsimctl\b[^\n;|&]*\brecordVideo\b|\bscreenrecord\b/;
 const BY_HAND = /\bsimctl\s+(?:terminate|launch)\b|\bam\s+(?:force-stop|start)\b|\bmonkey\s+-p\b|\bpm\s+clear\b/;
 const PATCH_TARGET = /^[ \t]*\*\*\* (?:Add File|Update File|Move to): (.+?)\s*$/gm;
 
@@ -134,6 +135,15 @@ function picturesByHand(cwd, { session_id: session, agent_id: agent = '', tool_i
   return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext } };
 }
 
+function filmedByHand(cwd, { session_id: session, agent_id: agent = '', tool_input: { command = '' } = {} }) {
+  const key = `${session}\n${agent}`;
+  if (!session || !FILMS.test(command) || !projectFolder(cwd) || readRecord(key, 'film').told) return null;
+  writeRecord(key, { told: true }, 'film');
+  const cut = process.platform === 'darwin' ? ', each touch marked, the pauses cut and two phones beside each other. `record <name> before` ahead of a change and `record <name> after` it put both into one video.' : '.';
+  const additionalContext = `\`drive_app\` films a walk itself: with \`record <name>\` as its first step it writes \`build/videos/<name>.mp4\`${cut}`;
+  return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext } };
+}
+
 function movedByHand(cwd, { session_id: session, agent_id: agent = '', tool_input: { command = '' } = {} }) {
   const key = `${session}\n${agent}`;
   if (!session || !MOVED.test(command) || !REWRITES.test(command) || !projectFolder(cwd) || readRecord(key, 'move').told) return null;
@@ -157,7 +167,7 @@ async function main() {
   if (process.env.FLUTTER_KNOWLEDGE_GENERATED_GUARD === '0') return;
   const input = readInput();
   const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
-  const answer = input.hook_event_name === 'PostToolUse' ? (afterCommand(cwd, input) ?? inAnotherCheckout(cwd, input.session_id) ?? picturesByHand(cwd, input) ?? movedByHand(cwd, input) ?? (await openedByHand(cwd, input))) : beforeEdit(cwd, input);
+  const answer = input.hook_event_name === 'PostToolUse' ? (afterCommand(cwd, input) ?? inAnotherCheckout(cwd, input.session_id) ?? picturesByHand(cwd, input) ?? filmedByHand(cwd, input) ?? movedByHand(cwd, input) ?? (await openedByHand(cwd, input))) : beforeEdit(cwd, input);
   if (answer) process.stdout.write(JSON.stringify(answer));
 }
 

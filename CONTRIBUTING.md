@@ -35,6 +35,8 @@ CI has no Flutter, so it can't compile Dart. When it prints
   `--fetch` downloads the packages the pub cache doesn't have.
 - `python3 tests/check_run_tests.py` for `run_tests`, whose compiler and testers CI only
   has stand-ins for.
+- `python3 tests/check_film.py` for `mcp/film.m`, on a Mac with Xcode. It cuts recordings
+  that it makes itself, in about half a minute.
 
 ## Change a skill
 
@@ -464,9 +466,40 @@ ignores.
   has a text that could be that status. A small number counts only beside a text about the same
   thing, and clocks, tokens, versions and counts of views never. A list that shows only some of its
   records says nothing about a new one. What somebody typed is not printed.
-- `as driver: …` gives each person a phone. The first one is the phone that is open, and
+- `as seller: …` gives each person a phone. The first one is the phone that is open, and
   `OtherPhone` in `mcp/open-project.mjs` has its own app and shares the rest. Each app of a
   folder is dated on its own (`by` in the record), or the second one would never get a change.
+- `record` makes a video of a walk for the user, and only when they ask, since the agent has
+  no use for it. A walk of five steps takes 4 seconds longer on a simulator and 5 on an emulator. Who
+  doesn't know of it learns it from the agent: `mcp/film-offer.mjs` adds a line to the answer
+  of a longer walk that went well, once a day and three times at most, and no more after a first
+  video. That is kept in the temporary folder, so it may begin anew after some days. Its words
+  matter: "offer it when you report" was left out of the report, and "end your report with one
+  sentence that offers it" was followed in 4 of 4 trials.
+- The phone records itself (`film` in `simulator.mjs` and `android-phone.mjs`), under a shell
+  that ends the recording and deletes it when the server is gone (`recorder` in `shell.mjs`).
+  `mcp/film-cut.mjs` decides what the video shows and when, and `mcp/film.m` draws it with what
+  every Mac has, so nothing is installed. Without Xcode, or when the cut fails, the user gets the
+  recording as it is. The app runs at its own speed meanwhile, not at the faster one of other
+  walks. A step ends where the next touch begins and not when the app is at rest, since a busy
+  phone shows the result later than the app knows it. Each step stands still for a moment before
+  and after its touch: the tool takes a tenth of a second for it, and nobody could follow that.
+- Each film has a folder of its own, since agents in several worktrees film at once and often
+  without a name. The recording of `before` is kept for a day, also when it could not be cut. The
+  one of `after` is gone once both stand in a video, or the next change would be shown beside it.
+  The other side comes from the same checkout if it can, and from another one only by its name.
+  Where the steps of both differ, each side has its own captions.
+- What `fit`, `states`, `match` and `explore` do is no step of a person, so it is cut out, with
+  its touches. The answer says what is missing in a video: marks while the phone was turned, a
+  phone whose recording was lost, or the end when the phone stops recording by itself.
+- The clocks have to fit, or a touch is marked before its button is there. A simulator tells the
+  start of its recording some 40 ms late. Android writes the time of each frame into the file, by
+  the clock of the phone, and the app says how far that one is off. Touches come from the app
+  itself and, in a window of the phone, from the code that sends them. What `enter` types is left
+  out of the captions.
+- When two people use the app, each phone that is known already is filmed from the first step on.
+  One that comes in or is opened later stays empty until then: its first picture shown earlier
+  would claim that an order was there before somebody sent it.
 - `explore` must not change anything on a server. `mcp/app-explore.mjs` goes round and
   `mcp/app-alone.mjs` keeps it harmless. A made-up 400 answers each change that `dio` sends, since
   many apps send again what failed with a 503. Only the renewal of a session passes, or the walk
@@ -590,8 +623,8 @@ ignores.
   `--run-all-compositor-stages-before-draw`, or it waits for a frame that virtual time never
   brings, a window of at least 84 px, from which a lower board is cut, and a result handed over
   in pieces, since a long page is more than one call can take.
-- No test starts a phone, so after a change to these files, and to the ones for its windows,
-  call `drive_app` on a simulator and an emulator too.
+- No test starts a phone, so after a change to these files, and to the ones for its windows and
+  for films, call `drive_app` on a simulator and an emulator too.
 - `tests/test_harness_compatibility.py` runs the hooks locally. It doesn't start
   the real harnesses.
 

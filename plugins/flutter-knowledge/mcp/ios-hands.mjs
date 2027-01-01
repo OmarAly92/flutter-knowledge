@@ -1,14 +1,10 @@
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { macProgram } from './mac-program.mjs';
 import { eachLine } from './project.mjs';
 import { done } from './shell.mjs';
 
 const SOURCE = fileURLToPath(new URL('./ios-hands.m', import.meta.url));
-const FOLDER = join(tmpdir(), 'flutter-knowledge-ios-hands');
 const LIMIT = 8000;
 const MOST_ENDS = 2;
 const ENOUGH = 20;
@@ -16,15 +12,7 @@ const all = new Map();
 
 async function program() {
   const developer = (await done('xcode-select', ['-p'])).trim();
-  const name = createHash('sha256').update(readFileSync(SOURCE)).update(developer).digest('hex').slice(0, 16);
-  const file = join(FOLDER, name);
-  if (!existsSync(file)) {
-    mkdirSync(FOLDER, { recursive: true, mode: 0o700 });
-    const made = `${file}-${process.pid}`;
-    await done('xcrun', ['clang', '-fobjc-arc', '-w', '-O1', '-framework', 'AppKit', SOURCE, '-o', made]);
-    renameSync(made, file);
-  }
-  return { developer, file };
+  return { developer, file: await macProgram(SOURCE, ['AppKit'], developer) };
 }
 
 export class IosHands {

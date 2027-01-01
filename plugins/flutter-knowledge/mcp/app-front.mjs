@@ -180,7 +180,8 @@ export class AppFront {
   }
 
   #opened(phone, id, from) {
-    return Object.assign(new OpenWindow(phone, id, this.screen, this.#notes), { isKnown: from?.id === id && from.isKnown });
+    const isSame = from?.id === id;
+    return Object.assign(new OpenWindow(phone, id, this.screen, this.#notes), { isKnown: isSame && from.isKnown, before: isSame ? from.before : undefined });
   }
 
   async stop() {
@@ -201,7 +202,7 @@ export class AppFront {
     return Boolean(await phone?.cover());
   }
 
-  async about(window) {
+  async about(window, isAsBefore) {
     const { asked } = this.screen;
     const fresh = asked.filter((call) => this.#rest.calls.has(channelOf(call)));
     const calls = callNames(fresh.length > 0 ? fresh : asked);
@@ -209,7 +210,7 @@ export class AppFront {
     Object.assign(this.#app.known, { window: asked, shown: window.cells });
     if (window instanceof OpenWindow) {
       if (asked.some((call) => picksFile(call) || [CHECKS, PICKS, SCANS].some((form) => form.test(call)))) this.#notes.push(...this.#untold(asked));
-      return `${system} shows a window over the app${calls && ` for ${calls}`}, where ${WINDOW_STEPS} work like in the app`;
+      return `${system} shows a window over the app${calls && ` for ${calls}`}, where ${WINDOW_STEPS} work like in the app${isAsBefore ? '. The last step changed none of its texts and controls' : ''}`;
     }
     return `${system} shows a window over the app${calls && ` for ${calls}`}, which these steps can't reach. Answer it with the simulator's own control (device ${id}), then go on here without a pause: the call waits for the app.${this.#untold(asked).map((hint) => ` ${hint}`).join('')}`;
   }

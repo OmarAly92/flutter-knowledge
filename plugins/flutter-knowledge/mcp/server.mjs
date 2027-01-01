@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { AppErrors } from './app-errors.mjs';
 import { AppFakes } from './app-fakes.mjs';
+import { AppFilm, RECORD } from './app-film.mjs';
 import { closed } from './app-launch.mjs';
 import { AppRebuilds } from './app-rebuilds.mjs';
 import { AppRequests, address } from './app-requests.mjs';
@@ -15,6 +16,7 @@ import { brief, briefLines, faultLines, namedAlone, nameOf as itemName, screenLi
 import { AT_START, AppSteps, LOOKS } from './app-steps.mjs';
 import { AppTruth } from './app-truth.mjs';
 import { KINDS, WEIGHTS, feedbackLevel, logFailure, worthATicket } from './feedback.mjs';
+import { filmOffer } from './film-offer.mjs';
 import { errorLines, markTold } from './live-app.mjs';
 import { OpenProject } from './open-project.mjs';
 import { packageList, packageSource } from './packages.mjs';
@@ -22,6 +24,7 @@ import { PhoneScreen } from './phone-screen.mjs';
 import { lighter } from './pictures.mjs';
 import { eachLine, hasWorktrees, pathInside, projectRoot, readRecord, recordServer, writeRecord } from './project.mjs';
 import { Refusal } from './refusal.mjs';
+import { reasonOf } from './shell.mjs';
 import { PERSON } from './step-text.mjs';
 import { isNear } from './vm-line.mjs';
 
@@ -69,14 +72,15 @@ const TOOLS = [
         type: 'array',
         items: { type: 'string' },
         description:
-          'Such as ["reopen", "tap Join", "look", "enter Name: Mona", "enter Phone: 0100", "tap Save", "look", "fit"], or none to read the screen. `reopen` is the first screen; `fresh`, only as first step, also removes its data. ' +
+          'Such as ["reopen", "tap Join", "look", "enter Name: Mona", "enter Phone: 0100", "tap Save", "look", "fit"], or none to read the screen. `reopen` is the first screen; `fresh`, as first step, also removes its data. ' +
           '`enter` needs no tap: fill a whole form, then submit it once. Also `scroll down`, `swipe left <text>`, `hold <text>`, `drag <text> to <text>`, `submit`, `back`, `tap Save #2`, `tap 120,300` in the picture. ' +
           'For the phone: `photo`, `file <path>`, `face ok`, `location 30.04, 31.23`, `open <route|link>`, `push <json>`. ' +
           '`states /trips: tap Trips` answers that request with made-up replies that only show the UI: name the step that sends it, several with `then`, or `reopen` for the first screen. ' +
           '`fake /trips: 422 {"message":"Full"}` gives it your own reply until the call ends. ' +
           '`run` alone starts the app while you go on; add a run configuration, `--flavor`, `-t` or `-d` if needed. ' +
           '`match design/reference/trips.png` names each text, box and icon that is off. ' +
-          '`as driver: tap Accept`, `as passenger: look`: two phones at once.',
+          '`as seller: tap Pack`, `as buyer: look`: two phones at once. ' +
+          '`record login` films the steps after it for a user who asks; `record login before`, later `record login after`: side by side.',
       },
       picture: flag('Also a picture of each screen.'),
       rebuilds: flag('Also count the widgets rebuilt, with file and line.'),
@@ -149,9 +153,9 @@ const TOOLS = [
   },
   {
     name: 'pub_dev_search',
-    description: 'Search pub.dev for packages: newest version, its date and what it needs, likes, downloads, points and what each one does.',
+    description: 'Search pub.dev for packages: newest version, its date and needs, likes, downloads, points and what each one does.',
     readOnly: true,
-    properties: { query: text('What to search for.') },
+    properties: { query: { type: 'string' } },
     required: ['query'],
     call: searchPubDev,
   },
@@ -159,12 +163,12 @@ const TOOLS = [
     name: 'plugin_feedback',
     description: () =>
       `Write a ticket about this plugin itself (its tools, skills and scripts) the moment you notice something, then go on. Worth one here: ${worthATicket(home)}. ` +
-      'The plugin is improved from these. Not for the app or your own code.',
+      'Not for the app or your own code.',
     destructive: false,
     aside: true,
     properties: {
       kind: {
-        ...text('`bug`: broken, wrong or misleading, also a false alarm. `improvement`: works, but could be better. `idea`: a missing case, tool or rule. `correction`: the user wanted it another way than a skill had you do it.'),
+        ...text('`bug`: broken, wrong or a false alarm. `improvement`: could be better. `idea`: a missing case, tool or rule. `correction`: the user wanted it another way than a skill says.'),
         enum: KINDS,
       },
       part: text('The tool, skill, script or rule.'),
@@ -381,12 +385,16 @@ async function screenPicture(live, app, { natives = [], width } = {}, window) {
   return whole || { type: 'image', data: await live.picture(app), mimeType: 'image/png' };
 }
 
+const withoutPerson = (step) => step.trim().replace(PERSON, '');
+
 function byPerson(steps) {
   const groups = [];
   for (const step of steps) {
     const [who, person = groups.at(-1)?.person] = PERSON.exec(step.trim()) ?? [];
     const rest = who ? step.trim().slice(who.length) : step;
-    if (groups.at(-1)?.person !== person || groups.length === 0) groups.push({ person, steps: [] });
+    const last = groups.at(-1);
+    if (last && !last.person && last.steps.every((taken) => RECORD.test(taken))) last.person = person;
+    else if (!last || last.person !== person) groups.push({ person, steps: [] });
     if (rest) groups.at(-1).steps.push(rest);
   }
   return groups.map(({ person, steps }) => ({ person, steps: steps.length > 0 ? steps : ['look'] }));
@@ -402,32 +410,69 @@ async function phoneWith(device, project) {
 
 async function driveApp(args, project, isCancelled) {
   if (SESSION) writeRecord(SESSION, { at: Date.now() }, 'driven');
+  const all = args.steps ?? [];
+  const log = (error) => logFailure(project.root, 'drive_app', error, { harness });
+  const film = AppFilm.of(all.map(withoutPerson), project.root, log);
+  if (!film) {
+    const { answer, ...walked } = await driven(args, project, isCancelled);
+    return [...answer, ...(await offered(all, walked, project))];
+  }
+  let walked;
+  try {
+    walked = await driven({ ...args, film }, project, isCancelled);
+  } finally {
+    const made = await film.finish(Boolean(walked) && !walked.stopped).catch((error) => {
+      log(error);
+      return `No video could be made: ${reasonOf(error)}.`;
+    });
+    walked?.answer.push(made);
+  }
+  return walked.answer;
+}
+
+async function offered(steps, { app, stopped, hasErrors }, { live }) {
+  const isAside = SESSION && Date.now() - readRecord(SESSION, 'subagent').at < AGENTS_WITHIN;
+  if (!app || stopped || hasErrors || isAside || !(await live.phone(app))?.film) return [];
+  return [filmOffer(steps.map(withoutPerson))].filter(Boolean);
+}
+
+async function driven(args, project, isCancelled) {
   const groups = byPerson(args.steps ?? []);
   if (!groups.some(({ person }) => person)) {
     const phone = await phoneWith(args.device, project);
     const work = () => walk(args, phone, isCancelled);
-    return (await (phone === project ? work() : phone.launch.use(work))).answer;
+    return phone === project ? work() : phone.launch.use(work);
   }
-  if (!groups[0].person) throw new Refusal('once a step names a person, the first one has to as well: `as driver: tap Accept`, `as passenger: look`. A step without a name goes on with the person before it.');
-  if (args.device) throw new Refusal('several people have a phone each, so name it in a step: `as driver: run -d iPhone 17`.');
+  if (!groups[0].person) throw new Refusal('once a step names a person, the first one has to as well: `as seller: tap Pack`, `as buyer: look`. A step without a name goes on with the person before it.');
+  if (args.device) throw new Refusal('several people have a phone each, so name it in a step: `as seller: run -d iPhone 17`.');
+  args.film?.withOthers(() => runningOf(groups.map(({ person }) => project.as(person))));
   const answer = [];
+  const walks = [];
   for (const [index, { person, steps }] of groups.entries()) {
     const phone = project.as(person);
     phone.person ??= person;
     const work = () => walk({ ...args, steps }, phone, isCancelled);
     try {
-      const { answer: told, app, stopped } = await (phone === project ? work() : phone.launch.use(work));
-      answer.push(`${index > 0 ? '\n' : ''}As ${person}${app ? `, on ${app.device}` : ''}:`, ...told);
-      if (!stopped) continue;
+      const { answer: told, ...walked } = await (phone === project ? work() : phone.launch.use(work));
+      walks.push(walked);
+      answer.push(`${index > 0 ? '\n' : ''}As ${person}${walked.app ? `, on ${walked.app.device}` : ''}:`, ...told);
+      if (!walked.stopped) continue;
     } catch (error) {
       if (index === 0) throw error;
       answer.push(`\nAs ${person}:`, (await phone.launch.lost(error.during)) ?? `Step \`${brief(steps[0] ?? 'look')}\`: ${error.message}`);
+      walks.push({ stopped: true });
     }
     const left = groups.slice(index + 1).flatMap((group) => group.steps).length;
     if (left > 0) answer.push(`The ${left === 1 ? 'step' : `${left} steps`} after that did not run.`);
     break;
   }
-  return answer;
+  return { answer, app: walks.find(({ app }) => app)?.app, stopped: walks.some(({ stopped }) => stopped), hasErrors: walks.some(({ hasErrors }) => hasErrors) };
+}
+
+async function runningOf(phones) {
+  const known = [...new Set(phones)].filter(({ uses }) => uses);
+  const found = await Promise.all(known.map(async ({ live, uses, person }) => ({ live, person, app: (await live.find()).find(({ uri }) => uri === uses) })));
+  return found.filter(({ app }) => app);
 }
 
 function newsFor(phone) {
@@ -437,14 +482,17 @@ function newsFor(phone) {
   return seen && last?.response.endTime > seen.at * 1000 ? { seen, last, at } : undefined;
 }
 
-async function walk({ steps = [], picture, rebuilds, device: named }, project, isCancelled) {
+async function walk({ steps = [], picture, rebuilds, device: named, film }, project, isCancelled) {
   const { root, live, launch } = project;
   const find = async (which) => (await live.find(which)).filter((app) => !project.isTaken(app));
   const again = () => appsAgain({ find });
   const only = (answer, more) => ({ answer: [answer].flat().filter(Boolean), stopped: true, ...more });
-  const given = steps.map((step) => step.trim());
+  const all = steps.map((step) => step.trim());
+  const given = all.filter((step) => !RECORD.test(step));
   const first = given.findIndex((step) => !OPENING.test(step));
   const openings = given.splice(0, first < 0 ? given.length : first);
+  const films = all.findIndex((step) => RECORD.test(step));
+  const from = films < 0 ? Infinity : films - openings.length;
   const isEarly = openings.some((step) => /^run/i.test(step));
   const asked = openings.map((step) => step.replace(OPENING, '')).filter(Boolean).join(' ');
   const opened = await launch.open(find, {
@@ -481,7 +529,7 @@ async function walk({ steps = [], picture, rebuilds, device: named }, project, i
   const fakes = new AppFakes(live, app, root);
   const driver = new AppSteps(live, app, requests, fakes, root, () => restartHere(live, app, requests, counter), isCancelled);
   const parts = [];
-  let start = await driver.start(given.length > 0 && !rebuilds);
+  let start = await driver.start(given.length > 0 && !rebuilds && !film);
   const news = newsFor(project);
   if (news) {
     const isNewCode = live.loadedAt(app) > news.at;
@@ -498,6 +546,7 @@ async function walk({ steps = [], picture, rebuilds, device: named }, project, i
   let drawn;
   let faked;
   try {
+    driver.film = await film?.on({ live, app, person: project.person, from });
     for await (const part of driver.run(given)) {
       await reported.mark(part.screen.at);
       const shown = part.window?.picture ?? (picture && !part.compared && (await screenPicture(live, app, part.screen, part.window)));
@@ -550,7 +599,7 @@ async function walk({ steps = [], picture, rebuilds, device: named }, project, i
     counter && (await counter.stop()),
     !several && parts[0].picture,
   ];
-  return { answer: answer.filter(Boolean), app, stopped: Boolean(parts.at(-1).problem) };
+  return { answer: answer.filter(Boolean), app, stopped: Boolean(parts.at(-1).problem), hasErrors: errors.length > 0 };
 }
 
 async function truthOf(truth, steps, madeUp, parts, phone, changedElsewhere) {

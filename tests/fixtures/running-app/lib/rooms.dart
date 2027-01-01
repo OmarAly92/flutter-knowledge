@@ -4,17 +4,17 @@ import 'package:flutter/material.dart';
 
 import 'mine.dart';
 
-typedef Car = Map<String, dynamic>;
+typedef Room = Map<String, dynamic>;
 
-class CarsScreen extends StatefulWidget {
-  const CarsScreen({super.key});
+class RoomsScreen extends StatefulWidget {
+  const RoomsScreen({super.key});
 
   @override
-  State<CarsScreen> createState() => _CarsScreenState();
+  State<RoomsScreen> createState() => _RoomsScreenState();
 }
 
-class _CarsScreenState extends State<CarsScreen> {
-  List<Car> cars = const [];
+class _RoomsScreenState extends State<RoomsScreen> {
+  List<Room> rooms = const [];
   Timer? following;
 
   @override
@@ -24,9 +24,9 @@ class _CarsScreenState extends State<CarsScreen> {
   }
 
   Future<void> load() async {
-    final response = await api.get<Map<String, dynamic>>('/cars');
+    final response = await api.get<Map<String, dynamic>>('/rooms');
     if (!mounted) return;
-    setState(() => cars = (response.data!['data'] as List<Object?>).cast());
+    setState(() => rooms = (response.data!['data'] as List<Object?>).cast());
   }
 
   void follow() => following = Timer.periodic(
@@ -47,12 +47,12 @@ class _CarsScreenState extends State<CarsScreen> {
         children: [
           TextButton(onPressed: load, child: const Text('Reload')),
           TextButton(onPressed: follow, child: const Text('Follow')),
-          for (final car in cars)
+          for (final room in rooms)
             ListTile(
-              title: Text(car['name'] as String),
-              subtitle: Text('${car['seats']} seats'),
+              title: Text(room['name'] as String),
+              subtitle: Text('${room['beds']} beds'),
               onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => EditCarScreen(car)),
+                MaterialPageRoute<void>(builder: (_) => EditRoomScreen(room)),
               ),
             ),
         ],
@@ -61,32 +61,32 @@ class _CarsScreenState extends State<CarsScreen> {
   }
 }
 
-class EditCarScreen extends StatefulWidget {
-  const EditCarScreen(this.car, {super.key});
+class EditRoomScreen extends StatefulWidget {
+  const EditRoomScreen(this.room, {super.key});
 
-  final Car car;
+  final Room room;
 
   @override
-  State<EditCarScreen> createState() => _EditCarScreenState();
+  State<EditRoomScreen> createState() => _EditRoomScreenState();
 }
 
-class _EditCarScreenState extends State<EditCarScreen> {
-  final seats = TextEditingController();
-  final load = TextEditingController();
+class _EditRoomScreenState extends State<EditRoomScreen> {
+  final beds = TextEditingController();
+  final rent = TextEditingController();
 
   @override
   void dispose() {
-    seats.dispose();
-    load.dispose();
+    beds.dispose();
+    rent.dispose();
     super.dispose();
   }
 
   Future<void> save() async {
     await api.patch<Object?>(
-      '/cars/${widget.car['id']}',
+      '/rooms/${widget.room['id']}',
       data: {
-        'seats': int.parse(seats.text),
-        'load': int.parse(load.text.replaceAll('.', '')),
+        'beds': int.parse(beds.text),
+        'rent': int.parse(rent.text.replaceAll('.', '')),
       },
     );
     if (mounted) Navigator.of(context).pop();
@@ -98,12 +98,12 @@ class _EditCarScreenState extends State<EditCarScreen> {
       body: Column(
         children: [
           TextField(
-            controller: seats,
-            decoration: const InputDecoration(labelText: 'Seats'),
+            controller: beds,
+            decoration: const InputDecoration(labelText: 'Beds'),
           ),
           TextField(
-            controller: load,
-            decoration: const InputDecoration(labelText: 'Load'),
+            controller: rent,
+            decoration: const InputDecoration(labelText: 'Rent'),
           ),
           TextButton(onPressed: save, child: const Text('Save')),
         ],

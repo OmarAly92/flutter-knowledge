@@ -13,6 +13,7 @@ const ROLES = { allow: /^(?:allow|accept|ok|yes|while using)\b/i, deny: /^(?:den
 export const WINDOW_STEPS = '`tap`, `hold`, `enter`, `submit`, `scroll` and `back`';
 
 const textsOf = ({ items }) => JSON.stringify(items.map(({ text, value }) => [text, value]));
+const stateOf = ({ items }) => JSON.stringify(items.map(({ kind, text, value, marks }) => [kind, text, value, marks]));
 
 function pull({ left, top, right, bottom }, way) {
   const [x, y] = [(left + right) / 2, (top + bottom) / 2];
@@ -44,6 +45,7 @@ export class OpenWindow {
   #notes;
   #shown;
   isKnown = false;
+  before;
 
   constructor(phone, id, screen, notes) {
     this.#phone = phone;
@@ -63,7 +65,12 @@ export class OpenWindow {
     throw Object.assign(new Error(said), { step: true, isUnread: true, window: { picture } });
   }
 
+  async isAsBefore() {
+    return this.before !== undefined && stateOf(await this.shown()) === this.before;
+  }
+
   async take(step) {
+    this.before = undefined;
     const [, target] = SCROLL_TO_STEP.exec(step) ?? [];
     const [, way] = SCROLL_STEP.exec(step) ?? [];
     const [, field, text = ''] = ENTER_STEP.exec(step) ?? [];
@@ -72,6 +79,7 @@ export class OpenWindow {
     if (field) await this.#enter(field, text);
     if (target || way || field) return true;
     const isStillOpen = (await this.#touch(step)) === true;
+    this.before = this.#shown && stateOf(this.#shown);
     if (isStillOpen) this.#shown = undefined;
     return isStillOpen;
   }

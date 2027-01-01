@@ -37,7 +37,7 @@ class RealUseTests(unittest.TestCase):
     def test_each_version_has_its_own_numbers_and_no_text_of_a_project_is_shown(self):
         drive = 'mcp__plugin_flutter-knowledge_flutter-knowledge__drive_app'
         self.session('-secret-client-app', '2.16.0', ('Bash', {'command': 'cd app && flutter test test/secret_name_test.dart'}, 40, 'All passed'), ('Bash', {'command': 'cat lib/secret_client.dart'}, 1, ''))
-        self.session('-other-app', '2.17.0', (drive, {'steps': ['tap Secret', 'look', 'fit']}, 5, 'On the screen now'), (drive, {'steps': ['as driver: match a.png', 'look']}, 9, [{'type': 'text', 'text': 'As driver:\nStep 1, `match a.png`: there is no picture'}]),
+        self.session('-other-app', '2.17.0', (drive, {'steps': ['tap Secret', 'look', 'fit']}, 5, 'On the screen now'), (drive, {'steps': ['as seller: match a.png', 'look']}, 9, [{'type': 'text', 'text': 'As seller:\nStep 1, `match a.png`: there is no picture'}]),
                      ('Bash', {'command': "python3 - <<'E'\nsheet = Image.new('RGB', (1, 1))\nsheet.paste(one)\nE"}, 3, ''), ('Read', {'file_path': '/x/skills/golden-tests/references/capture.md'}, 1, ''), ('Skill', {'skill': 'flutter-knowledge:golden-tests'}, 1, ''),
                      ('Skill', {'skill': 'secret-client-rules'}, 1, ''), ('Read', {'file_path': '/x/skills/secret-client-rules/references/secret.md'}, 1, ''))
         code, text, _ = self.report()

@@ -172,6 +172,16 @@ class GeneratedGuardTests(unittest.TestCase):
         self.assertIsNone(told(by_hand))
         self.assertIsNotNone(told(by_hand, agent_id='helper'))
 
+    def test_a_phone_filmed_by_hand_is_told_of_the_step_for_it_once(self):
+        told = lambda command, session='three', **extra: self.run_guard(self.shell(command, session_id=session, **extra), env={'TMPDIR': self.temp.name})
+        for other in ('xcrun simctl io booted screenshot a.png', 'grep -rn screenrecording lib', 'echo recordVideo'):
+            self.assertIsNone(told(other), other)
+        by_hand = 'xcrun simctl io booted recordVideo --codec h264 a.mov & sleep 5; kill -INT $!'
+        self.assertIsNone(told(by_hand, cwd=self.temp.name))
+        self.assertIn('with `record <name>` as its first step', told(by_hand)['additionalContext'])
+        self.assertIsNone(told(by_hand))
+        self.assertIsNotNone(told('adb -s emulator-5554 shell screenrecord /sdcard/a.mp4', session='four'))
+
     def test_files_moved_by_hand_with_their_imports_are_told_of_the_script_for_it_once(self):
         told = lambda command, **extra: self.run_guard(self.shell(command, session_id='two', **extra), env={'TMPDIR': self.temp.name})
         by_hand = "git mv lib/a/x.dart lib/b/x.dart && grep -rl 'a/x.dart' lib | xargs sed -i '' 's#a/x.dart#b/x.dart#'"

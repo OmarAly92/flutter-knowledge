@@ -274,7 +274,7 @@ class ReferenceCaptureTests(unittest.TestCase):
             <div style="display:flex;justify-content:space-between;margin:0 20px;width:350px;font-size:20px;line-height:24px"><b>Seven thirty in the morning</b><b>EGP 85</b></div>
             <div style="margin:20px;width:60px;height:40px;border:1px solid #e2e8f0;text-align:center;white-space:nowrap">07:30 AM</div>
             <div style="height:200px;margin:0 20px;overflow:auto"><div>Cairo</div><div>Giza</div><div>Luxor</div><div>Aswan</div><div>Tanta</div><div>Minya</div><div>Sohag</div><div>Qena</div><div>Suez</div></div>
-            <p style="margin:20px">Pickup at <b>Gate</b> 2</p><p style="margin:260px 20px 0">Cancel request</p>
+            <p style="margin:20px">Meeting at <b>Gate</b> 2</p><p style="margin:260px 20px 0">Cancel request</p>
             <div style="position:absolute;left:20px;right:20px;bottom:20px;height:56px;border-radius:28px;background:#0f766e;text-align:center;line-height:56px">Continue</div></div>"""
         with tempfile.TemporaryDirectory() as folder:
             (Path(folder) / 'trip.html').write_text(page, encoding='utf-8')
@@ -286,7 +286,7 @@ class ReferenceCaptureTests(unittest.TestCase):
                 shown = (picture.name, image.size)
             wide = self.capture(folder, 'trip.html', '--size', '1440x900')
         told = done.stdout[done.stdout.index('The same pages on a 320x568 phone with the text 1.3 times as large, in design/reference/small_phone/'):].splitlines()
-        self.assertEqual(told[1], '- trip: "EGP 85" breaks into two lines; "07:30 AM" runs out of its box; "Pickup at Gate 2" lies under "Continue"; "Cancel request" is cut off, and nothing scrolls there')
+        self.assertEqual(told[1], '- trip: "EGP 85" breaks into two lines; "07:30 AM" runs out of its box; "Meeting at Gate 2" lies under "Continue"; "Cancel request" is cut off, and nothing scrolls there')
         self.assertFalse(told[2].startswith('- '), told[2])
         self.assertEqual(shown, ('trip.png', (640, 1136)), 'a page that fits leaves no picture behind')
         self.assertNotIn('The same pages', wide.stdout)
@@ -298,7 +298,7 @@ class ReferenceCaptureTests(unittest.TestCase):
             'right': head.format('rtl', 'height:844px;overflow:hidden') + '<h1 style="margin:0;padding:20px">Trips</h1><div style="display:flex;justify-content:space-between;margin:20px"><b>Cairo to Giza</b><span>EGP 85</span></div></div>',
             'grows': '<style>html{scroll-behavior:smooth}</style>' + head.format('ltr', 'min-height:844px') + ''.join(card.format(f'Trip {number}') for number in range(9)) + '<p>Prices include taxes</p></div>',
             'short': head.format('ltr', 'height:844px') + card.format('<div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Bibliotheca Alexandrina, gate 2, beside the sea</div>')
-                     + card.format('<div style="overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical">The driver waits five minutes at the pickup point, then the trip is cancelled.</div><div>Rules of the trip</div>') + '</div>',
+                     + card.format('<div style="overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical">The guide waits five minutes at the meeting place, then the tour is cancelled.</div><div>Rules of the trip</div>') + '</div>',
             'cut': head.format('ltr', 'height:844px') + ('<div style="height:60px;overflow:hidden"><div>Cairo to Giza</div><div>Leaves at seven</div><div>{}</div></div>' * 2).format('Two seats left', 'One seat left') + '<p>Prices include taxes</p></div>',
             'button': '<!doctype html><body style="margin:0;font:14px/20px Arial">' + '<div style="height:80px;text-align:right">EGP 85</div>' * 8 + '<div style="text-align:right">EGP 90</div><button aria-label="New trip" style="position:fixed;right:0;bottom:0;width:56px;height:56px"></button>',
         }
@@ -442,10 +442,10 @@ class ReferenceCaptureTests(unittest.TestCase):
                 '<script data-dc-script data-props=\'{"city":{"default":"Cairo"},"full":{"default":false}}\'>class Component extends DCLogic {}</script>')
         trips = ('<title>Trips</title><x-dc><helmet><style>h1{margin:0;font:700 24px/30px Arial}</style></helmet><div style="width:390px;height:844px;font:14px/20px Arial"><h1>{{ title }}</h1>'
                  '<sc-if value="{{ state === \'list\' }}"><sc-for list="{{ trips }}" as="trip"><dc-import name="Trip-Card" city="{{ trip.city }}" full="{{ trip.full }}"></dc-import></sc-for></sc-if>'
-                 '<sc-if value="{{ state !== \'list\' }}"><p style="margin:0">No trips yet</p></sc-if><p>Pickup at Gate 2</p><p>Two seats are free</p><p>Pay when you arrive</p><a href="Trip.dc.html" onclick="{{ open }}">{{ label }}</a></div></x-dc>'
+                 '<sc-if value="{{ state !== \'list\' }}"><p style="margin:0">No trips yet</p></sc-if><p>Meeting at Gate 2</p><p>Two seats are free</p><p>Pay when you arrive</p><a href="Trip.dc.html" onclick="{{ open }}">{{ label }}</a></div></x-dc>'
                  '<script data-dc-script data-props=\'{"$preview":{"width":390,"height":844},"state":{"editor":"enum","options":["list","empty"],"default":"list"},"label":{"default":"Open"}}\'>'
                  'class Component extends DCLogic { state = { opened: 0 }; renderVals() { return { title: `${this.state.opened} opened`, trips: [{ city: "Aswan" }, { city: "Luxor", full: true }], open: () => this.setState({ opened: 1 }) }; } }</script>')
-        canvas = {'title': 'Rides', 'pages': [{'id': 'p1', 'name': 'Passenger'}], 'boards': {'Trips.dc.html': {'page': 'p1'}, 'Trip-Card.dc.html': {'w': 358, 'h': 80, 'title': 'One trip'}}}
+        canvas = {'title': 'Tours', 'pages': [{'id': 'p1', 'name': 'Buyer'}], 'boards': {'Trips.dc.html': {'page': 'p1'}, 'Trip-Card.dc.html': {'w': 358, 'h': 80, 'title': 'One trip'}}}
         with tempfile.TemporaryDirectory() as folder:
             for name, text in {'Trips.dc.html': trips, 'Trip-Card.dc.html': card, 'canvas.json': json.dumps(canvas)}.items():
                 (Path(folder) / name).write_text(f'<!doctype html>{text}' if name.endswith('html') else text, encoding='utf-8')
@@ -453,10 +453,10 @@ class ReferenceCaptureTests(unittest.TestCase):
             states = self.capture(folder, 'Trips.dc.html', '--states')
             clicked = self.capture(folder, 'Trips.dc.html', '--props', 'label=More', '--run', "document.querySelector('a').click()")
             names = {path.name for path in Path(folder, 'design/reference').glob('*.png')}
-        self.assertEqual(listed.splitlines(), ['Rides: 2 boards', '', '## Passenger (p1, 1)', 'Trips.dc.html 390x844 | Trips | state: list, empty | goes to Trip', '', '## Not on a page (1)', 'Trip-Card.dc.html 358x80 | One trip | full: false, true'])
+        self.assertEqual(listed.splitlines(), ['Tours: 2 boards', '', '## Buyer (p1, 1)', 'Trips.dc.html 390x844 | Trips | state: list, empty | goes to Trip', '', '## Not on a page (1)', 'Trip-Card.dc.html 358x80 | One trip | full: false, true'])
         self.assertEqual((states.returncode, states.stderr), (0, ''))
         first, second = re.split(r'\n## ', states.stdout)[1:3]
-        self.assertEqual([re.search('"[^"]+"', line)[0] for line in first.splitlines() if '"' in line], ['"0 opened"', '"Aswan"', '"Luxor"', '"Pickup at Gate 2"', '"Two seats are free"', '"Pay when you arrive"', '"Open"'])
+        self.assertEqual([re.search('"[^"]+"', line)[0] for line in first.splitlines() if '"' in line], ['"0 opened"', '"Aswan"', '"Luxor"', '"Meeting at Gate 2"', '"Two seats are free"', '"Pay when you arrive"', '"Open"'])
         self.assertIn('bg:#fef3c7', first)
         self.assertEqual(second.splitlines()[0], 'Trips-empty (design/reference/Trips-empty.png, 390x844 at 2x): as Trips, except')
         self.assertEqual([line[0] for line in second.splitlines()[1:4]], ['-', '-', '+'])
@@ -477,7 +477,7 @@ class ReferenceCaptureTests(unittest.TestCase):
                         Page=('<helmet><style>button{border:0;background:#f1f5f9}button[aria-pressed="true"]{background:#0f766e}.counted i:first-child{color:#ff0000}.wide{letter-spacing:2px}</style></helmet><div style="height:300px;font:14px/20px Arial">'
                               '<div style="display:flex;gap:10px"><dc-import name="Chip" user-name="Omar" late="false"></dc-import><dc-import name="Chip" userName="Mona" /></div>'
                               '<sc-for list="{{ trips }}" as="trip"><button aria-pressed="{{ trip.on }}">{{ $index }} {{ trip.city }}</button></sc-for>'
-                              '<p style="display:flex;gap:6px;margin:0">{{ trips.length }} trips</p><p style="{{ look }}">Styled</p><p class="counted">{{ trips.length }}<i>rides</i></p><sc-if value="{{ open }}"><p>A sheet nobody opened</p></sc-if><canvas width="40" height="20"></canvas><p className="wide" style="fontSize:13px">Camel</p><button disabled style-disabled="background:#cbd5e1" style="background:#0f766e">Off</button><input value="4829" style="color:transparent;width:90px"><dc-import name="Gone" hint-size="100px,40px"></dc-import></div>',
+                              '<p style="display:flex;gap:6px;margin:0">{{ trips.length }} trips</p><p style="{{ look }}">Styled</p><p class="counted">{{ trips.length }}<i>tours</i></p><sc-if value="{{ open }}"><p>A sheet nobody opened</p></sc-if><canvas width="40" height="20"></canvas><p className="wide" style="fontSize:13px">Camel</p><button disabled style-disabled="background:#cbd5e1" style="background:#0f766e">Off</button><input value="4829" style="color:transparent;width:90px"><dc-import name="Gone" hint-size="100px,40px"></dc-import></div>',
                               phone, "state = { trips: [] }; componentDidMount() { this.setState({ trips: [{ city: 'Cairo', on: true }, { city: 'Giza', on: false }] }); } renderVals() { return { ...this.state, look: { margin: 0, paddingLeft: 30 } }; }"),
                         Broken=('<p style="margin:0">Total {{ total }}</p>', {'$preview': {'width': 200, 'height': 40}}, 'renderVals() { return { total: this.props.trip.price }; }'))
             drawn = self.capture(folder, 'Page.dc.html', 'Broken.dc.html').stdout
@@ -503,7 +503,7 @@ class ReferenceCaptureTests(unittest.TestCase):
         kinds = {'editor': 'enum', 'options': ['full', 'empty'], 'default': 'full'}
         with tempfile.TemporaryDirectory() as folder:
             self.boards(folder, My_Trips=('<div style="position:relative;width:390px;min-height:500px;font:14px/20px Arial"><p style="margin:0">Trips</p><sc-if value="{{ error }}"><p style="margin:0">Could not load</p></sc-if><p style="margin:0">Cards {{ cards }}</p><p style="margin:0">Wallet {{ wallet }}</p>'
-                                                   '<div style="position:absolute;left:{{ knob }}px;top:200px;width:24px;height:24px;background:#0f766e"></div><p style="margin:0">Pickup at Gate 2</p><p style="margin:0">Two seats are free</p><p style="margin:0">Pay when you arrive</p></div>',
+                                                   '<div style="position:absolute;left:{{ knob }}px;top:200px;width:24px;height:24px;background:#0f766e"></div><p style="margin:0">Meeting at Gate 2</p><p style="margin:0">Two seats are free</p><p style="margin:0">Pay when you arrive</p></div>',
                                                    {'cards': kinds, 'wallet': kinds, 'error': {'editor': 'boolean', 'default': False}}, "renderVals() { return { knob: this.props.wallet === 'empty' ? 44 : 20 }; }"))
             states = self.capture(folder, 'My Trips.dc.html', '--states').stdout
             given = self.capture(folder, 'My Trips.dc.html', '--props', 'error=FALSE', '--props', 'cards=Empty')

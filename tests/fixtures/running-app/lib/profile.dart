@@ -57,17 +57,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
           TextButton(
             onPressed: () => Navigator.of(
               context,
-            ).push(MaterialPageRoute<void>(builder: (_) => const CarScreen())),
-            child: const Text('My car'),
+            ).push(MaterialPageRoute<void>(builder: (_) => const BikeScreen())),
+            child: const Text('My bike'),
           ),
           TextButton(
             onPressed: () => showModalBottomSheet<void>(
               context: context,
               builder: (_) => const TextField(
-                decoration: InputDecoration(labelText: 'Driver'),
+                decoration: InputDecoration(labelText: 'Seller'),
               ),
             ),
-            child: const Text('Add a driver'),
+            child: const Text('Add a seller'),
           ),
           if (tab == 1) const SizedBox(height: 40, child: NoPicture()),
           SizedBox(
@@ -84,23 +84,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 }
 
-class CarScreen extends StatelessWidget {
-  const CarScreen({super.key});
+class BikeScreen extends StatelessWidget {
+  const BikeScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Car')),
+      appBar: AppBar(title: const Text('Bike')),
       body: ListView(
         children: const [
           Text('Brand'),
           TextField(),
           SizedBox(height: 1500),
-          Text('Seats'),
+          Text('Gears'),
           TextField(),
-          Text('We print your plate number on the ticket'),
+          Text('We print your frame number on the ticket'),
           TextField(decoration: InputDecoration(hintText: 'Red')),
-          Text('Plate number'),
+          Text('Frame number'),
           TextField(decoration: InputDecoration(hintText: 'ABC 123')),
         ],
       ),

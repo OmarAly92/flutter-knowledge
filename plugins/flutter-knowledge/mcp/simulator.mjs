@@ -1,12 +1,15 @@
+import { spawn } from 'node:child_process';
 import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { IosScreen } from './ios-screen.mjs';
 import { AS_JPEG, pictureWidth } from './pictures.mjs';
-import { done } from './shell.mjs';
+import { done, filmed, recorder } from './shell.mjs';
 
 const PLACE = /^.*\/CoreSimulator\/Devices\/([\w-]+)\/.*?\.app(?=\/)/;
 
+const FILMS = recorder('xcrun simctl io "$0" recordVideo --codec=h264 --mask=ignored --force "$1"', '"$1"');
+const SEEN_LATE = 40;
 const OPAQUE = 255;
 const OWNER = '.com.apple.mobile_container_manager.metadata.plist';
 const FILES = 'group.com.apple.FileProvider.LocalStorage';
@@ -61,6 +64,12 @@ export class Simulator extends IosScreen {
   async place(file) {
     copyFileSync(file, join(filesOf(this.#folder), basename(file)));
     return '`Browse`, `On My iPhone`';
+  }
+
+  async film(file) {
+    const child = spawn('/bin/sh', ['-c', FILMS, this.id, file], { stdio: 'pipe' });
+    const { at, stop } = await filmed(child, (line) => line.includes('Recording started'));
+    return { stop: async () => ({ began: at - SEEN_LATE, ...(await stop()) }) };
   }
 
   async shot(width, columns = width) {

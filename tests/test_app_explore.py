@@ -112,8 +112,8 @@ class AppAloneTests(unittest.TestCase):
         return json.loads(done.stdout)
 
     def test_only_a_renewal_of_the_session_passes(self):
-        always = ['/auth/refresh', '/auth/refresh-token', '/refreshToken', '/api/v1/refresh', '/auth/renew', '/session/refresh', '/oauth/token', '/token', '/v1/auth/driver/refresh', '/refresh/token', '/realms/x/protocol/openid-connect/token']
-        after_a_refusal = ['/driver/refresh', '/session/extend', '/users/exchange']
+        always = ['/auth/refresh', '/auth/refresh-token', '/refreshToken', '/api/v1/refresh', '/auth/renew', '/session/refresh', '/oauth/token', '/token', '/v1/auth/seller/refresh', '/refresh/token', '/realms/x/protocol/openid-connect/token']
+        after_a_refusal = ['/seller/refresh', '/session/extend', '/users/exchange']
         never = ['/trips/7', '/auth/logout', '/auth/sign_out', '/auth/refresh-token/revoke', '/auth/login', '/devices/7']
         not_by_itself = ['/parking/sessions/7/extend', '/devices/token', '/trips/refresh', '/subscriptions/renew']
         self.assertEqual(self.told(paths=[[path, False] for path in always]), [True] * len(always))
@@ -147,8 +147,8 @@ class AppAloneTests(unittest.TestCase):
                 self.assertIn(known, self.told(closes=closes)['found'])
 
     def test_a_page_that_asks_to_sign_in_is_named_only_when_it_is_one(self):
-        self.assertIn('it asks to sign in now', self.told(held=['POST /driver/refresh'], fields=[[], ['Password']])['lines'][-1])
-        for fields in ([[], ['Passengers']], [['Password'], ['Password']]):
+        self.assertIn('it asks to sign in now', self.told(held=['POST /seller/refresh'], fields=[[], ['Password']])['lines'][-1])
+        for fields in ([[], ['Buyers']], [['Password'], ['Password']]):
             with self.subTest(fields=fields):
                 self.assertNotIn('sign in', ' '.join(self.told(held=['POST /visits'], fields=fields)['lines']))
 
@@ -190,7 +190,7 @@ class AppExploreTests(unittest.TestCase):
         self.assertEqual(found['taken'], [f'tap {name}' for name in harmless])
         tile = [['Settings'], ['Help', 'button', 'help', 'tile', {'value': '1'}], ['Questions', 'button', None, 'line', {'value': '1'}], ['Log out', 'button', None, 'tile', {'value': '2'}], ['mona@example.com', 'button', None, 'line', {'value': '2'}]]
         self.assertEqual(self.told(screens={'home': tile, 'help': [['How to book']]})['taken'], ['tap Help', 'back'], 'the second text of a tile is no button of its own')
-        card = [['Trips'], ['With Khalid bin Saad', 'button', None, 'tile', {'value': '1'}], ['You pay the driver when you arrive', 'button', None, 'line', {'value': '1'}], ['Nour Adel', 'button', None, 'tile', {'value': '2'}], ['Remove', 'button', None, 'line', {'value': '2'}]]
+        card = [['Trips'], ['With Khalid bin Saad', 'button', None, 'tile', {'value': '1'}], ['You pay the seller when you arrive', 'button', None, 'line', {'value': '1'}], ['Nour Adel', 'button', None, 'tile', {'value': '2'}], ['Remove', 'button', None, 'line', {'value': '2'}]]
         self.assertEqual(self.told(screens={'home': card})['taken'], ['tap With Khalid bin Saad'], 'a sentence on a card is no button that pays')
         tile = [['Account'], ['Sign out of this phone', 'button', None, 'tile', {'value': '1'}], ['The others stay as they are', 'button', None, 'line', {'value': '1'}]]
         self.assertEqual(self.told(screens={'home': tile})['taken'], [])

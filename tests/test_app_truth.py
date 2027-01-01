@@ -29,7 +29,7 @@ const requests = {{ recorded: async () => all, since: async () => all, whole: as
 const item = (text, index) => ({{ index, kind: 'text', text, place: '', marks: [], value: '', x: 20, y: index * 60 }});
 const screen = ([at, texts, further = '']) => ({{ at, items: texts.map(item), further, behind: 0, width: 390, height: 844 }});
 const truth = new AppTruth({{}}, {{ known: {{}} }}, requests);
-const other = elsewhere && {{ method: 'POST', uri: `${{base}}${{elsewhere[1]}}`, startTime: elsewhere[0] * 1000, response: {{ endTime: elsewhere[0] * 1000 + 200 }}, by: 'driver' }};
+const other = elsewhere && {{ method: 'POST', uri: `${{base}}${{elsewhere[1]}}`, startTime: elsewhere[0] * 1000, response: {{ endTime: elsewhere[0] * 1000 + 200 }}, by: 'seller' }};
 truth.remember(looks.slice(0, -1).map(screen));
 const lines = [...(await truth.strayed(steps, madeUp.map((one) => ({{ ...one, uri: base + one.uri }})))), ...(looks.length > 0 ? await truth.old(screen(looks.at(-1)), other) : [])];
 const again = looks.length > 0 ? await truth.old(screen(looks.at(-1)), other) : [];
@@ -91,7 +91,7 @@ class AppTruthTests(unittest.TestCase):
             self.assertEqual(self.told(steps=['enter Weight: 80.4'], sent=[[1, 'POST', '/meals', 200, {}, sent, type]])['lines'], told)
         self.assertEqual(self.told(steps=['enter Weight: 80.4'], madeUp=[{'method': 'POST', 'uri': '/meals', 'body': '{"weight": "804"}'}])['lines'], told)
 
-    trips = {'data': [{'id': 7, 'name': 'Cairo to Giza', 'seats': 3, 'status': 'pending', 'updated_at': '1', 'driver': {'name': 'Nour'}}, {'id': 8, 'name': 'Cairo to Maadi', 'seats': 3, 'status': 'pending'}]}
+    trips = {'data': [{'id': 7, 'name': 'Cairo to Giza', 'seats': 3, 'status': 'pending', 'updated_at': '1', 'seller': {'name': 'Nour'}}, {'id': 8, 'name': 'Cairo to Maadi', 'seats': 3, 'status': 'pending'}]}
 
     def after(self, looks, now=None, asked_again=None, server=None, **more):
         sent = [[1, 'GET', '/trips?page=1', 200, self.trips], [5, 'POST', '/trips/7/book', 201, {}, {}]]
@@ -146,21 +146,21 @@ class AppTruthTests(unittest.TestCase):
 
     def test_a_screen_that_is_right_is_never_called_old(self):
         me = {'id': 5, 'name': 'Mona Ali', 'phone': '01001234567', 'jwt': 'first.of.all', 'access': 'KeyOne', 'verification_code': '482913'}
-        trip = {'id': 7, 'name': 'Cairo to Giza', 'seats': 4, 'distance_km': 4, 'image': '/7.jpg?signed=1', 'driver': {'name': 'Nour Adel', 'lng': 31.2351}}
+        trip = {'id': 7, 'name': 'Cairo to Giza', 'seats': 4, 'distance_km': 4, 'image': '/7.jpg?signed=1', 'seller': {'name': 'Nour Adel', 'lng': 31.2351}}
         other = {'id': 6, 'name': 'Luxor to Aswan'}
         saved = [5, 'POST', '/trips/7/done', 200, {}, {}]
         accepted, added, new = [5, 'POST', '/trips/7/accept', 200, {}, {}], [5, 'POST', '/trips', 201, {}, {}], {'id': 9, 'name': 'Cairo to Siwa'}
         for title, sent, looks, server in (
             ('a value that this screen never shows', [[1, 'GET', '/me', 200, me], [5, 'PATCH', '/me', 200, {}, {}]], [[2, ['Mona Ali']], [9, ['Mona Ali']]], {'/me': {**me, 'phone': '01119876543'}}),
             ('keys and codes that are new each time', [[1, 'GET', '/me', 200, me], saved], [[2, ['Mona Ali']], [9, ['Mona Ali']]], {'/me': {**me, 'jwt': 'second.of.all', 'access': 'KeyTwo', 'verification_code': '771204'}}),
-            ('a signed address and a place that moves', [[1, 'GET', '/trips', 200, [trip]], saved], [[2, ['Cairo to Giza']], [9, ['Cairo to Giza']]], {'/trips': [{**trip, 'image': '/7.jpg?signed=2', 'driver': {'name': 'Nour Adel', 'lng': 31.236}}]}),
+            ('a signed address and a place that moves', [[1, 'GET', '/trips', 200, [trip]], saved], [[2, ['Cairo to Giza']], [9, ['Cairo to Giza']]], {'/trips': [{**trip, 'image': '/7.jpg?signed=2', 'seller': {'name': 'Nour Adel', 'lng': 31.236}}]}),
             ('a word that it does not show', [[1, 'GET', '/trips', 200, [{**trip, 'color': 'red'}]], saved], [[2, ['Cairo to Giza']], [9, ['Cairo to Giza']]], {'/trips': [{**trip, 'color': 'blue'}]}),
             ('a word that it does not show, beside others', [[1, 'GET', '/trips', 200, [{**trip, 'color': 'red'}]], saved], [[2, ['Cairo to Giza', 'Waiting']], [9, ['Cairo to Giza', 'Waiting']]], {'/trips': [{**trip, 'color': 'blue'}]}),
             ('4 km are not 4 seats', [[1, 'GET', '/trips', 200, [trip]], saved], [[2, ['Trips']], [9, ['Cairo to Giza', '4 km']]], {'/trips': [{**trip, 'seats': 3}]}),
             ('it moved to the other tab', [[1, 'GET', '/trips?tab=active', 200, [other, trip]], saved, [6, 'GET', '/trips?tab=done', 200, [trip]]], [[2, ['Luxor to Aswan', 'Cairo to Giza']], [9, ['Cairo to Giza']]], {'/trips?tab=active': [other]}),
             ('it moved to the next page', [[1, 'GET', '/trips?page=1', 200, [trip]], [5, 'POST', '/trips', 201, {}, {}]], [[2, ['Cairo to Giza']], [9, ['Luxor to Aswan', 'Cairo to Giza']]], {'/trips?page=1': [other]}),
             ('its status stands above its name', [[1, 'GET', '/trips/7', 200, {**trip, 'status': 'pending'}], accepted, [6, 'GET', '/trips/7', 200, {**trip, 'status': 'accepted'}]],
-             [[2, ['Waiting for a driver', 'Cairo to Giza', '4 seats']], [9, ['Nour is on the way', 'Cairo to Giza', '4 seats']]], {}),
+             [[2, ['Waiting for an answer', 'Cairo to Giza', '4 seats']], [9, ['Nour is on the way', 'Cairo to Giza', '4 seats']]], {}),
             ('its status stands far below its name', [[1, 'GET', '/trips/7', 200, {**trip, 'status': 'pending'}], accepted, [6, 'GET', '/trips/7', 200, {**trip, 'status': 'accepted'}]],
              [[2, ['Cairo to Giza', *(f'Part {part} of the way' for part in 'abcdefgh'), 'Waiting']], [9, ['Cairo to Giza', *(f'Part {part} of the way' for part in 'abcdefgh'), 'On the way']]], {}),
             ('a card with its status above its name', [[1, 'GET', '/trips', 200, [{**trip, 'status': 'pending'}]], accepted], [[2, ['Trips', 'Waiting', 'Cairo to Giza', '4 seats']], [9, ['Trips', 'Accepted', 'Cairo to Giza', '4 seats']]], {'/trips': [{**trip, 'status': 'accepted'}]}),
@@ -186,7 +186,7 @@ class AppTruthTests(unittest.TestCase):
     def test_a_change_on_another_phone_is_named_as_such(self):
         cards = ['Cairo to Giza, 3 seats, Waiting']
         found = self.told(sent=[[1, 'GET', '/trips?page=1', 200, self.trips]], looks=[[2, cards], [9, cards]], server={'/trips?page=1': self.changed(status='accepted')}, elsewhere=[5, '/requests/7/accept'])
-        self.assertEqual(found['lines'], ['This screen is older than `POST server/requests/7/accept` by driver: `GET server/trips?page=1` has `status` "accepted" instead of "pending" for "Cairo to Giza", and the app has not asked again.'])
+        self.assertEqual(found['lines'], ['This screen is older than `POST server/requests/7/accept` by seller: `GET server/trips?page=1` has `status` "accepted" instead of "pending" for "Cairo to Giza", and the app has not asked again.'])
 
 
 if __name__ == '__main__':

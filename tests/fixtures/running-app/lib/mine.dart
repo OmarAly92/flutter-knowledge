@@ -91,7 +91,7 @@ class _MineScreenState extends State<MineScreen> {
           TextButton(onPressed: load, child: const Text('Again')),
           TextButton(
             onPressed: () => book(
-              () => api.post<Object?>('/mine/7/book', data: {'seats': 2}),
+              () => api.post<Object?>('/mine/7/book', data: {'tickets': 2}),
             ),
             child: const Text('Book'),
           ),

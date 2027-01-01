@@ -172,6 +172,14 @@ class FocusedCheckSelectionTests(unittest.TestCase):
                 self.assertEqual(('running_app' in plan['suites'], plan['fallback']), (suites, []))
                 self.assertIn('tests/check_running_app.py', plan['required_manual_checks'][0])
 
+    def test_a_change_to_the_program_that_cuts_films_asks_for_a_mac(self):
+        for path, suites in {'plugins/flutter-knowledge/mcp/film.m': True, 'plugins/flutter-knowledge/mcp/mac-program.mjs': True, 'tests/check_film.py': False}.items():
+            with self.subTest(path=path):
+                plan = CHECKS.select([path])
+                self.assertEqual(('running_app' in plan['suites'], plan['fallback']), (suites, []))
+                self.assertTrue(any('tests/check_film.py on a Mac' in check for check in plan['required_manual_checks']))
+        self.assertIn('film', CHECKS.select(['plugins/flutter-knowledge/mcp/film-cut.mjs'])['suites'])
+
     def test_a_change_to_the_faster_tests_asks_for_the_check_with_flutter(self):
         for path, suites in {'plugins/flutter-knowledge/mcp/test-engine.mjs': {'run_tests', 'flutter_review', 'running_app'}, 'plugins/flutter-knowledge/mcp/tests/runner.dart': {'run_tests'},
                              'tests/check_run_tests.py': set(), 'tests/fixtures/run-tests/lib/core/app_text.dart': set()}.items():

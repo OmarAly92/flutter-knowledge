@@ -30,7 +30,7 @@ LONGEST_OF_THE_APP = 20000
 class Backend(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     changed = []
-    cars = [{'id': 1, 'name': 'Kia Sportage', 'seats': 3, 'load': 60}, {'id': 2, 'name': 'Toyota Corolla', 'seats': 3, 'load': 50}]
+    rooms = [{'id': 1, 'name': 'Sea view', 'beds': 3, 'rent': 60}, {'id': 2, 'name': 'Garden view', 'beds': 3, 'rent': 50}]
 
     def answer(self, status, body):
         data = json.dumps(body).encode()
@@ -45,8 +45,8 @@ class Backend(BaseHTTPRequestHandler):
             return self.answer(200, {'data': [{'id': 1}, {'id': 2}, {'id': 3}]})
         if self.path.startswith('/mine'):
             return self.answer(200, {'data': [{'id': 1, 'stops': [1, 2]}, {'id': 2, 'stops': []}], 'page': 1})
-        if self.path == '/cars':
-            return self.answer(200, {'data': self.cars})
+        if self.path == '/rooms':
+            return self.answer(200, {'data': self.rooms})
         if self.path == '/gone':
             return self.answer(404, {'message': 'No such picture'})
         if self.path == '/me':
@@ -68,9 +68,9 @@ class Backend(BaseHTTPRequestHandler):
         self.rfile.readline()
 
     def do_PATCH(self):
-        car = next(car for car in self.cars if self.path == f"/cars/{car['id']}")
-        car.update(json.loads(self.rfile.read(int(self.headers.get('content-length', 0)))))
-        self.answer(200, car)
+        room = next(room for room in self.rooms if self.path == f"/rooms/{room['id']}")
+        room.update(json.loads(self.rfile.read(int(self.headers.get('content-length', 0)))))
+        self.answer(200, room)
 
     def log_message(self, *_):
         pass
@@ -92,6 +92,45 @@ class Tools:
     def close(self):
         self.process.stdin.close()
         self.process.wait(timeout=20)
+
+
+LISTENS = """import { once } from 'node:events';
+const [, mcp, root] = process.argv;
+const { LiveApp } = await import(`${mcp}live-app.mjs`);
+const { TOUCHES } = await import(`${mcp}app-film.mjs`);
+const live = new LiveApp(root);
+const [app] = await live.find();
+const told = (what) => live.using(app, { touches: TOUCHES }, `touches('${what}')`);
+await told('begin');
+console.log('listens');
+for (const what of ['go on', 'end', 'go on']) {
+  await once(process.stdin, 'data');
+  console.log(JSON.stringify(await told(what)));
+}
+process.exit(0);"""
+
+
+def marks_touches(check, project, env):
+    listener = subprocess.Popen(['node', '--input-type=module', '-e', LISTENS, f'{SERVER.parent.as_uri()}/', str(project)], cwd=project, env=env, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    started = listener.stdout.readline().strip()
+
+    def heard():
+        listener.stdin.write('next\n')
+        listener.stdin.flush()
+        now, *lines = json.loads(listener.stdout.readline() or '""').split('\n')
+        return int(now or 0), [line.split(' ') for line in lines if line]
+
+    begun = time.time() * 1000
+    check('is touched at a place while a film listens', 'drive_app', '- "', steps=['tap 200,450', 'look'])
+    now, lines = heard()
+    near = lambda value, wanted: abs(float(value) - wanted) < 0.002
+    kinds = [kind for kind, *_ in lines]
+    right = kinds[:1] == ['down'] and kinds[-1:] == ['up'] and near(lines[0][2], 0.25) and near(lines[0][3], 0.75) and lines[0][4] == 'true' and begun <= int(lines[0][5]) <= now <= time.time() * 1000
+    check.that('tells a film where and when the app was touched', started == 'listens' and right, f'{started} {begun} {now} {lines}')
+    check('is touched again', 'drive_app', '- "', steps=['tap 400,300', 'look'])
+    _, lines = heard()
+    check.that('tells the last touch too', bool(lines) and near(lines[0][2], 0.5) and near(lines[0][3], 0.5), lines)
+    listener.kill()
 
 
 class Check:
@@ -127,7 +166,8 @@ def through_dart(check, project, env):
     source = project / 'lib/counter.dart'
     source.write_text(source.read_text().replace("'Total $count'", "'Whole $count'"))
     check('loads a change through it', 'drive_app', 'Hot reloaded the app. No runtime errors.', '"Whole 0"')
-    stuck = children(check.tools.process.pid)
+    commands = {pid: subprocess.run(['ps', '-o', 'command=', '-p', str(pid)], capture_output=True, text=True).stdout for pid in children(check.tools.process.pid)}
+    stuck = [pid for pid, command in commands.items() if re.search('mcp.server', command)]
     for pid in stuck:
         os.kill(pid, signal.SIGSTOP)
     check('starts the Dart server again when it stops answering', 'drive_app', '"Trip 1"')
@@ -137,7 +177,7 @@ def through_dart(check, project, env):
     limit = time.monotonic() + 10
     while (left := subprocess.run(['ps', '-o', 'pid=', '-p', ','.join(map(str, stuck))], capture_output=True, text=True).stdout.split()) and time.monotonic() < limit:
         time.sleep(0.2)
-    check.that('leaves none of the old one behind', stuck and not left, f'{stuck}, left: {left}')
+    check.that('leaves none of the old one behind', stuck and not left, f'{commands}, left: {left}')
     check.tools.close()
     check.tools = direct
 
@@ -228,7 +268,7 @@ def first_change(check, project, steps):
     book = '`POST /mine/*/book`'
     steps('shows the states of a change before the app has a client', 'states POST /mine/*/book: tap Mine then tap Book', 'tap Again', expect=(
         f'{book}, offline:\n- icon "Back", button\n- "My trips"\n- "2 trips"\n- "Not booked"\n', '- "connectionError"\n', f'{book}, loading', '"Booking"', f'{book}, failed with a 500', '"badResponse"',
-        '/mine/7/book: loading, 500 without a body, each time sent {"seats":2}\n', '/mine?page=1 200,'))
+        '/mine/7/book: loading, 500 without a body, each time sent {"tickets":2}\n', '/mine?page=1 200,'))
     check.that('sends none of it to the server', Backend.changed == sent, Backend.changed)
     steps('leaves that screen', 'back', expect=('- "Trips"\n',))
 
@@ -250,10 +290,10 @@ def profile(steps):
     steps('names a field by what stands in it or by its number', 'back', 'tap Profile', expect=('- field "DD", empty\n- field "MM", empty\n- field #3, empty\n- "Not sent"\n', '- native "Home", selected\n- native "Account"\n'))
     steps('fills a whole form and submits it once', 'enter DD: 15', 'enter MM: 06', 'enter #3: Mona', 'tap Send', expect=('- field "DD", has "15"\n- field "MM", has "06"\n- field #3, has "Mona"', '- "Sent with 1"\n'))
     steps('waits for what a timer brings', 'tap Send later', 'look', expect=('- "Sent later"\n',))
-    steps('leaves a field under a sheet alone', 'tap Add a driver', 'enter MM: 7', expect=('Step 2, `enter MM: 7`: a sheet, dialog or menu is open over that field. The field there is "Driver".',))
-    steps('counts the fields that nothing lies over', 'enter #1: Omar', 'look', 'back', expect=('- field "Driver", has "Omar"', '- field "MM", has "06"\n- field #3, has "Mona"'))
-    steps('goes on with a form below the screen', 'tap My car', 'enter Seats: 3', 'enter Plate number: 77', 'look', 'enter Brand: Kia',
-          expect=('- field after "Seats", has "3"', '- field "Red", empty\n- "Plate number"\n- field "ABC 123", has "77"', '- field after "Brand", has "Kia"'))
+    steps('leaves a field under a sheet alone', 'tap Add a seller', 'enter MM: 7', expect=('Step 2, `enter MM: 7`: a sheet, dialog or menu is open over that field. The field there is "Seller".',))
+    steps('counts the fields that nothing lies over', 'enter #1: Omar', 'look', 'back', expect=('- field "Seller", has "Omar"', '- field "MM", has "06"\n- field #3, has "Mona"'))
+    steps('goes on with a form below the screen', 'tap My bike', 'enter Gears: 3', 'enter Frame number: 77', 'look', 'enter Brand: Kona',
+          expect=('- field after "Gears", has "3"', '- field "Red", empty\n- "Frame number"\n- field "ABC 123", has "77"', '- field after "Brand", has "Kona"'))
     steps('goes back to where the form began', 'back', expect=('- field #3, has "Mona"',))
     steps('taps a bar that the phone draws', 'tap Account', expect=('The phone draws "Account", not Flutter, so this called what its widget does for a tap.', '- native "Home"\n- native "Account", selected\n', '- error widget "Bad state: No picture was chosen"', 'No picture was chosen (lib/profile.dart:'))
     steps('says that only once', 'tap Home', expect=('- native "Home", selected\n',), absent=('The phone draws', 'error widget'))
@@ -347,7 +387,7 @@ def stats(steps):
         'The screen stayed the same after `emit const GetStatsLoadingState()`, so it may go by what `StatsCubit` holds: `week`, `stats`. Set that first, as in `emit const GetStatsLoadingState() with stats = null`.\n',))
     steps('shows a state of a cubit that no request brings', "emit GetStatsFailureState('No network')", 'look', 'emit const GetStatsLoadingState() with stats = null', 'look', 'emit StatsCubit: const GetStatsLoadingState() with stats = Stats(9)', 'look',
           'emit const GetStatsLoadingState()', 'back', expect=('- "No network"\n', '- "Counting"\n', '- "Total 9"\n', '`StatsCubit` was in that state already, so this changed nothing.\n'))
-    steps('names the states that several cubits share', 'open rides-screen', 'emit', expect=('`RidesCubit` has `GetItemsFailureState(Reason reason)`, `GetItemsLoadingState(int page)`, `GetItemsSuccessState()`.',))
+    steps('names the states that several cubits share', 'open tours-screen', 'emit', expect=('`ToursCubit` has `GetItemsFailureState(Reason reason)`, `GetItemsLoadingState(int page)`, `GetItemsSuccessState()`.',))
     steps('says what a state is made of', 'emit GetItemsLoadingState()', expect=(
         '`GetItemsLoadingState()` does not compile: Too few positional arguments: 1 required, 0 given. It is made with `GetItemsLoadingState(int page)`.',))
     steps('shows a state that several cubits share', "emit GetItemsFailureState(Reason('No network'))", 'look', 'emit GetItemsLoadingState(1) with items = null', 'look', 'back', expect=('- "No network"\n', '- "Loading page 1"\n', '- "Trips"\n'))
@@ -513,27 +553,27 @@ def states(check, steps):
     check.that('puts its own picture after each state', kinds == [str, bytes] * len(parts) + [str] and len(set(answer)) == len(answer), kinds)
     steps('opens it once more for each state', 'back', expect=('- "Trips"\n', '"Mine", "Stops"'))
     steps('starts the app again for each state', 'states /mine: reopen then tap Mine', expect=follow(parts))
-    steps('shows the states of a change', 'states POST /mine/*/book: tap Book', expect=(f'`POST /mine/*/book`, loading:{shown(parts[-1][1], "Booking")}', f'`POST /mine/*/book`, failed with a 500:{shown(parts[-1][1], "Not booked", "badResponse")}', '- new: "connectionError"\n- gone: "badResponse"', '/mine/7/book: loading, 500 without a body, offline, each time sent {"seats":2}\n'))
+    steps('shows the states of a change', 'states POST /mine/*/book: tap Book', expect=(f'`POST /mine/*/book`, loading:{shown(parts[-1][1], "Booking")}', f'`POST /mine/*/book`, failed with a 500:{shown(parts[-1][1], "Not booked", "badResponse")}', '- new: "connectionError"\n- gone: "badResponse"', '/mine/7/book: loading, 500 without a body, offline, each time sent {"tickets":2}\n'))
     steps('says when the screen keeps what it loaded', 'states /mine: tap My trips', expect=('Step 1, `states /mine: tap My trips`: the app sent no request that matches `/mine` after `tap My trips`.', 'Try `states /mine: reopen then tap My trips`, with the steps that lead here after `reopen`.'))
     steps('starts afresh', 'back', 'tap Mine', expect=(shown(parts[-1][1]),))
     parts = [('After `fake /mine: loading`, `tap Again`', loading), ('After `fake /mine: empty`', empty), ('After `fake /mine: 500 {"message": "Down"}`, `tap Again`', '"Failed: Down"')]
     steps('answers with one reply after the other', 'fake /mine: loading', 'tap Again', 'fake /mine: empty', 'fake /mine: 500 {"message": "Down"}', 'tap Again', expect=follow(parts))
     steps('lets the server answer again', 'tap Again', expect=(shown('"2 trips"'), '/mine?page=1 200,'), absent=('Answered with made-up replies',))
     steps('finds the request by method, path and query', 'fake GET /mine/{id}/book: 500', 'fake /mine?page=2: 500', 'fake POST mine/*/book: 422 {"message": "Full $1"}', 'tap Book',
-          expect=(shown('"2 trips"', 'Not booked', 'Full $1'), '`fake GET /mine/{id}/book: 500` answered nothing: ', '`fake /mine?page=2: 500` answered nothing: ', '/mine/7/book: 422, sent {"seats":2}\n'))
+          expect=(shown('"2 trips"', 'Not booked', 'Full $1'), '`fake GET /mine/{id}/book: 500` answered nothing: ', '`fake /mine?page=2: 500` answered nothing: ', '/mine/7/book: 422, sent {"tickets":2}\n'))
     steps('clears the message of an earlier reply', 'fake POST /book: 409 {"message": "Closed"}', 'tap Book', expect=(shown('"2 trips"', 'Not booked', 'Closed'),), absent=('Full $1',))
     steps('reports an exception that follows a reply', 'fake /mine: 200 {"data": {"id": 1}}', 'tap Again', expect=('It now reports:', 'is not a subtype of type', '(lib/mine.dart:'))
     steps('gives a repeated request back to the server', 'fake /mine?page=1: 500', *['tap Again'] * 6, expect=(f'''{shown('"2 trips"')}\nAnswered''', '/mine?page=1: 500 without a body (5 times), left to the server after 5 answers\n', '/mine?page=1 200,'))
     steps('never sends a change it held back', 'fake /book: loading', 'tap Book', expect=(shown('"2 trips"', 'Booking'), '/mine/7/book: loading'))
     steps('fails that change', expect=('- "Not booked"\n',), absent=('"Booking"',))
-    steps('keeps it back when the app repeats it', 'tap Resend', expect=('"connectionError"', '/mine/7/book: offline again, since the app repeated the request that got it, sent {"seats":2}\n'))
-    steps('gives a repeat the reply of the call before', 'fake POST /book: 503 {"message": "Busy"}', 'tap Resend', expect=('"Busy"', '/mine/7/book: 503, sent {"seats":2}\n'))
-    steps('names it each time', 'tap Resend', 'tap Resend', expect=('"Busy"', '/mine/7/book: 503 again, since the app repeated the request that got it (2 times), each time sent {"seats":2}\n'))
-    steps('gives a repeat a new reply', 'fake POST /book: {}', 'tap Resend', expect=('"Booked"', '/mine/7/book: 200, sent {"seats":2}\n'), absent=('"Busy"', 'again, since'))
+    steps('keeps it back when the app repeats it', 'tap Resend', expect=('"connectionError"', '/mine/7/book: offline again, since the app repeated the request that got it, sent {"tickets":2}\n'))
+    steps('gives a repeat the reply of the call before', 'fake POST /book: 503 {"message": "Busy"}', 'tap Resend', expect=('"Busy"', '/mine/7/book: 503, sent {"tickets":2}\n'))
+    steps('names it each time', 'tap Resend', 'tap Resend', expect=('"Busy"', '/mine/7/book: 503 again, since the app repeated the request that got it (2 times), each time sent {"tickets":2}\n'))
+    steps('gives a repeat a new reply', 'fake POST /book: {}', 'tap Resend', expect=('"Booked"', '/mine/7/book: 200, sent {"tickets":2}\n'), absent=('"Busy"', 'again, since'))
     check.that('sends no booking to the server', Backend.changed == ['/login'], Backend.changed)
     steps('sends the change itself after its states', 'states POST /mine/*/book: tap Book', 'tap Book', expect=('After `tap Book`', '- new: "Wrong phone"', '/mine/7/book 422,'))
     check.that('sends that one booking', Backend.changed == ['/login', '/mine/7/book'], Backend.changed)
-    steps('answers as before the states once they are shown', 'fake POST: {}', 'states POST /: tap Book', 'tap Book', expect=('After `tap Book`', '"Booked"', '/mine/7/book: loading, 500 without a body, offline, 200, each time sent {"seats":2}\n'))
+    steps('answers as before the states once they are shown', 'fake POST: {}', 'states POST /: tap Book', 'tap Book', expect=('After `tap Book`', '"Booked"', '/mine/7/book: loading, 500 without a body, offline, 200, each time sent {"tickets":2}\n'))
     check.that('holds every change back without a path', Backend.changed == ['/login', '/mine/7/book'], Backend.changed)
 
 
@@ -547,11 +587,11 @@ def again(steps):
 
 
 def truth(steps):
-    old = '/cars` has `seats` 2 instead of 3 for "Kia Sportage", and the app has not asked again.'
-    steps('names what the screen before still shows after a change', 'back', 'open cars-screen', 'tap Kia Sportage', 'enter Seats: 2', 'enter Load: 80.4', 'tap Save', expect=(
-        '- "Kia Sportage", "3 seats"', 'Typed "80.4" into "Load", and PATCH 127.0.0.1:', '/cars/1 sent `load: 804`.', 'This screen is older than `PATCH 127.0.0.1:', old))
+    old = '/rooms` has `beds` 2 instead of 3 for "Sea view", and the app has not asked again.'
+    steps('names what the screen before still shows after a change', 'back', 'open rooms-screen', 'tap Sea view', 'enter Beds: 2', 'enter Rent: 80.4', 'tap Save', expect=(
+        '- "Sea view", "3 beds"', 'Typed "80.4" into "Rent", and PATCH 127.0.0.1:', '/rooms/1 sent `rent: 804`.', 'This screen is older than `PATCH 127.0.0.1:', old))
     steps('says it once', 'look', absent=('This screen is older',))
-    steps('is content once the app asked again', 'tap Reload', 'tap Toyota Corolla', 'enter Seats: 4', 'enter Load: 80', 'tap Save', 'tap Reload', 'back', expect=('- "Trips"\n',), absent=('This screen is older', 'Typed "'))
+    steps('is content once the app asked again', 'tap Reload', 'tap Garden view', 'enter Beds: 4', 'enter Rent: 80', 'tap Save', 'tap Reload', 'back', expect=('- "Trips"\n',), absent=('This screen is older', 'Typed "'))
 
 
 def start(project, env, log):
@@ -586,14 +626,16 @@ def launch(check, project, env):
     check('restarts an app that would get its closed state owner back', 'drive_app', '`reopen` restarted the app, because opening this app again closes `VisitsCubit`', '"Early 0"', steps=['reopen', 'look'])
     check('goes on in it', 'drive_app', '"Early 1"', absent=('restarted',), steps=['tap Early 0'])
     run = f"run -d flutter-tester --dart-define SERVER={env['BACKEND']} --dart-define SHARES=true"
-    saved = ('tap Kia Sportage', 'enter Seats: 5', 'enter Load: 60', 'tap Save')
-    old = 'by driver: `GET 127.0.0.1:'
-    check('gives a second person a phone of their own', 'drive_app', 'As driver, on Flutter test device:', '\nAs passenger, on Flutter test device:\nStarted the app on Flutter test device', steps=['as driver: open cars-screen', f'as passenger: {run}', 'open cars-screen'])
-    check('says when the screen of the other stays old', 'drive_app', 'Nothing changed here by itself within 4 seconds of `PATCH', 'This screen is older than `PATCH', old, '`seats` 5 instead of', steps=[f'as driver: {saved[0]}', *saved[1:], 'as passenger: look'])
-    check('and when it changes by itself', 'drive_app', 'By itself, after `PATCH', '"Kia Sportage", "7 seats"', absent=(old,), steps=['as passenger: tap Follow', f'as driver: {saved[0]}', 'enter Seats: 7', *saved[2:], 'as passenger: look'])
+    saved = ('tap Sea view', 'enter Beds: 5', 'enter Rent: 60', 'tap Save')
+    old = 'by seller: `GET 127.0.0.1:'
+    marks_touches(check, project, env)
+    check('films no app on the test device', 'drive_app', '`record` films a simulator, an emulator or an Android phone, and this app runs on none of them.', steps=['record nothing', 'reopen', 'look'])
+    check('gives a second person a phone of their own', 'drive_app', 'As seller, on Flutter test device:', '\nAs buyer, on Flutter test device:\nStarted the app on Flutter test device', steps=['as seller: open rooms-screen', f'as buyer: {run}', 'open rooms-screen'])
+    check('says when the screen of the other stays old', 'drive_app', 'Nothing changed here by itself within 4 seconds of `PATCH', 'This screen is older than `PATCH', old, '`beds` 5 instead of', steps=[f'as seller: {saved[0]}', *saved[1:], 'as buyer: look'])
+    check('and when it changes by itself', 'drive_app', 'By itself, after `PATCH', '"Sea view", "7 beds"', absent=(old,), steps=['as buyer: tap Follow', f'as seller: {saved[0]}', 'enter Beds: 7', *saved[2:], 'as buyer: look'])
     code = source.read_text()
     source.write_text(code.replace("'Early $count'", "'Soon $count'"))
-    check('also when the same call brings in new code', 'drive_app', 'Hot reloaded the app', 'By itself, after `PATCH', '"Kia Sportage", "6 seats"', steps=[f'as driver: {saved[0]}', 'enter Seats: 6', *saved[2:], 'as passenger: look'])
+    check('also when the same call brings in new code', 'drive_app', 'Hot reloaded the app', 'By itself, after `PATCH', '"Sea view", "6 beds"', steps=[f'as seller: {saved[0]}', 'enter Beds: 6', *saved[2:], 'as buyer: look'])
     source.write_text(code)
     check('goes on alone on the first phone', 'drive_app', '"Early 1"', steps=['back', 'back', 'look'])
     changed = list(Backend.changed)

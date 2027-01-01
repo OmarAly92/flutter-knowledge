@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -8,7 +9,7 @@ import { pictureWidth } from './pictures.mjs';
 import { pngOf } from './png.mjs';
 import { WINDOWS, readText } from './project.mjs';
 import { Refusal } from './refusal.mjs';
-import { done } from './shell.mjs';
+import { done, filmed, recorder } from './shell.mjs';
 
 const NO_ANSWER = 'Application Not Responding';
 const BOOT = '/proc/sys/kernel/random/boot_id';
@@ -34,6 +35,11 @@ const READ_WITHIN = 45000;
 const FILLS_WITHIN = 3000;
 const LEAST_TRY = 5000;
 const IS_GONE = /device\b.*\b(?:not found|offline)|no devices/i;
+const [FILMS_LONG, LONGEST_FILM, SHORT_FILM, BIT_RATE] = [34, 900, 180, 8000000];
+const PULLS_WITHIN = 60000;
+const MARKS = 12;
+const CONTENT = /^Content area is (\d+)x(\d+) at offset x=(\d+) y=(\d+)/;
+const FRAME_TIMES = '#VV1NSC0PET1ME2#';
 const UNITS = { d: 86400000, h: 3600000, m: 60000, s: 1000, ms: 1 };
 const PLACES = ['FINE', 'COARSE'].map((kind) => `android.permission.ACCESS_${kind}_LOCATION`);
 
@@ -101,6 +107,14 @@ export async function putCode(root, id, name, code) {
   return told.includes('renewed');
 }
 
+export function beganAt(film) {
+  const at = film.indexOf(FRAME_TIMES);
+  if (at < 0) return undefined;
+  const facts = at + FRAME_TIMES.length;
+  const [version, sinceBoot, count] = [film.readUInt32LE(facts), film.readBigInt64LE(facts + 4), film.readUInt32LE(facts + 12)];
+  return version === 2 && count > 0 ? Number((sinceBoot + film.readBigInt64LE(facts + 16)) / 1000000n) : undefined;
+}
+
 export function clearApp(root, device, name) {
   return done(adbOf(root), ['-s', device, 'shell', 'pm', 'clear', name]);
 }
@@ -144,6 +158,7 @@ const inShell = (text) => `'${text.replaceAll("'", "'\\''")}'`;
 export class AndroidPhone {
   #adb;
   #name;
+  onTouch;
   system = 'Android';
   waited = false;
 
@@ -226,7 +241,18 @@ export class AndroidPhone {
   }
 
   async tap({ x, y }, scale) {
+    await this.#tell({ x, y }, undefined, scale);
     await this.#shell(`input tap ${Math.round(x * scale)} ${Math.round(y * scale)}`);
+  }
+
+  async #tell(from, to, scale, time = 0) {
+    if (!this.onTouch) return;
+    const [wide, high] = /cur=(\d+)x(\d+)/.exec(await this.#shell('dumpsys window displays | grep cur='))?.slice(1).map(Number) ?? [];
+    for (let part = 0; wide && part <= (to ? MARKS : 0); part += 1) {
+      const share = part / MARKS;
+      const [x, y] = ['x', 'y'].map((axis) => (from[axis] + ((to ?? from)[axis] - from[axis]) * share) * scale);
+      this.onTouch({ x: x / wide, y: y / high, isPull: part > 0, isWide: wide > high, after: time * share });
+    }
   }
 
   hold(place, scale) {
@@ -238,6 +264,7 @@ export class AndroidPhone {
   }
 
   async #drag(from, to, scale, time) {
+    await this.#tell(from, from === to ? undefined : to, scale, time);
     await this.#shell(`input swipe ${[from.x, from.y, to.x, to.y].map((place) => Math.round(place * scale)).join(' ')} ${time}`);
   }
 
@@ -257,6 +284,26 @@ export class AndroidPhone {
 
   async back() {
     await this.#shell(`if dumpsys input_method | grep -q mInputShown=true; then input keyevent ${BACK}; sleep ${CLOSES_IN}; fi; input keyevent ${BACK}`);
+  }
+
+  async film(file) {
+    const there = `/data/local/tmp/${this.#name}.mp4`;
+    const most = Number(await this.#shell('getprop ro.build.version.sdk')) >= FILMS_LONG ? LONGEST_FILM : SHORT_FILM;
+    const records = recorder(`screenrecord --verbose --time-limit ${most} --bit-rate ${BIT_RATE} ${there}`, there);
+    const child = spawn(this.#adb, ['-s', this.id, 'shell', `rm -f ${there}; ${records}`], { stdio: 'pipe' });
+    const { at, line, stop } = await filmed(child, (told) => CONTENT.test(told));
+    return {
+      stop: async () => {
+        const how = await stop();
+        try {
+          await done(this.#adb, ['-s', this.id, 'pull', there, file], { timeout: PULLS_WITHIN });
+        } finally {
+          await this.#shell(`rm -f ${there}`).catch(() => {});
+        }
+        const [wide, high, left, top] = CONTENT.exec(line).slice(1).map(Number);
+        return { began: at, onPhone: beganAt(readFileSync(file)), ...how, crop: left || top ? [left, top, wide, high] : undefined };
+      },
+    };
   }
 
   async shot(width, columns = width) {
