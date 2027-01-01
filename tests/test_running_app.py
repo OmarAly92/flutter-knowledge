@@ -1020,21 +1020,27 @@ class RunningAppCase(unittest.TestCase):
         for path in self.project.rglob('*'):
             os.utime(path, (old, old))
 
+    @contextmanager
+    def changes(self):
+        with open(self.fake / 'lock', 'w') as file:
+            fcntl.flock(file, fcntl.LOCK_EX)
+            yield
+            next_state = self.fake / 'state.json.next'
+            next_state.write_text(json.dumps(self.state))
+            next_state.replace(self.fake / 'state.json')
+
     def save(self):
-        next_state = self.fake / 'state.json.next'
-        next_state.write_text(json.dumps(self.state))
-        next_state.replace(self.fake / 'state.json')
+        with self.changes():
+            pass
 
     def told(self, *steps):
         content = self.talk({'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': list(steps)}}})[0]['content']
         return '\n'.join(part['text'] for part in content if part['type'] == 'text'), [base64.b64decode(part['data']) for part in content if part['type'] == 'image']
 
     def update(self, **values):
-        with open(self.fake / 'lock', 'w') as file:
-            fcntl.flock(file, fcntl.LOCK_EX)
+        with self.changes():
             self.state = json.loads((self.fake / 'state.json').read_text())
             self.state['apps'][self.address].update({'later': None, 'seen': None, **values})
-            self.save()
 
     def calls(self, *names):
         log = self.fake / 'calls.log'
