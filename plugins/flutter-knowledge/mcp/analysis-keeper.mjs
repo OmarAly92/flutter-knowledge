@@ -6,7 +6,7 @@ import { connect, createServer } from 'node:net';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { filesUnder, hashOf } from './app-build.mjs';
+import { digest, filesUnder, hashOf } from './app-build.mjs';
 import { hasRoom, isShortOfMemory, noteClosed, noteOpen } from './engines.mjs';
 import { bundledIn } from './test-words.mjs';
 import { dartCommand, eachLine, packageConfig, packagesOf, pathInside, readText } from './project.mjs';
@@ -28,6 +28,30 @@ const SEVERITIES = [, 'error', 'warning', 'info', 'info'];
 const STATUS = '$/analyzerStatus';
 const COMPLETE = 'dart/workspace/analysis/complete';
 const LANGUAGES = { '.dart': 'dart', '.yaml': 'yaml' };
+const OUTLINE = 'dart/textDocument/publishOutline';
+const FACTS_WITHIN = 60000;
+const AT_ONCE = 8;
+const LONGEST_HEAD = 8;
+const DECLARES = /^[ \t]*(?:(?:abstract|base|final|interface|sealed|mixin)\s+)*(?:class|mixin|enum|typedef|extension\s+type)\s[^{;]*/gm;
+const KNOWN_BASES = { Widget: [], StatelessWidget: ['Widget'], StatefulWidget: ['Widget'], PreferredSizeWidget: ['Widget'], State: [], Cubit: ['BlocBase'], Bloc: ['BlocBase'], Equatable: [], Object: [] };
+const NO_WIDGETS = new Set(['void', 'bool', 'int', 'double', 'num', 'String', 'Object', 'Never', 'Null', 'Future', 'FutureOr', 'Stream', 'Map', 'Function', 'Duration', 'DateTime', 'Color', 'TextStyle', 'EdgeInsets', 'BoxDecoration']);
+const MOST_ABOVE = 60;
+const GIVES_BACK = /(?:=>|\breturn)\s*(?:const\s+|new\s+)?$/;
+const MEMBERS = new Set(['METHOD', 'GETTER', 'FUNCTION']);
+const CLASSES = new Set(['CLASS', 'MIXIN', 'ENUM']);
+
+function textBetween(rows, start, end) {
+  if (start.line === end.line) return rows[start.line].slice(start.character, end.character);
+  return [rows[start.line].slice(start.character), ...rows.slice(start.line + 1, end.line), rows[end.line].slice(0, end.character)].join('\n');
+}
+
+const plainName = ({ name }) => name.replace(/<.*$/s, '');
+const declaredIn = (text) => (text.match(DECLARES) ?? []).join('\n');
+
+function withoutTypes(text) {
+  const shorter = text.replace(/<[^<>]*>/g, '');
+  return shorter === text ? text : withoutTypes(shorter);
+}
 
 class LanguageServer {
   #child;
@@ -37,6 +61,10 @@ class LanguageServer {
   #waiting = new Set();
   #tellsWhenDone = false;
   #version = 0;
+  #outlines = new Map();
+  #above = new Map();
+  #facts = new Map();
+  #declared = new Map();
   found = new Map();
   isAnalyzing = false;
 
@@ -53,7 +81,7 @@ class LanguageServer {
       processId: process.pid,
       rootUri: uri,
       capabilities: { textDocument: { publishDiagnostics: {} } },
-      initializationOptions: { onlyAnalyzeProjectsWithOpenFiles: false, suggestFromUnimportedLibraries: false },
+      initializationOptions: { onlyAnalyzeProjectsWithOpenFiles: false, suggestFromUnimportedLibraries: false, outline: true },
       workspaceFolders: [{ uri, name: 'project' }],
     });
     const { capabilities } = (await Promise.race([initialized, this.gone])) ?? {};
@@ -66,6 +94,7 @@ class LanguageServer {
 
   async take(changes) {
     if (changes.length === 0) return;
+    this.#forget(changes.filter(({ uri }) => uri.endsWith('.dart')));
     const [first] = changes;
     for (const { uri, text } of changes) this.#say({ method: 'textDocument/didOpen', params: { textDocument: { uri, languageId: LANGUAGES[extname(uri)] ?? 'plaintext', version: (this.#version += 1), text } } });
     await this.#done(first.uri);
@@ -100,6 +129,105 @@ class LanguageServer {
     const { problem, changes = {}, documentChanges = [] } = await this.#steadily(method, params, uri);
     if (problem) return { problem };
     return { edits: Object.fromEntries([...Object.entries(changes), ...documentChanges.filter(({ textDocument }) => textDocument).map(({ textDocument, edits }) => [textDocument.uri, edits])].map(([uri, edits]) => [fileURLToPath(uri), edits])) };
+  }
+
+  async facts(files, within) {
+    const until = Date.now() + within;
+    const all = files.map((file) => ({ file, uri: pathToFileURL(file).href, text: readFileSync(file, 'utf8') })).map((one) => ({ ...one, mark: digest(one.text) }));
+    const isKnown = ({ uri, mark }) => this.#facts.get(uri)?.mark === mark;
+    const left = all.filter((one) => !isKnown(one));
+    while (left.length > 0 && Date.now() < until) await this.#learn(left.splice(0, AT_ONCE), until);
+    return all.filter(isKnown).map(({ file, uri }) => [file, this.#facts.get(uri).facts]);
+  }
+
+  async #learn(files, until) {
+    const isLate = () => sleep(Math.max(0, until - Date.now()), undefined, { ref: false });
+    for (const { uri, text } of files) {
+      this.#outlines.delete(uri);
+      this.#declared.set(uri, declaredIn(text));
+      this.#say({ method: 'textDocument/didOpen', params: { textDocument: { uri, languageId: 'dart', version: (this.#version += 1), text } } });
+    }
+    await Promise.race([this.#done(files[0].uri), isLate()]);
+    const read = files.filter(({ uri }) => this.#outlines.has(uri)).map(async (one) => this.#facts.set(one.uri, { mark: one.mark, facts: await this.#factsOf(one) }));
+    await Promise.race([Promise.all(read), isLate()]);
+    for (const { uri, mark } of files) {
+      if (Date.now() < until && !this.#outlines.has(uri)) this.#facts.set(uri, { mark, facts: { classes: [], members: [] } });
+      this.#say({ method: 'textDocument/didClose', params: { textDocument: { uri } } });
+    }
+  }
+
+  #forget(changes) {
+    const isOther = changes.filter(({ uri, text }) => {
+      const before = this.#declared.get(uri);
+      this.#declared.set(uri, declaredIn(text));
+      return before !== this.#declared.get(uri);
+    });
+    if (isOther.length === 0) return;
+    this.#facts.clear();
+    this.#above.clear();
+  }
+
+  async #factsOf({ uri, text }) {
+    const [classes, members] = [[], []];
+    const rows = text.split('\n');
+    const read = (node, owner) => {
+      const { kind, name, range, returnType = '' } = node.element;
+      if (CLASSES.has(kind)) {
+        classes.push(this.#baseOf(uri, rows, range.start).then((above) => ({ name, line: range.start.line + 1, above })));
+        for (const child of node.children ?? []) read(child, name);
+      } else if (MEMBERS.has(kind) && range) {
+        const before = textBetween(rows, node.range.start, range.start);
+        members.push(this.#typeOf(uri, node, returnType, rows, before).then((type) => ({ name, kind, owner, line: range.start.line + 1, isOverride: /@override\b/.test(before), ...type })));
+      }
+    };
+    for (const node of this.#outlines.get(uri).children ?? []) read(node);
+    return { classes: await Promise.all(classes), members: await Promise.all(members) };
+  }
+
+  async #baseOf(uri, rows, { line, character }) {
+    const rest = `${rows[line].slice(character)}\n${rows.slice(line + 1, line + LONGEST_HEAD).join('\n')}`;
+    const head = withoutTypes(/^\w+[^{;]*(?=[{;])/.exec(rest)?.[0] ?? '');
+    const [, base] = /\bextends\s+(?:\w+\.)?(\w+)/.exec(head) ?? [];
+    if (head && !/\bextends\b|=/.test(head)) return [];
+    if (KNOWN_BASES[base]) return [base, ...KNOWN_BASES[base]];
+    return this.#classesAbove(uri, { line, character });
+  }
+
+  async #typeOf(uri, node, returnType, rows, before) {
+    if (!returnType || returnType === 'dynamic') {
+      const isGiven = (text) => GIVES_BACK.test(text) && text.split(/[([]/).length === text.split(/[)\]]/).length;
+      const made = (node.children ?? []).find(({ element, range }) => element.kind === 'CONSTRUCTOR_INVOCATION' && isGiven(textBetween(rows, node.element.range.end, range.start)));
+      return { returns: returnType, above: made ? [made.element.name.split(/[.(<]/)[0], 'Widget'] : [] };
+    }
+    const [, inner = returnType] = /^(?:List|Iterable|Set)<(.+)>\??$/.exec(returnType) ?? [];
+    const plain = inner.replace(/\?$/, '').replace(/<.*$/s, '');
+    const bare = plain.split('.').at(-1);
+    if (NO_WIDGETS.has(bare) || /[()]/.test(inner)) return { returns: returnType, above: [bare] };
+    if (KNOWN_BASES[bare]) return { returns: returnType, above: [bare, ...KNOWN_BASES[bare]] };
+    const at = before.lastIndexOf(returnType) + returnType.indexOf(inner) + plain.lastIndexOf(bare);
+    const own = before.slice(0, at).split('\n');
+    const { line, character } = node.range.start;
+    const position = own.length > 1 ? { line: line + own.length - 1, character: own.at(-1).length } : { line, character: character + at };
+    return { returns: returnType, above: [bare, ...(await this.#classesAbove(uri, position, bare))] };
+  }
+
+  async #classesAbove(uri, position, name) {
+    const first = await Promise.race([this.#ask('textDocument/prepareTypeHierarchy', { textDocument: { uri }, position }), this.gone]);
+    const [item] = Array.isArray(first) ? first : [];
+    if (!item || (name && plainName(item) !== name)) return [];
+    const key = `${item.uri} ${plainName(item)}`;
+    if (!this.#above.has(key)) this.#above.set(key, this.#allAbove(item));
+    return this.#above.get(key);
+  }
+
+  async #allAbove(item) {
+    const names = new Set();
+    for (let level = [item]; level.length > 0 && names.size < MOST_ABOVE; ) {
+      const told = await Promise.all(level.map((one) => Promise.race([this.#ask('typeHierarchy/supertypes', { item: one }), this.gone])));
+      level = told.flatMap((some) => (Array.isArray(some) ? some : [])).filter((one) => plainName(one) !== 'Object' && !names.has(plainName(one)));
+      for (const one of level) names.add(plainName(one));
+    }
+    return [...names];
   }
 
   close() {
@@ -156,6 +284,7 @@ class LanguageServer {
       if (params.diagnostics.length > 0) this.found.set(params.uri, params.diagnostics);
       else this.found.delete(params.uri);
     }
+    if (method === OUTLINE) this.#outlines.set(params.uri, params.outline);
     if (method === STATUS) this.isAnalyzing = params.isAnalyzing;
     for (const look of [...this.#waiting]) look();
   }
@@ -188,8 +317,12 @@ class Keeper {
     this.#root = root;
   }
 
-  async answer({ rename }) {
+  async answer({ rename, facts, within = FACTS_WITHIN }) {
     const found = await this.#findings();
+    if (facts && found) {
+      const told = await this.#server.facts(facts.map((file) => join(this.#root, file)).filter((file) => existsSync(file)), within);
+      return Object.fromEntries(told.map(([file, some]) => [pathInside(this.#root, file), some]));
+    }
     if (!rename || !found) return found;
     const { file, line, column, name } = rename;
     const uri = pathToFileURL(file).href;

@@ -45,6 +45,7 @@ python3 "<skill-directory>/scripts/capture_html.py" <page.html> <more.html> --si
 It answers what one would read the HTML for, so start with it. `--size` is the design's viewport: 375x812, or the inner size of the device frame the prototype draws. It prints the layout of each page, one line per element, with sizes that already hold the padding and border and with the text styles the browser computed. Then come the fonts, text styles, colors, radii, shadows and gaps of all the pages together, each with the project's own token of that value, or `new` where there is none. Last, it tries each phone page on a 320×568 phone with the text 1.3 times as large and names what no design shows: a text that runs out of its box, lies under something or is cut off. These choose the layout, so decide them before the code: what scrolls, what wraps, what stays on one line. It also writes:
 
 - `<page>.png` and `<page>.json`, the reference picture and its texts, boxes and icons, for [`match`](../visual-verification/SKILL.md#the-two-pictures), which gives the app the safe area of that phone: 47 at the top and 34 at the bottom at 390x844;
+- `<page>.html` with what it uses, when the page lay outside of the project: the source of the design, for its next change;
 - `icons/`, every inline SVG as a file `flutter_svg` can draw;
 - `symbols-<weight>.ttf`, a small font with the characters, such as `→` and `★`, that the design's font lacks.
 

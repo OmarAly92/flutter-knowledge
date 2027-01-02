@@ -12,6 +12,7 @@ import zlib
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 sys.dont_write_bytecode = True
 
@@ -40,6 +41,9 @@ PHONES = range(340, 481)
 MOST_SMALL = 8
 AT_ONCE = 6
 UNSIZED = (375, 812)
+LOCAL = re.compile(r'''((?:\b(?:src|href|poster)\s*=\s*|\burl\(\s*)["']?)(?![a-z][a-z0-9+.-]*:|//|#)([^"'()\s>]+)''', re.I)
+MOST_KEPT = 20_000_000
+USABLE = {'.css', '.js', '.mjs', '.json', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.svg', '.ico', '.ttf', '.otf', '.woff', '.woff2'}
 READ = '''
 const frame = document.querySelector('iframe');
 frame.addEventListener('load', async () => {
@@ -221,13 +225,58 @@ def printed(pages, families, out):
     return texts
 
 
+def project_of(path):
+    return next((folder for folder in (path.resolve(), *path.resolve().parents) if (folder / 'pubspec.yaml').is_file()), None)
+
+
+def origin_of(page):
+    return '/'.join(page.resolve().parts[-2:])
+
+
+def used_by(page, text, folder, kept, top=None):
+    top = top or page.resolve().parent
+
+    def moved_to(match):
+        way, _, rest = match[2].partition('#')
+        file = page.parent / unquote(way.partition('?')[0])
+        if file.suffix.lower() not in USABLE or not file.is_file() or top not in file.resolve().parents:
+            return match[0]
+        if file.resolve() not in kept:
+            names = {name for name, _ in kept.values()}
+            name = next(name for name in (file.name, *(f'{number}_{file.name}' for number in range(2, 999))) if name not in names)
+            kept[file.resolve()] = (name, file.read_bytes())
+            if file.suffix.lower() == '.css':
+                kept[file.resolve()] = (name, used_by(file, file.read_text(encoding='utf-8', errors='replace'), '', kept, top).encode())
+        return f"{match[1]}{folder}{quote(kept[file.resolve()][0])}{'#' + rest if rest else ''}"
+
+    return LOCAL.sub(moved_to, text)
+
+
+def kept_page(shown, out):
+    page, project = shown['page'], project_of(out)
+    if not project or is_board(page) or project in page.resolve().parents:
+        return None
+    kept = {}
+    text = used_by(page, page.read_text(encoding='utf-8', errors='replace'), f"{shown['name']}_files/", kept)
+    if len(text) + sum(len(data) for _, data in kept.values()) > MOST_KEPT:
+        return None
+    place, files = out / f"{shown['name']}.html", out / f"{shown['name']}_files"
+    if files.is_dir():
+        shutil.rmtree(files)
+    for name, data in kept.values():
+        files.mkdir(exist_ok=True)
+        (files / name).write_bytes(data)
+    place.write_text(text, encoding='utf-8')
+    return place
+
+
 def names_of(pages, out):
     def is_free(page, name):
         try:
-            made_of = json.loads((out / f'{name}.json').read_text(encoding='utf-8')).get('page')
+            facts = json.loads((out / f'{name}.json').read_text(encoding='utf-8'))
         except (OSError, ValueError):
             return True
-        return made_of in (None, os.path.relpath(page))
+        return facts.get('from') == origin_of(page) if 'from' in facts else facts.get('page') in (None, os.path.relpath(page))
 
     found = {}
     for deep in range(1, max((len(page.resolve().parts) for page in pages), default=1)):
@@ -293,11 +342,14 @@ def main():
     done = [shown for shown in done if 'tree' in shown]
     trees = prepared([shown['tree'] for shown in done])
     names = icon_names(done, args.out / 'icons')
-    pages = {}
+    pages, sources = {}, []
     for shown, tree in zip(done, trees):
         (width, height), files = shown['size'], shown['files']
         found = boxes(tree, files, shown['size'])
-        facts = {'width': width, 'height': height, 'scale': args.scale, 'texts': shown['texts'], 'boxes': found, **over_the_page(found, shown['texts'], shown['size']), 'page': os.path.relpath(shown['page'])}
+        kept = kept_page(shown, args.out)
+        source = {'page': os.path.relpath(kept), 'from': origin_of(shown['page'])} if kept else {'page': os.path.relpath(shown['page'])}
+        sources += [str(kept)] if kept else []
+        facts = {'width': width, 'height': height, 'scale': args.scale, 'texts': shown['texts'], 'boxes': found, **over_the_page(found, shown['texts'], shown['size']), **source}
         (args.out / f"{shown['name']}.json").write_text(json.dumps(facts, ensure_ascii=False, indent=1))
         text = page_text(shown, tree, args.scale)
         (args.out / f"{shown['name']}.txt").write_text(f'{LEGEND}\n{text}\n')
@@ -311,6 +363,7 @@ def main():
     notes += [f"{', '.join(guessed)}: no size is given in the file or on the canvas, so {'x'.join(map(str, UNSIZED))} is a guess. --size sets it."] if guessed else []
     changed = {way: dict.fromkeys(line for shown in done for line in shown[way]) for way in REMEDIES}
     notes += [' '.join([ROUNDED, *(f"{REMEDIES[way]}: {', '.join(found)}." for way, found in changed.items() if found)])] if any(changed.values()) else []
+    notes += [f"{', '.join(sources)}: {'the page itself, which lay' if len(sources) == 1 else 'the pages themselves, which lay'} outside of the project, kept beside {'its picture' if len(sources) == 1 else 'their pictures'} with what {'it uses' if len(sources) == 1 else 'they use'}. The next change of the design begins there."] if sources else []
     if done:
         notes += small_notes(small, pictures)
         notes += [f"The layout of each page is also in {args.out}/<name>.txt. When the app shows one, `drive_app` with the step `match {args.out / done[0]['name']}.png` names each text, box and icon that is off, with its line in the code.", *([FLOW] if len(done) > 1 else [])]

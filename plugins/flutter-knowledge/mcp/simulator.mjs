@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { IosScreen } from './ios-screen.mjs';
 import { AS_JPEG, pictureWidth } from './pictures.mjs';
 import { done, filmed, recorder } from './shell.mjs';
@@ -10,6 +11,8 @@ const PLACE = /^.*\/CoreSimulator\/Devices\/([\w-]+)\/.*?\.app(?=\/)/;
 
 const FILMS = recorder('xcrun simctl io "$0" recordVideo --codec=h264 --mask=ignored --force "$1"', '"$1"');
 const SEEN_LATE = 40;
+const BAR_WAIT = 300;
+const CLEAN_BAR = ['--time', '9:41', '--dataNetwork', 'wifi', '--wifiMode', 'active', '--wifiBars', '3', '--cellularMode', 'active', '--cellularBars', '4', '--operatorName', '', '--batteryState', 'charged', '--batteryLevel', '100'];
 const OPAQUE = 255;
 const OWNER = '.com.apple.mobile_container_manager.metadata.plist';
 const FILES = 'group.com.apple.FileProvider.LocalStorage';
@@ -70,6 +73,21 @@ export class Simulator extends IosScreen {
     const child = spawn('/bin/sh', ['-c', FILMS, this.id, file], { stdio: 'pipe' });
     const { at, stop } = await filmed(child, (line) => line.includes('Recording started'));
     return { stop: async () => ({ began: at - SEEN_LATE, ...(await stop()) }) };
+  }
+
+  async still() {
+    const folder = mkdtempSync(join(tmpdir(), 'flutter-knowledge-screen-'));
+    const file = join(folder, 'still.png');
+    const bar = (...args) => done('xcrun', ['simctl', 'status_bar', this.id, ...args]);
+    const isOwn = /^\s*[\w ]+:\s*\S/m.test((await bar('list').catch(() => '')).replace(/^.*Overrides:?\s*$/m, ''));
+    try {
+      if (!isOwn) await bar('override', ...CLEAN_BAR).then(() => sleep(BAR_WAIT), () => {});
+      await done('xcrun', ['simctl', 'io', this.id, 'screenshot', '--type=png', '--mask=ignored', file]);
+      return readFileSync(file);
+    } finally {
+      if (!isOwn) await bar('clear').catch(() => {});
+      rmSync(folder, { recursive: true, force: true });
+    }
   }
 
   async shot(width, columns = width) {

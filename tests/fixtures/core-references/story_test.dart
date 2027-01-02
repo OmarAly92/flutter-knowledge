@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show EditableText;
 import 'package:flutter_test/flutter_test.dart';
 
 import '../support/story.dart';
@@ -48,7 +49,7 @@ void main() {
       await person.taps('Plain');
       await person.tapsOn('the lone tick', find.byKey(const ValueKey('lone')));
       await person.taps('Code');
-      await person.types('And bread');
+      await person.types('And bread', into: find.byType(EditableText).last);
     },
     days: {Day.good, Day.slow},
     saved: {'fault': 'ticks'},

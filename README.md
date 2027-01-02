@@ -48,8 +48,8 @@ In Claude Code, Codex and OpenCode the plugin also connects a small MCP server n
 | Tool | What the agent gets |
 | --- | --- |
 | `hot_reload` | Your running app with the new code, restarted when that is asked for, the runtime errors that follow, and what analysis and the conventions find in the changed files |
-| `drive_app` | Your app, started when it isn't running, with the new code after a whole flow of taps, texts and scrolls in one call: what each screen shows, new errors, what analysis and the conventions find in the changed files, the requests it sent and, on request, pictures and the widgets that were rebuilt. One kind of step shows a screen on a small phone with large text and in the app's other languages, and names what breaks with the text twice as large. Another compares it with the picture of its design and names each text, box and icon that is off, with its line in the code. Another shows it in every state, loading, empty, failed and offline, by answering its `dio` request with made-up replies. Another goes round the app alone and names errors, dead buttons and what breaks, while no change reaches the server. Steps also open any screen by the name of its route, answer the app with a photo, a face check, a scanned code, a place or a push, and work in the windows that the phone opens itself: a permission, a share sheet, a file picker or the page of a sign-in. Two people, such as a seller and a buyer, can use the app at once, each on a phone of their own. Ask to see it, and you get a short video of the walk, on a Mac with Xcode with each touch marked and before and after a change side by side. After a saved change the answer names what a screen still shows although the server says otherwise |
-| `run_tests` | The tests that your changes can touch, in seconds instead of most of a minute, or all of them: what failed with its line, and what changed in a golden picture in words, with the widget behind it. Works with your tests as they are, and leaves what it can't run to `flutter test` |
+| `drive_app` | Your app, started when it isn't running, with the new code after a whole flow of taps, texts and scrolls in one call: what each screen shows, new errors, what analysis and the conventions find in the changed files, the requests it sent and, on request, pictures and the widgets that were rebuilt. One kind of step shows a screen on a small phone with large text and in the app's other languages, and names what breaks with the text twice as large. Another compares it with the picture of its design and names each text, box and icon that is off, with its line in the code. Another shows it in every state, loading, empty, failed and offline, by answering its `dio` request with made-up replies. Another goes round the app alone and names errors, dead buttons and what breaks, while no change reaches the server. Steps also open any screen by the name of its route, answer the app with a photo, a face check, a scanned code, a place or a push, and work in the windows that the phone opens itself: a permission, a share sheet, a file picker or the page of a sign-in. Two people, such as a seller and a buyer, can use the app at once, each on a phone of their own. Ask to see it, and you get a short video of the walk, on a Mac with Xcode with each touch marked and before and after a change side by side. After a saved change the answer names what a screen still shows although the server says otherwise. A screen whose code has changed is tried by itself where the walk stops at it: on a small phone, with large text, in the other languages, in its other states and against its design, and only what is off is told |
+| `run_tests` | The tests that your changes can touch, in seconds instead of most of a minute, or all of them: what failed with its line, and what changed in a golden picture in words, with the widget behind it. A long run begins with the tests nearest to the change, goes on in the background and says how far it is, and the turn doesn't end before it. Works with your tests as they are, and leaves what it can't run to `flutter test` |
 | `get_runtime_errors` | Exceptions, overflows and logged errors in the running app, one line each with file and line |
 | `http_requests` | What the running app sent and what the server answered, with passwords, tokens and other secrets hidden, and the reply to a GET that no screen sends yet |
 | `widget_inspector` | The widgets on the current screen, with the file and line that creates each |
@@ -68,6 +68,17 @@ last builds, the app is up within seconds instead of being built again, also in 
 worktree and for a first start without its old data.
 In a project with several flavors or run configurations the agent takes the one for
 development and keeps to it.
+
+What you see is the code you have: after each load the tool asks the app for the code it
+really runs and compares it with your files. When something is older, the app starts again,
+and when that doesn't help, the answer says so and no step is taken. Set
+`FLUTTER_KNOWLEDGE_TRY_SCREENS=0` to keep changed screens from being tried by themselves.
+
+When several sessions keep one computer busy, native builds, long test runs and heavy
+commands of a Laravel backend take turns, so the first ones are done early instead of all of
+them late. Nobody waits longer than five minutes, short work goes on beside them, and the
+agent says at once what it waits for. Tell it to start now and it does. Set
+`FLUTTER_KNOWLEDGE_QUEUE=0` to let everything start at once.
 
 The first test run and the first analysis of a day start as they always did. When the agent
 asks again soon, the compiler of the tests stays open for a minute and Dart's analyzer for
@@ -238,7 +249,7 @@ What belongs to the plugin is in one folder beside `pubspec.yaml`:
 | Place | What it holds | In git |
 | --- | --- | --- |
 | `.flutter-knowledge/config.yaml` | The packages and contracts of the project, and how much feedback agents write | Yes |
-| `.flutter-knowledge/design/` | Reports of the design comparisons and the theme mapping | Yes |
+| `.flutter-knowledge/design/` | Reports of the design comparisons, what you want other than in a design, and the theme mapping | Yes |
 | `.flutter-knowledge/logs/` | Feedback on the plugin | No, its own `.gitignore` keeps it out |
 
 Your designs, briefs and tests stay where your project has them.
@@ -346,7 +357,7 @@ to select affected suites and compare skill discovery on identical requests.
 | **flutter-accessibility-rtl** | Semantics, logical direction, large text, focus, targets and Arabic/RTL behavior. | Before affected user-facing UI work |
 | **flutter-responsive-layout** | Parent constraints, breakpoints, overflow, keyboard/safe-area behavior and target sizes. | Before affected layout work |
 | **flutter-performance** | Lazy lists, image decoding, rebuild/animation costs and evidence-based profiling. | When those mechanisms or performance concerns are touched |
-| **flutter-review** | Read-only mechanical checks and manual architectural review, including app-relative untracked files. | Before substantial work is handed off, committed or reviewed |
+| **flutter-review** | Read-only mechanical checks and manual architectural review, including app-relative untracked files. After large work, an agent of its own reads the change without knowing how it came about and names what would go wrong for a person. | Before substantial work is handed off, committed or reviewed |
 
 ## Design implementation and visual testing
 

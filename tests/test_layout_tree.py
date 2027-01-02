@@ -579,6 +579,47 @@ class ReferenceCaptureTests(unittest.TestCase):
         self.assertRegex(told, r'pad:0,40,0,0 "Parent" 16/400')
         self.assertRegex(told, r'"Child" 16/400|like @\S+ @\S+: "Child"')
 
+    def test_a_page_from_elsewhere_is_kept_in_the_project_with_what_it_uses(self):
+        look = '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="look/main.css"><body style="margin:0"><p class="title">{0}</p><img src="pictures/dot.svg#a" width="10"><img src="other/dot.svg" width="10"><a href="next.html">Next</a><a href="#top">Up</a><img src="../private.png"><img src="gone.png"><img src="data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=">'
+        dot = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="5" fill="{0}"/></svg>'
+        with tempfile.TemporaryDirectory() as folder:
+            drafts, project = Path(folder) / 'drafts/first', Path(folder) / 'app'
+            for path, text in {drafts / 'mock.html': look.format('Trips'), drafts / 'next.html': 'next', drafts / 'look/main.css': '.title { color: #0f766e; background: url("../pictures/dot.svg") }', drafts / 'pictures/dot.svg': dot.format('#b91c1c'),
+                               drafts / 'other/dot.svg': dot.format('#0f766e'), drafts.parent / 'private.png': 'private', project / 'pubspec.yaml': 'name: app', project / 'design/own.html': look.format('Own')}.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding='utf-8')
+            first = self.capture(project, str(drafts / 'mock.html'), '--size', '390x844', '--name', 'trips')
+            out = project / 'design/reference'
+            kept, facts = (out / 'trips.html').read_text(encoding='utf-8'), json.loads((out / 'trips.json').read_text())
+            files = {path.name: path.read_text() for path in (out / 'trips_files').iterdir()}
+            for path in drafts.rglob('*'):
+                if path.is_file() and path.name != 'mock.html':
+                    path.unlink()
+            again = self.capture(project, 'design/reference/trips.html', '--size', '390x844', '--out', 'build/again')
+            same = Image.open(out / 'trips.png').tobytes() == Image.open(project / 'build/again/trips.png').tobytes()
+            (drafts / 'mock.html').write_text('<!doctype html><p>Second</p>', encoding='utf-8')
+            self.capture(project, str(drafts / 'mock.html'), '--size', '390x844', '--name', 'trips')
+            second = (out / 'trips.html').read_text(encoding='utf-8'), (out / 'trips_files').exists()
+            self.capture(project, str(drafts / 'mock.html'), '--size', '390x844')
+            twice = self.capture(project, str(drafts / 'mock.html'), '--size', '390x844')
+            own = self.capture(project, 'design/own.html', '--size', '390x844')
+            elsewhere = self.capture(drafts, 'mock.html', '--size', '390x844')
+            names = sorted(path.name for path in out.glob('*.html'))
+            outside = sorted(path.name for path in (drafts / 'design/reference').glob('*.html'))
+        self.assertEqual((first.returncode, first.stderr), (0, ''))
+        self.assertIn('design/reference/trips.html: the page itself, which lay outside of the project, kept beside its picture with what it uses.', first.stdout)
+        self.assertEqual((facts['page'], facts['from']), ('design/reference/trips.html', 'first/mock.html'))
+        self.assertEqual(sorted(files), ['2_dot.svg', 'dot.svg', 'main.css'])
+        self.assertIn('url("dot.svg")', files['main.css'])
+        for reference in ('href="trips_files/main.css"', 'src="trips_files/dot.svg#a"', 'src="trips_files/2_dot.svg"', 'href="next.html"', 'href="#top"', 'src="../private.png"', 'src="gone.png"', 'src="data:image/gif;'):
+            self.assertIn(reference, kept)
+        self.assertEqual((again.returncode, same), (0, True), 'the kept page looks as the one it came from')
+        self.assertEqual(second, ('<!doctype html><p>Second</p>', False), 'a later version takes its place')
+        self.assertEqual(names, ['mock.html', 'trips.html'])
+        self.assertIn('## mock (', twice.stdout, 'the same page keeps its name')
+        self.assertNotIn('outside of the project', own.stdout + elsewhere.stdout + again.stdout)
+        self.assertEqual(outside, [])
+
     def test_two_pages_never_share_a_name_and_a_margin_moves_nothing(self):
         page = '<!doctype html><body style="margin:{0};font:14px/20px Arial;background:{1}"><div style="padding:10px;background:#ffffff">{2}</div></body>'
         fixed = '<!doctype html><body style="margin:0;overflow:hidden"><div style="position:absolute;inset:0;background:#f8fafc;overflow:hidden auto"><div style="margin:20px;height:900px;background:#0f766e"></div></div><div style="height:0;overflow:hidden"><b style="position:fixed;left:0;bottom:0;width:50px;height:50px;background:#b91c1c"></b></div></body>'

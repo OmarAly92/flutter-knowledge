@@ -99,6 +99,21 @@ sys.exit(int(os.environ.get('FK_TOOL_EXIT','0')))
                    "2 issues found. (ran in 1.0s)")
     OTHER_INFO = "   info \u2022 Unused import \u2022 lib/main.dart:2:8 \u2022 unused_import"
 
+    def test_large_work_is_for_somebody_who_does_not_know_how_it_came_about(self):
+        for number in range(14):
+            self.write(f'lib/core/helpers/rows/row_{number}.dart', f'const row{number} = {number};\n')
+        self.assertNotIn('next', self.run_review()[1])
+        self.write('lib/core/helpers/rows/row_14.dart', 'const row14 = 14;\n')
+        run, report = self.run_review()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertRegex(report['next'], r'^This change touches 15 Dart files of the app\. .*`flutter-reviewer` agent of this plugin')
+        plain = subprocess.run([sys.executable, str(SCRIPT), '--project', str(self.project)], capture_output=True, text=True, env=self.env)
+        self.assertEqual(plain.stdout.strip().splitlines()[-1], report['next'])
+        self.assertNotIn('next', self.run_review('--all')[1], 'nobody asked about a change')
+        self.assertNotIn('next', self.run_review(env={**self.env, 'FK_ANALYZE_OUTPUT': self.OTHER_INFO.replace('lib/main.dart', 'lib/core/helpers/rows/row_1.dart')})[1], 'there is something to fix first')
+        shutil.rmtree(self.project.parents[1] / '.git')
+        self.assertNotIn('next', self.run_review()[1], 'without git nothing tells what was changed')
+
     def test_sdk_design_deprecations_alone_are_a_migration_recommendation_not_a_block(self):
         run, report = self.run_review(env={**self.env, 'FK_ANALYZE_OUTPUT': self.DESIGN_INFO})
         self.assertEqual(run.returncode, 0, run.stderr)

@@ -54,7 +54,7 @@ Use `compare.py --json` to retain structured evidence with percentages, settings
 
 Both use the same logical viewport, pixel ratio, insets, skin, locale and text scale, showing the same data and state. The default profile is 375×812 at DPR 2 — **750×1624** — but match the actual HTML viewport or Figma artboard. Adjust the capture harness size and safe area accordingly; the examples below use the default profile.
 
-**The design (reference).** Keep it next to the design files (`design/reference/<screen>_<state>.png`), never in a `goldens/` folder.
+**The design (reference).** Keep it in the project, next to the design files and named like the screen (`design/reference/<screen>_<state>.png`), never in a `goldens/` folder. There every later change of the screen is [compared with it by itself](../flutter-knowledge/references/dart-mcp.md#walk-a-finished-flow-in-one-call). A page that you drew for the user to choose lies in a temporary folder: once they agree, take its picture into the project with `--name <screen>`, and the command keeps the page beside it.
 
 - HTML pages — [one command](../html-to-widget/SKILL.md#read-the-design-with-one-command) photographs them at their real width, writes what each text measures (`<page>.json`, read by `match` below) and prints the layout:
 
@@ -72,7 +72,7 @@ python3 "<html-to-widget-directory>/scripts/capture_html.py" <prototype.html> <m
 ["tap Trips", "match design/reference/trips.png", "tap Cairo", "match design/reference/trip.png"]
 ```
 
-Each one shows the app at the design's size and answers in a few seconds with the result of `compare.py`, the two pictures, and what is off: a space or a line height that moves everything below it once, each text with a wrong size, weight, color or horizontal place, and each box and icon whose fill, border, radius, shadow or size is wrong or missing, with its line in the code. Fix everything it names before you compare again, and go on until it says `matches`: the pixel limit alone lets a text sit several pixels off. Where the server's data differs from the design's, `fake` the reply with the design's. The numbers are those of a golden test, so write one only when the user asks for it or the project already keeps goldens of its screens.
+Each one shows the app at the design's size and answers in a few seconds with the result of `compare.py`, the two pictures, and what is off: a space or a line height that moves everything below it once, each text with a wrong size, weight, color or horizontal place, and each box and icon whose fill, border, radius, shadow or size is wrong or missing, with its line in the code. Fix everything it names before you compare again, and go on until it says `matches`: the pixel limit alone lets a text sit several pixels off. Where the server's data differs from the design's, `fake` the reply with the design's. What the user wants otherwise stays with `match <png> as it is`. The numbers are those of a golden test, so write one only when the user asks for it or the project already keeps goldens of its screens.
 
 Where no app can run, a golden test is the camera. Use [the shared capture harness](../golden-tests/references/capture.md), composed with the configured project APIs and set up in the same state, and run it with:
 

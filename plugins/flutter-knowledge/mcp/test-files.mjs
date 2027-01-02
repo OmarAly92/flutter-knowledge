@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join, posix, relative, resolve, sep } from 'node:path';
-import { digest, engineOf, filesUnder, ownFolders } from './app-build.mjs';
+import { digest, engineOf, filesUnder, hashOf, ownFolders } from './app-build.mjs';
 import { packageConfig, packageName, packagesOf, readText } from './project.mjs';
 import { Refusal } from './refusal.mjs';
 import { done } from './shell.mjs';
@@ -47,11 +47,36 @@ const MANY = 60;
 const CONFIG = 'flutter_test_config.dart';
 const NOTHING = 'no_such_word';
 const MOST_ASSETS = 300;
+const BY_CONTENT = /\.(?:dart|json|arb|ya?ml|lock|txt)$/;
+const MOST_KEPT = 1024 * 1024;
 const TOP = new Set(['lib', 'assets', 'test', 'packages', 'android', 'ios', 'web', 'pubspec.yaml']);
 
 const sources = new Map();
 const slashed = (path) => path.split(sep).join('/');
 const isTest = (file) => file.startsWith('test/') && file.endsWith('_test.dart');
+
+const stemOf = (file) => posix.basename(file, '.dart').replace(/_test$/, '');
+
+function ifReadable(read) {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
+}
+
+const factsOf = (file) => ifReadable(() => statSync(file, { throwIfNoEntry: false })) ?? {};
+
+function datesOf(file) {
+  const { mtimeMs, ctimeMs } = factsOf(file);
+  return `${mtimeMs} ${ctimeMs}`;
+}
+
+function stampOf(file) {
+  const { mtimeMs, size } = factsOf(file);
+  if (size === undefined) return undefined;
+  return BY_CONTENT.test(file) ? hashOf(file) : `${mtimeMs} ${size}`;
+}
 
 function onlyShows(text) {
   const outside = text.match(OUTSIDE) ?? [];
@@ -181,21 +206,41 @@ export class Changes {
     return (await this.#git(['rev-parse', '--verify', '-q', 'HEAD~1'])) ? this.files('HEAD~1') : undefined;
   }
 
-  async state() {
+  async snapshot() {
     const [head, listed, top] = await Promise.all([['rev-parse', 'HEAD'], ['--no-optional-locks', 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all'], ['rev-parse', '--show-toplevel']].map((args) => this.#git(args)));
-    if (listed === undefined) return undefined;
-    const changed = listed.split('\0').filter(Boolean).map((line) => join(top.trim(), line.slice(3)));
+    const changed = (listed ?? '').split('\0').filter(Boolean).map((line) => join(top.trim(), line.slice(3)));
     const own = ownFolders(this.#root).flatMap((folder) => [...bundledBy(folder), ...['lib', 'test'].flatMap((place) => filesUnder(join(folder, place)))]);
-    const stamps = [...new Set([...changed, ...own, packageConfig(this.#root)?.file ?? ''])].sort().map((file) => {
-      const { mtimeMs, size } = statSync(file, { throwIfNoEntry: false }) ?? {};
-      return `${file} ${mtimeMs} ${size}`;
-    });
-    return digest([head, engineOf(this.#root), ...stamps].join('\n'));
+    const stamps = new Map([...new Set([...changed, ...own, packageConfig(this.#root)?.file ?? ''])].sort().map((file) => [file, stampOf(file)]));
+    const isKept = (file) => BY_CONTENT.test(file) && (factsOf(file).size ?? Infinity) < MOST_KEPT;
+    const texts = new Map(changed.filter(isKept).map((file) => [file, ifReadable(() => readFileSync(file, 'utf8'))]).filter(([, text]) => text !== undefined));
+    const state = digest([head, engineOf(this.#root), ...[...stamps].map((one) => one.join(' '))].join('\n'));
+    return { isInGit: listed !== undefined, head: head?.trim(), basis: `${engineOf(this.#root)} ${hashOf(packageConfig(this.#root)?.file ?? '')}`, stamps, dates: new Map([...stamps.keys()].map((file) => [file, datesOf(file)])), texts, state };
+  }
+
+  async state() {
+    const { isInGit, state } = await this.snapshot();
+    return isInGit ? state : undefined;
   }
 
   before(file) {
+    return this.#show(this.#base, file);
+  }
+
+  touched({ dates }, now) {
+    return [...now.dates].filter(([file, date]) => dates.has(file) && dates.get(file) !== date).map(([file]) => slashed(relative(this.#root, file)));
+  }
+
+  async since({ head, stamps, texts }, now) {
+    const isOther = (file) => stamps.get(file) !== (now.stamps.has(file) ? now.stamps.get(file) : stampOf(file));
+    const files = [...new Set([...stamps.keys(), ...now.stamps.keys()])].filter(isOther).map((file) => slashed(relative(this.#root, file)));
+    const moved = head && head !== now.head ? ((await this.#git(['diff', '--name-only', '--no-renames', '--relative', head])) ?? '').split('\n').filter((file) => file && !stamps.has(resolve(this.#root, file)) && !now.stamps.has(resolve(this.#root, file))) : [];
+    files.push(...moved);
+    return { files, before: (file) => texts.get(resolve(this.#root, file)) ?? (head && this.#show(head, file)) };
+  }
+
+  #show(base, file) {
     const [folder, name] = file.startsWith('../') ? [resolve(this.#root, posix.dirname(file)), posix.basename(file)] : [this.#root, file];
-    return this.#git(['show', `${this.#base}:./${name}`], folder);
+    return this.#git(['show', `${base}:./${name}`], folder);
   }
 
   async #changedIn(folder) {
@@ -299,6 +344,17 @@ export class TestFiles {
       found.forEach((one) => starts.add(one));
     }
     return this.#reached(starts, built, new Set(files));
+  }
+
+  nearest(tests, changed, first = new Set()) {
+    const [near, stems] = [new Map(), new Set(changed.map(stemOf))];
+    let edge = changed.filter((file) => this.#facts.has(file));
+    for (let far = 0; edge.length > 0; far += 1) {
+      for (const file of edge) near.set(file, far);
+      edge = [...new Set(edge.flatMap((file) => this.#importers.get(file) ?? []))].filter((file) => !near.has(file));
+    }
+    const far = new Map(tests.map((test) => [test, first.has(test) ? -2 : stems.has(stemOf(test)) ? -1 : (near.get(test) ?? Infinity)]));
+    return new Map([...far].sort(([, one], [, other]) => (one === other ? 0 : one - other)));
   }
 
   get state() {

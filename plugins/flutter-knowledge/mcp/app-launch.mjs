@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isLocked } from './android-phone.mjs';
-import { afterBuild, bundleInputs, changedByBuild, codeOf, compiledSince, dateAnew, differences, dropBuild, filesOfBuild, findBuild, isStored, leftOut, named, nativeInputs, needsBothArchitectures, onlyForThisMac, preparedInputs, resolvePackages, stampsOf, storeBuild, useBuild } from './app-build.mjs';
-import { TEST_DEVICE, allowAhead, installMark, isMeant, isOpenedHere, leaveDevice, noteInstalled, onDevice, openDevice, pickDevice, removeApp, renewInstalled, runsHere } from './devices.mjs';
+import { afterBuild, bundleInputs, changedByBuild, codeIn, codeOf, compiledSince, dateAnew, differences, dropBuild, filesOfBuild, findBuild, isStored, leftOut, named, nativeInputs, needsBothArchitectures, onlyForThisMac, openFrom, preparedInputs, renewBuild, resolvePackages, stampsOf, storeBuild, useBuild, waitingApp } from './app-build.mjs';
+import { TEST_DEVICE, allowAhead, canRenew, installMark, isMeant, isOpenedHere, leaveDevice, noteInstalled, onDevice, openDevice, pickDevice, removeApp, renewInstalled, runsHere } from './devices.mjs';
 import { LAUNCHES, changedAfter, claim, datedApps, eachLine, flutterCall, packageName, packagesOf, readRecord, release, writeRecord } from './project.mjs';
 import { Refusal } from './refusal.mjs';
 import { endWithAll, overload } from './shell.mjs';
 import { parseRun, runArgs } from './run-config.mjs';
+import { inTurn } from './turns.mjs';
 import { VmLine, isNear } from './vm-line.mjs';
 
 const WAIT = 200000;
@@ -30,9 +31,10 @@ const IN_KEYCHAIN = new Set(['flutter_secure_storage', 'firebase_auth']);
 const STACK_LINES = 40;
 const UNUSED = 60 * 60000;
 const HELD = new Map();
-const BUILDS = ['this computer', 'build'];
-const LONGEST_LINE = 10 * 60000;
+const TELLS_LINE_AFTER = 4000;
 const LOOKS_AGAIN = 500;
+const LONGEST_BUILD = 20 * 60000;
+const FOLDERS = new Set();
 const LOG_MARK = /^(?:flutter: |[VDIWEF]\/flutter\s*\(\s*\d+\): )|(?:\u001b|\\\^\[)\[[\d;]*m/g;
 const CHATTER = new RegExp(
   `^(?:${[
@@ -63,6 +65,16 @@ const CHATTER = new RegExp(
 );
 
 const listed = (things) => things.join(', ').replace(/, (?=[^,]*$)/, ' and ');
+
+const storing = new Set();
+
+function untilStored(task) {
+  const ended = task.finally(() => storing.delete(ended));
+  storing.add(ended);
+  return ended;
+}
+
+export const stored = (within) => Promise.race([Promise.all(storing), sleep(within)]);
 
 export function closed(during, of = '') {
   return `The app${of} closed by itself${during ? ` during ${during}` : ''}. \`drive_app\` starts it again.`;
@@ -98,34 +110,40 @@ async function slowedBy({ uri }) {
   return `${held || ''}${overload()}`;
 }
 
-let lastInLine = Promise.resolve();
+function tellsLine(now, line) {
+  if (!now.line) sleep(TELLS_LINE_AFTER, undefined, { ref: false }).then(() => now.line && now.tellLine());
+  Object.assign(now, { doing: 'waiting for its turn to build', line });
+}
 
-async function turnToBuild(now) {
-  const until = Date.now() + LONGEST_LINE;
-  const isOver = () => now.left || Date.now() > until;
-  const before = lastInLine;
-  let leave;
-  lastInLine = new Promise((done) => {
-    leave = done;
-  });
-  let [isFirst, waited] = [false, false];
-  before.then(() => {
-    isFirst = true;
-  });
-  await sleep(0);
-  while (!(isFirst && claim(...BUILDS)) && !isOver()) {
-    waited = true;
-    now.doing = 'waiting for another build on this computer';
+async function aloneIn(root, now) {
+  const start = Date.now();
+  let isOurs = false;
+  const takes = () => {
+    isOurs = !FOLDERS.has(root) && claim(root, 'building');
+    if (isOurs) FOLDERS.add(root);
+    return isOurs;
+  };
+  while (!now.left && !takes() && Date.now() - start < LONGEST_BUILD) {
+    tellsLine(now, 'Another build runs in this folder, and two at once would spoil each other, so this one begins when it is done.');
     await sleep(LOOKS_AGAIN);
   }
-  let isFree = false;
-  const free = () => {
-    if (isFree) return;
-    isFree = true;
-    release(...BUILDS);
-    leave();
+  const leave = () => {
+    if (!isOurs) return;
+    isOurs = false;
+    FOLDERS.delete(root);
+    release(root, 'building');
   };
-  return { waited, free };
+  return Object.assign(leave, { hasWaited: now.line !== undefined });
+}
+
+const targetIn = (args) => args.map((arg, index) => /^(?:-t|--target)$/.test(args[index - 1]) ? arg : /^--target=(.+)$/.exec(arg)?.[1]).find(Boolean) ?? 'lib/main.dart';
+
+function turnToBuild(now, what) {
+  return inTurn({ key: `build ${process.pid} ${now.begun}`, kind: 'build', what }, {
+    isUrgent: () => now.isUrgent === true,
+    isOver: () => now.left,
+    onWait: (line) => tellsLine(now, line),
+  });
 }
 
 function startsEmpty({ ours, simulator, emulator, name }) {
@@ -190,6 +208,12 @@ export class AppLaunch {
     return `So the app is closed now. ${empty ? `${empty} starts it without its old data, and a` : 'A'} usual start sends what it kept.`;
   }
 
+  async endIt(app) {
+    if (!this.owns(app)) return false;
+    await this.#stop();
+    return true;
+  }
+
   use(work) {
     this.#calls += 1;
     const turn = this.#turn.then(work).finally(() => {
@@ -222,10 +246,12 @@ export class AppLaunch {
     return this.owns(app) && this.#newInputs().length > 0;
   }
 
-  async open(find, { step, walks, fresh, device: called, elsewhere, makeRoom }) {
+  async open(find, { step, walks, fresh, device: called, elsewhere, makeRoom, isUrgent }) {
+    if (isUrgent && this.#now) this.#now.isUrgent = true;
     const wanted = parseRun(step ?? '');
     const args = wanted.name || wanted.args.length > 0 ? runArgs(this.#root, wanted) : null;
     let asleep;
+    const isUnderWay = this.#isBuilding();
     const apps = await find().catch((error) => {
       if (!error.asleep) throw error;
       asleep = error.asleep;
@@ -233,11 +259,14 @@ export class AppLaunch {
     });
     wanted.device ??= called;
     const until = Date.now() + WAIT;
-    if (fresh && this.#isBuilding()) await this.#ready(until);
+    if (fresh && this.#isBuilding()) {
+      const told = await this.#ready(until);
+      if (this.#isBuilding()) return { answer: told };
+    }
     const before = this.#now;
     const ours = apps.find((app) => this.owns(app));
     const failed = called || (fresh && !this.#failed?.ours) ? undefined : this.#failed;
-    const there = wanted.device ? await this.#appOn(wanted.device, apps, find) : (ours ?? (this.#isBuilding() || before?.problem || failed ? undefined : apps[0]));
+    const there = wanted.device ? await this.#appOn(wanted.device, apps, find) : (ours ?? (isUnderWay || before?.problem || failed ? undefined : apps[0]));
     const other = args !== null && `${args}` !== `${this.#args}`;
     const outdated = ours === undefined ? [] : this.#newInputs();
     if (there && there !== ours && fresh && wanted.device) throw new Refusal(`\`fresh\` takes the app and its data off the phone, and the one on ${there.device} was not started here. Without a device it takes a simulator where nothing gets lost.`);
@@ -247,7 +276,7 @@ export class AppLaunch {
       const kept = step === undefined || started ? undefined : 'The app was already running, so this went on from the screen it was on. `reopen` starts it at its first one.';
       return { device: wanted.device && there.device, started, kept };
     }
-    const goesOn = this.#isBuilding() && !other && (!wanted.device || (await isMeant(this.#root, before.device, wanted.device)));
+    const goesOn = isUnderWay && !other && (!wanted.device || (await isMeant(this.#root, before.device, wanted.device)));
     if (before?.problem && step === undefined && changedAfter(this.#root, before.begun).length === 0) {
       this.#toldFailure();
       return { answer: before.problem };
@@ -255,7 +284,7 @@ export class AppLaunch {
     if (!goesOn) {
       const because = [asleep && ` The one on ${asleep} does not answer.`, before?.lost !== undefined && ` It had closed by itself.${before.lost}`];
       this.#failed = undefined;
-      await this.#start(wanted.device ?? failed?.id, args ?? this.#args ?? runArgs(this.#root, wanted), { fresh, because, unlike: before?.build && before.lost && before.build, elsewhere, makeRoom });
+      await this.#start(wanted.device ?? failed?.id, args ?? this.#args ?? runArgs(this.#root, wanted), { fresh, because, unlike: before?.build && before.lost && before.build, elsewhere, makeRoom, isUrgent });
     }
     const { device, args: taken } = this.#now;
     if (!walks) {
@@ -324,9 +353,9 @@ export class AppLaunch {
     return differences(nativeInputs(this.#root, device.platform), native, after);
   }
 
-  async #start(wanted, args, { fresh, because = [], unlike, elsewhere, makeRoom }) {
+  async #start(wanted, args, { fresh, because = [], unlike, elsewhere, makeRoom, isUrgent }) {
     const { device: last, up, ended } = this.#now ?? {};
-    const goesOn = up && !ended && (wanted ? [last.id, last.name].includes(wanted) : !fresh || last.ours);
+    const goesOn = up && !ended && (wanted ? [last.id, last.name, last.asked].includes(wanted) : !fresh || last.ours);
     if (!goesOn) await makeRoom?.();
     const isHeld = (id) => id !== TEST_DEVICE.id && HELD.has(id) && HELD.get(id) !== this;
     const device = goesOn ? { ...last, open: true, installed: undefined } : await pickDevice(this.#root, wanted, { last: this.#last, isHeld, fresh });
@@ -343,9 +372,10 @@ export class AppLaunch {
     await this.#stop();
     for (const id of this.#devices) if (id !== device.id) this.#leave(id);
     this.#devices.add(device.id);
-    this.#last = device.id;
+    this.#last = device.asked ?? device.id;
     const [asleep, lost, kept = fresh && last && last.id !== device.id && !last.ours && ` The app on ${last.name} was there before, so it keeps its data.`] = because;
-    const now = { device, args, fresh, because: [asleep, lost, kept], begun: Date.now(), doing: 'opening the simulator', console: [], asked: new Map() };
+    const now = { device, args, fresh, isUrgent, because: [asleep, lost, kept], begun: Date.now(), doing: 'opening the simulator', console: [], asked: new Map() };
+    now.inLine = new Promise((done) => (now.tellLine = done));
     this.#now = now;
     this.#args = args;
     if (unlike) dropBuild(unlike);
@@ -385,10 +415,16 @@ export class AppLaunch {
     if (now.left) return;
     if (build) await this.#tryLast(now, build);
     if (now.up || now.left) return;
-    const { waited, free } = await turnToBuild(now);
+    const leave = await aloneIn(this.#root, now);
+    const { waited, end } = await turnToBuild(now, `a build of \`${this.#package}\``);
+    const free = () => {
+      leave();
+      end();
+    };
+    Object.assign(now, { line: undefined, isLineTold: true });
     now.built = () => setTimeout(free, OPENS_WITHIN).unref();
     try {
-      const made = waited && !now.unopened && isStored(now.device) ? findBuild(this.#root, now.args, now.device) : {};
+      const made = (waited || leave.hasWaited) && !now.unopened && isStored(now.device) ? findBuild(this.#root, now.args, now.device) : {};
       if (made.build && !now.left) await this.#tryLast(now, made.build);
       if (!now.up && !now.left) await this.#buildAnew(now, made.reasons ?? reasons);
     } finally {
@@ -409,7 +445,7 @@ export class AppLaunch {
     await this.#build(now, reasons);
     if (now.left) return;
     this.#markUp(now);
-    if (isStored(now.device)) this.#storing = storeBuild(this.#root, now).catch(() => {});
+    if (isStored(now.device)) this.#storing = untilStored(storeBuild(this.#root, now).catch(() => {}));
     const after = await filesOfBuild(this.#root);
     this.#changed.push(...changedByBuild(before, (await now.prepared) ?? after, after));
   }
@@ -429,7 +465,7 @@ export class AppLaunch {
 
   #begin(now, more) {
     const native = nativeInputs(this.#root, now.device.platform);
-    Object.assign(now, { uri: undefined, console: [], begun: Date.now(), native, after: native, ...(isStored(now.device) && { bundle: bundleInputs(this.#root, now.args, now.device), code: codeOf(this.#root), stamps: stampsOf(this.#root) }), ...more });
+    Object.assign(now, { uri: undefined, whenOpen: undefined, putBack: undefined, console: [], begun: Date.now(), native, after: native, ...(isStored(now.device) && { bundle: bundleInputs(this.#root, now.args, now.device), code: codeOf(this.#root), stamps: stampsOf(this.#root) }), ...more });
   }
 
   #compiles(now) {
@@ -439,9 +475,12 @@ export class AppLaunch {
 
   async #openLast(now, build) {
     this.#begin(now, { doing: 'opening the last build', build });
-    const start = now.begun;
+    const { begun: start, code } = now;
     let installed = start;
-    await this.#launch(now, ['--use-application-binary', build.app]);
+    const waiting = build.isCurrent || !canRenew(this.#root) ? undefined : await waitingApp(this.#root, build).catch(() => undefined);
+    now.whenOpen = waiting && (() => renewInstalled(this.#root, now.device, { code: codeIn(build.app), assets: [], name: build.id }).catch(() => {}));
+    const isOpen = openFrom(build, now.device.id);
+    await this.#launch(now, ['--use-application-binary', waiting ?? build.app]).finally(isOpen);
     if (!build.isCurrent) {
       const meanwhile = changedAfter(this.#root, start);
       dateAnew(this.#root, [...build.changed, ...meanwhile]);
@@ -452,13 +491,17 @@ export class AppLaunch {
     }
     useBuild(build);
     this.#markUp(now, build.isCurrent ? Date.now() : now.begun, build.isCurrent ? installed : null);
-    if (!build.isCurrent) this.#storing = this.#renew(now, build, start).then((renewed) => this.#noteCode(now, renewed ? installed : 0, renewed), () => {});
+    if (!build.isCurrent) this.#storing = untilStored(this.#renew(now, build, start, code).then((renewed) => this.#noteCode(now, renewed ? installed : 0, renewed), () => {}));
   }
 
-  async #renew({ device, args }, { id: name, changed }, start) {
+  async #renew({ device, args, putBack }, build, start, current) {
+    await putBack;
     const isAnother = [...HELD.values()].some((other) => other !== this && other.#startedBeside(this.#root, args, start));
-    const code = isAnother ? undefined : compiledSince(this.#root, start);
-    return Boolean(code) && renewInstalled(this.#root, device, { code, assets: changed, name }).catch(() => false);
+    const code = isAnother ? undefined : compiledSince(this.#root, start, targetIn(args));
+    if (!code) return false;
+    const renewed = await renewInstalled(this.#root, device, { code, assets: build.changed, name: build.id }).catch(() => false);
+    await renewBuild(this.#root, build, code, current).catch(() => {});
+    return renewed;
   }
 
   #startedBeside(root, args, start) {
@@ -476,6 +519,7 @@ export class AppLaunch {
 
   async #endChild(now) {
     if (!now.child || now.left) return;
+    if (!now.uri && now.whenOpen) untilStored(now.whenOpen());
     if (now.uri) this.#ask(now, 'app.stop');
     else endWithAll(now.child);
     await Promise.race([now.gone, sleep(STOP_WAIT, undefined, { ref: false })]);
@@ -533,6 +577,7 @@ export class AppLaunch {
     if (event === 'app.start') now.id = params.appId;
     if (event === 'app.debugPort') {
       if (now.isFirst && !now.uri) now.allowed.push(allowAhead(this.#root, now.device.id, true));
+      if (!now.uri) now.putBack = now.whenOpen?.();
       now.uri = params.wsUri;
       this.#follow(now.uri);
     }
@@ -557,11 +602,16 @@ export class AppLaunch {
 
   async #ready(until) {
     const now = this.#now;
-    await Promise.race([now.done, sleep(Math.max(0, until - Date.now()), undefined, { ref: false })]);
+    const inLine = now.isLineTold ? [] : [now.inLine];
+    await Promise.race([now.done, sleep(Math.max(0, until - Date.now()), undefined, { ref: false }), ...inLine]);
     if (now.up && !now.ended) return null;
     if (now.ended) {
       this.#toldFailure();
       return now.problem;
+    }
+    if (now.line) {
+      now.isLineTold = true;
+      return `Nothing is built yet. ${now.line} None of the steps was taken. Tell the user so in one line and go on with other work: the build begins by itself, and the same steps wait for it. When the user says to start now, put \`run now\` before them, never by yourself.`;
     }
     return `${this.#progress()}${await slowedBy(now)} None of the steps was taken. Go on with other work and send them again: the call waits for the app.`;
   }

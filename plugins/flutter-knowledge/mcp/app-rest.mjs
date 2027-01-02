@@ -14,10 +14,13 @@ const MOST_QUIET = 600;
 const AFTER_REPLY = 400;
 const LASTS = 250;
 const ASK_AGAIN = 500;
+const HANGS = 2;
 const SAME_LINE = 4;
 
 const wordsOf = ({ text }) => text.replace(/\d+/g, '#');
 const isTold = ({ kind, text, place }) => (kind === 'text' || kind === 'label') && text !== '' && place === '';
+
+const isLoading = ({ items, loads }) => loads || items.some(({ kind }) => kind === 'progress indicator');
 
 function notAmong(items, others) {
   const words = new Set(others.map(wordsOf));
@@ -35,6 +38,8 @@ export class AppRest {
   #app;
   #requests;
   #slow = new Set();
+  #from;
+  #names = new Map();
   #shown = '';
   #begun = 0;
   #taken = 0;
@@ -57,6 +62,7 @@ export class AppRest {
 
   begin() {
     this.#begun = Date.now();
+    this.#from = undefined;
     this.#taken = 0;
     this.#before = new Set(this.#last.map(wordsOf));
     this.calls.clear();
@@ -64,23 +70,27 @@ export class AppRest {
 
   async look() {
     const start = Date.now();
-    const [screen, pending] = await Promise.all([this.#read(), this.#requests.pending()]);
+    const [screen, { now, open }] = await Promise.all([this.#read(), this.#requests.pending(this.#from)]);
     this.#answer = Date.now() - start;
+    this.#from ??= now - (start - (this.#begun || start)) * 1000;
     await this.#learnLoops(screen, start);
     this.#last = screen.items;
     screen.called.forEach((call) => this.calls.add(call));
-    const waiting = [...pending, ...screen.coming].filter((id) => !this.#slow.has(id));
+    this.#forgetHanging(open);
+    const isHeard = ({ name, isRepeat }) => (isRepeat || this.#app.known.hanging?.get(name) >= HANGS) && !isLoading(screen);
+    const waiting = [...open.filter((one) => !isHeard(one)).map(({ id }) => id), ...screen.coming].filter((id) => !this.#slow.has(id));
+    this.#names = new Map(open.map(({ id, name, age }) => [id, { name, age }]));
     if (screen.drawn) this.#date(screen, start, waiting.length > 0);
     const soon = this.#taken + SOON - screen.at;
     return { ...screen, waiting, holds: waiting.length > 0 || this.#isAtIt(screen), expects: this.#expects(screen), soon: screen.due.some((rest) => rest < soon) };
   }
 
-  async #learnLoops({ moving, loads, items }, now) {
+  async #learnLoops({ moving, ...screen }, now) {
     const { endless } = this.#app.known;
     const fresh = moving.filter((tick) => !endless.has(tick));
     this.#lasting = new Map(fresh.map((tick) => [tick, this.#lasting.get(tick) ?? now + LASTS]));
     const lasting = fresh.filter((tick) => this.#lasting.get(tick) <= now);
-    if (lasting.length === 0 || loads || items.some(({ kind }) => kind === 'progress indicator')) return;
+    if (lasting.length === 0 || isLoading(screen)) return;
     lasting.forEach((tick) => this.#lasting.set(tick, now + ASK_AGAIN));
     (await loopsAmong(lasting, this.#live, this.#app).catch(() => [])).forEach((tick) => endless.add(tick));
   }
@@ -118,9 +128,21 @@ export class AppRest {
       if (!screen.drawn && now - start > CALM_WAIT) throw new Refusal('the app draws nothing any more, so an error has stopped it. `hot_reload` with `restart` starts it again.');
       if (now - start > REQUEST_WAIT) {
         screen.waiting.forEach((id) => this.#slow.add(id));
+        if (!isLoading(screen)) this.#noteHanging(screen.waiting);
         return this.#accept(screen);
       }
     }
+  }
+
+  #noteHanging(waiting) {
+    const hanging = (this.#app.known.hanging ??= new Map());
+    const names = new Set(waiting.map((id) => this.#names.get(id)?.name).filter((name) => name?.startsWith('GET ')));
+    for (const name of names) hanging.set(name, (hanging.get(name) ?? 0) + 1);
+  }
+
+  #forgetHanging(open) {
+    const still = new Set(open.map(({ id }) => id));
+    for (const [id, { name, age }] of this.#names) if (!still.has(id) && age < REQUEST_WAIT) this.#app.known.hanging?.delete(name);
   }
 
   #withBrief(screen, passing) {

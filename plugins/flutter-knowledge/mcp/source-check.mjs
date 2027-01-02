@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { openFindings } from './analysis.mjs';
+import { openFacts, openFindings } from './analysis.mjs';
 import { hashOf } from './app-build.mjs';
 import { logRules } from './feedback.mjs';
 import { WINDOWS, configFile, dartCommand, packageConfig, pathInside, readRecord, writeRecord } from './project.mjs';
@@ -19,20 +19,21 @@ const MANY_CALLERS = 60;
 const TIME_LIMIT = 100000;
 const OPEN_SHARE = 0.5;
 const WORTH_WAITING = 2000;
+const FACTS_WITHIN = 1500;
 const STILL_RUNNING = 'The analysis of the changed files is still running. It comes with the next answer or the final review, so it needs none of your own.';
 
 export function isAuthored(file) {
   return file.endsWith('.dart') && !GENERATED.some((suffix) => file.endsWith(suffix));
 }
 
-export function run(command, args, cwd, { timeout, signal } = {}) {
+export function run(command, args, cwd, { timeout, signal, input } = {}) {
   const options = { cwd, timeout, signal, encoding: 'utf8', maxBuffer: Infinity, shell: WINDOWS && command === 'dart' };
   return new Promise((done) => {
     const child = execFile(command, args, options, (error, stdout, stderr) => {
       done({ failed: Boolean(error) && typeof error.code !== 'number', status: error?.code ?? 0, stdout, stderr });
     });
     child.stdin?.on('error', () => {});
-    child.stdin?.end();
+    child.stdin?.end(input);
   }).catch(({ code }) => ({ failed: true, status: code, stdout: '', stderr: '' }));
 }
 
@@ -61,7 +62,8 @@ async function analyzed(root, files, options) {
 export async function conventionFindings(root, files, options) {
   if (process.env.FLUTTER_KNOWLEDGE_CONVENTION_SCAN === '0') return null;
   if (!configFile(root).exists) return null;
-  const { failed, status, stdout } = await run('python3', ['-B', CONVENTIONS, '--project', root, ...files], root, options);
+  const facts = await openFacts(root, files.filter((file) => file.startsWith('lib/')), { ...options, timeout: (options?.timeout ?? TIME_LIMIT) * OPEN_SHARE, within: FACTS_WITHIN, isOpenOnly: true }).catch(() => null);
+  const { failed, status, stdout } = await run('python3', ['-B', CONVENTIONS, '--project', root, ...(facts ? ['--facts', '-'] : []), ...files], root, { ...options, ...(facts && { input: JSON.stringify(facts) }) });
   if (failed || status !== 0) return null;
   try {
     return JSON.parse(stdout);
@@ -108,7 +110,7 @@ export class SourceCheck {
   }
 
   startNew(changed) {
-    this.start(changed.filter((file) => this.#seen.get(file) !== hashOf(join(this.#root, file))));
+    this.start(changed.filter((file) => isAuthored(file) && this.#seen.get(file) !== hashOf(join(this.#root, file))));
   }
 
   start(changed) {

@@ -1,4 +1,5 @@
 import { relative, sep } from 'node:path';
+import { ago } from './snapshot.mjs';
 
 const MOST_FAILURES = 10;
 const MOST_ALIKE = 3;
@@ -154,18 +155,63 @@ function sayings(results) {
   return cut(saying.flatMap(({ file, said }) => [...(saying.length > 1 ? [`\`${file}\` says:`] : []), ...withoutRepeats(said)]), MOST_SAID);
 }
 
-export function plainReport({ isGood, isNone, name: wanted, count, output, seconds: took, about, isTelling }) {
-  if (isNone) return noneNamed(wanted, count);
-  const said = output.split('\n').map((line) => line.trimEnd()).filter((line) => line.trim());
-  const head = `${isGood ? 'All tests passed' : 'Some tests failed'} in ${seconds(took)}.${about} This was \`flutter test\`, since the faster way does not work here.`;
-  return { isGood, text: [head, ...(!isGood || isTelling ? cut(said.filter((line) => line !== 'All tests passed!'), MOST_PLAIN) : [])].join('\n') };
+function aboutKnown({ count, at }, isAll) {
+  const when = `passed before, ${count === 1 ? '' : 'the first of them '}${ago(at)}, and nothing that ${count === 1 ? 'it uses' : 'they use'} has changed since.`;
+  return isAll ? `Nothing ran again: ${count === 1 ? 'the only test file' : `all ${count} test files`} that your changes can touch ${when}` : ` ${plural(count, 'more file')} ${when}`;
 }
 
-export function testReport({ root, package: name, name: wanted, results, theirs, errors, lines: compiler = [], seconds: took, takes, changed = new Set(), about = '' }) {
+const linesOf = (output) => output.split('\n').map((line) => line.trimEnd()).filter((line) => line.trim() && line !== 'All tests passed!');
+
+export function plainReport({ isGood, isNone, isLate, name: wanted, count, output, seconds: took, about, known, isTelling }) {
+  if (isNone) return noneNamed(wanted, count);
+  const how = isLate ? `\`flutter test\` was ended after ${Math.round(took / 60)} minutes without an end, so nobody knows whether these pass` : `${isGood ? 'All tests passed' : 'Some tests failed'} in ${seconds(took)}`;
+  const head = `${how}.${about}${known ? aboutKnown(known) : ''} This was \`flutter test\`, since the faster way does not work here.`;
+  return { isGood, text: [head, ...(!isGood || isTelling ? cut(linesOf(output), MOST_PLAIN) : [])].join('\n') };
+}
+
+const lastsFor = (ms) => (ms < 90000 ? `${Math.max(5, Math.round(ms / 5000) * 5)} seconds` : `${Math.round(ms / 60000)} minutes`);
+
+export function lineReport(line) {
+  return `No test has run yet. ${line} Tell the user so in one line and go on with other work: the run begins by itself, and the same call again waits for it. When the user says to start now, add \`"now": true\`, never by yourself.`;
+}
+
+export function partReport({ root, package: name, results = [], count, stage, seconds: took, left, plain, changed = new Set(), takes, isFirst }) {
+  const goesOn = 'Go on with other work meanwhile and send the same call again for the rest. You are not done before it has told you that all of them passed.';
+  if (plain) {
+    const said = linesOf(plain.said);
+    const head = `\`flutter test\` still runs ${plain.count > 0 ? `these ${plural(plain.count, 'file')}` : 'every test'}, for ${seconds((Date.now() - plain.since) / 1000)} so far, since the faster way does not work here. ${said.length > 0 ? 'So far it says:' : 'It has not said that one failed.'}`;
+    return [head, ...cut(said, MOST_PLAIN), `It goes on by itself. ${goesOn}`].join('\n');
+  }
+  const tests = results.flatMap(({ file, all }) => all.filter((one) => one.test).map((one) => ({ ...one, file })));
+  const failed = tests.filter((one) => one.errors);
+  const broken = results.filter(({ all, ended, faults }) => faults || ended || all.some((one) => one.broken));
+  const pictures = pictureLines(root, results, takes, changed);
+  const others = failed.filter((one) => !isExplained(one, pictures.explained));
+  const rest = count - results.length;
+  const so = `${results.length} of ${plural(count, 'file')}, after ${seconds(took)}`;
+  const head =
+    results.length === 0
+      ? `No test has run yet, after ${seconds(took)}: it still ${stage ?? 'gets ready'}.`
+      : failed.length + broken.length === 0
+        ? `All ${plural(tests.length, 'test')} passed so far, in ${so}.`
+        : `${failed.length > 0 ? `${failed.length} of ${plural(tests.length, 'test')} failed` : `${plural(broken.length, 'file')} did not run`} so far, in ${so}${isFirst ? '. These are the nearest to your change' : ''}.`;
+  return [
+    head,
+    ...pictures.lines,
+    ...failures(others, name),
+    ...broken.map(({ file, faults }) => `- \`${file}\` did not run${faults ? `: it does not compile. ${faults}` : ' at the first try'}`),
+    rest === 0 ? 'That was the last one, and the run is about to end. Send the same call again for its answer.' : `${results.length === 0 ? `All ${count} go` : rest === 1 ? 'The other one goes' : `The other ${rest} go`} on by ${rest === 1 && results.length > 0 ? 'itself' : 'themselves'}${left > 0 ? `, for about ${lastsFor(left)}` : ''}. ${goesOn}`,
+  ].join('\n');
+}
+
+export function testReport({ root, package: name, name: wanted, count: due = 0, results, theirs, errors, lines: compiler = [], seconds: took, takes, changed = new Set(), about = '', known }) {
   if (errors > 0) {
     const said = [...new Set(compiler.filter((line) => line.trim()).map((line) => line.replaceAll(ROOT, '')))];
     return { isGood: false, text: [NOT_COMPILED, ...cut(said, 14)].join('\n') };
   }
+  const missing = due - results.length - (theirs?.files.length ?? 0);
+  if (missing > 0) return { isGood: false, text: `This run was cut: ${missing} of ${plural(due, 'file')} did not run. Send the same call again.` };
+  if (known && results.length === 0 && !theirs) return { isGood: true, text: aboutKnown(known, true), said: `${known.count === 1 ? 'The only test file' : `All ${known.count} test files`} that your changes can touch passed.` };
   const tests = results.flatMap(({ file, all }) => all.filter((one) => one.test).map((one) => ({ ...one, file })));
   const failed = tests.filter((one) => one.errors);
   const skipped = results.reduce((sum, { all }) => sum + all.reduce((some, one) => some + (one.skipped ?? 0), 0), 0);
@@ -185,7 +231,7 @@ export function testReport({ root, package: name, name: wanted, results, theirs,
   const passed = isGood ? `${tests.length === 1 ? 'The' : 'All'} ${count} passed in ${seconds(took)}.` : tests.length === 0 && broken.length > 0 ? `${unread}, in ${seconds(took)}.` : `${count} passed in ${seconds(took)}, and ${broken.length > 0 ? unread : 'others did not'}.`;
   const head = failed.length === 0 ? passed : `${failed.length} of ${count} failed, in ${seconds(took)}${others.length === 0 && broken.length === 0 ? ', each by its picture' : ''}.`;
   const text = [
-    `${head}${about}${skipped > 0 ? ` ${plural(skipped, 'test')} ${skipped === 1 ? 'is' : 'are'} marked to be skipped.` : ''}`,
+    `${head}${about}${known ? aboutKnown(known) : ''}${skipped > 0 ? ` ${plural(skipped, 'test')} ${skipped === 1 ? 'is' : 'are'} marked to be skipped.` : ''}`,
     ...pictures.lines,
     ...failures(others, name),
     ...sayings(results),

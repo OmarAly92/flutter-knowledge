@@ -72,6 +72,10 @@ while True:
         if 'text' in about:
             opened[str(inside(about['uri']))] = about['text']
             note('changed', str(inside(about['uri'])))
+            facts = Path('structure.json')
+            shown = json.loads(facts.read_text())['outlines'].get(str(inside(about['uri']))) if facts.exists() else None
+            if shown:
+                say({'method': 'dart/textDocument/publishOutline', 'params': {'uri': about['uri'], 'outline': {'children': shown}}})
         else:
             del opened[str(inside(about['uri']))]
     if message['method'] in ('dart/workspace/analysis/complete', 'textDocument/foldingRange'):
@@ -83,6 +87,18 @@ while True:
             analyze()
     if message['method'] == 'initialized':
         analyze()
+    if message['method'] == 'textDocument/prepareTypeHierarchy':
+        at = message['params']['position']
+        line = opened[str(inside(message['params']['textDocument']['uri']))].splitlines()[at['line']]
+        name = ''
+        for letter in line[at['character']:]:
+            if not letter.isalnum():
+                break
+            name += letter
+        say({'id': message['id'], 'result': [{'name': name, 'uri': 'file:///x.dart'}] if name[:1].isupper() else None})
+    if message['method'] == 'typeHierarchy/supertypes':
+        above = json.loads(Path('structure.json').read_text())['above'].get(message['params']['item']['name'], [])
+        say({'id': message['id'], 'result': [{'name': name, 'uri': 'file:///x.dart'} for name in above]})
     if message['method'] == 'textDocument/rename':
         given, changes = message['params'], {}
         line, start = Path(inside(given['textDocument']['uri'])).read_text().splitlines()[given['position']['line']], given['position']['character']
@@ -225,6 +241,9 @@ class KeeperTests(AnalysisCase):
         self.analyze()
         asked = [subprocess.Popen([NODE, str(ANALYZE)], cwd=self.project, env=self.env, stdout=subprocess.PIPE, text=True) for _ in range(5)]
         self.assertEqual(['No issues found!' in one.communicate(timeout=60)[0] for one in asked], [True] * 5)
+        until = time.time() + 20
+        while len(self.open_ones()) > 1 and time.time() < until:
+            time.sleep(0.05)
         self.assertEqual((self.calls('dart'), len(self.open_ones())), ([['starts']], 1))
         place, = Path(self.short.name, 'fk-engines').glob('*.s')
         (self.project / 'pubspec.yaml').unlink()
@@ -330,6 +349,45 @@ class AnswerTests(AnalysisCase):
         self.change(CARD, 'town', 'WRONG')
         self.assertIn(f"- {CARD}:4:1 error: Undefined name 'WRONG'.", stop())
 
+
+    def outline(self, text, *nodes):
+        rows = text.splitlines()
+
+        def node(kind, line, name, returns=None, children=(), first=None):
+            at = rows[line].index(name)
+            start = {'line': line if first is None else first, 'character': 0 if kind != 'CONSTRUCTOR_INVOCATION' else at}
+            return {'element': {'kind': kind, 'name': name, 'returnType': returns, 'range': {'start': {'line': line, 'character': at}, 'end': {'line': line, 'character': at + len(name)}}},
+                    'range': {'start': start, 'end': {'line': line, 'character': len(rows[line])}}, 'children': [node(*one) for one in children]}
+
+        return [node(*one) for one in nodes]
+
+    def test_the_open_analyzer_tells_what_no_pattern_can_see(self):
+        row = 'lib/feature/trips/trip_row.dart'
+        text = ('class TripRow extends AppBase {\n  TripCard _two() => const TripCard();\n  _three() => const TripCard();\n  @override\n  TripCard shown() => const TripCard();\n  String _four() => "Widget";\n'
+                '  _opens() => show(builder: (_) => const TripCard());\n  List<shop.TripCard> get _five => [];\n}\n')
+        made = lambda line: ('CONSTRUCTOR_INVOCATION', line, 'TripCard')
+        nodes = self.outline(text, ('CLASS', 0, 'TripRow', None, [
+            ('METHOD', 1, '_two', 'TripCard', [made(1)]), ('METHOD', 2, '_three', '', [made(2)]), ('METHOD', 4, 'shown', 'TripCard', [made(4)], 3), ('METHOD', 5, '_four', 'String'),
+            ('METHOD', 6, '_opens', '', [made(6)]), ('GETTER', 7, '_five', 'List<shop.TripCard>')]))
+        nodes[0]['children'][0]['children'][0]['range']['start']['character'] = text.splitlines()[1].rindex('TripCard')
+        self.write({row: text, 'structure.json': json.dumps({'outlines': {row: nodes}, 'above': {'TripRow': ['AppBase'], 'AppBase': ['StatelessWidget'], 'TripCard': ['StatelessWidget'], 'StatelessWidget': ['Widget'], 'Widget': ['Object']}})})
+
+        def facts():
+            run = subprocess.run([NODE, str(ANALYZE), '--facts', row, 'lib/gone.dart'], cwd=self.project, env=self.env, capture_output=True, text=True, timeout=60)
+            self.assertEqual((run.returncode, run.stderr), (0, ''))
+            return json.loads(run.stdout)
+
+        self.assertIsNone(facts(), 'it opens none only for this')
+        self.analyze()
+        self.analyze()
+        told, = facts().values()
+        self.assertEqual(told['classes'], [{'name': 'TripRow', 'line': 1, 'above': ['AppBase', 'StatelessWidget', 'Widget']}])
+        self.assertEqual([(one['name'], 'Widget' in one['above'], one['isOverride'], one['line']) for one in told['members']],
+                         [('_two', True, False, 2), ('_three', True, False, 3), ('shown', True, True, 5), ('_four', False, False, 6), ('_opens', False, False, 7), ('_five', True, False, 8)])
+        self.write({'.flutter-knowledge/config.yaml': 'version: 1\n', row: text + '\n'})
+        run = subprocess.run([NODE, str(STOP)], input=json.dumps({'session_id': 's1', 'cwd': str(self.project)}), text=True, capture_output=True, env=self.env, timeout=60)
+        reason = json.loads(run.stdout)['reason']
+        self.assertEqual([name for name in ('_two', '_three', 'shown', '_four', '_opens', '_five') if f'Extract {name} into' in reason], ['_two', '_three', '_five'], reason)
 
 
 class MoveTests(AnalysisCase):

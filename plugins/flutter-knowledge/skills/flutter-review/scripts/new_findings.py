@@ -16,9 +16,9 @@ from dart_source import GENERATED_SUFFIXES, read_source, scan_dart
 OLDER_VERSIONS = ('HEAD', 'MERGE_HEAD', 'REBASE_HEAD', 'CHERRY_PICK_HEAD')
 
 
-def enforced_findings(project, relative, text, tokens):
+def enforced_findings(project, relative, text, tokens, facts=None):
     code, _ = scan_dart(text)
-    hits = text_findings(relative, text) + linked_findings(project, relative, text) + print_findings(relative, code) + token_findings(relative, text, tokens)
+    hits = text_findings(relative, text, facts=facts) + linked_findings(project, relative, text) + print_findings(relative, code) + token_findings(relative, text, tokens)
     return [hit for hit in hits if 'line' in hit and (hit['severity'] == 'blocking' or hit['rule'] in NEW_CODE_RULES)]
 
 
@@ -82,6 +82,10 @@ def statement(rows, code_rows, line):
     return squeeze(''.join(rows[line - 1:end]))
 
 
+def told(hit):
+    return {name: value for name, value in hit.items() if name != 'declared'}
+
+
 def place(hit):
     return hit['path'], hit['line'], hit['rule']
 
@@ -90,22 +94,23 @@ def kind(hit):
     return hit['rule'], hit['message']
 
 
-def new_findings(project, files):
+def new_findings(project, files, facts=None):
+    facts = facts or {}
     sources = {path: read_source(project / path) for path in files if path.startswith('lib/')}
     if not sources:
         return []
     tokens = has_tokens(project)
-    found = [hit for path, text in sources.items() for hit in enforced_findings(project, path, text, tokens)]
+    found = [hit for path, text in sources.items() for hit in enforced_findings(project, path, text, tokens, facts.get(path))]
     found.sort(key=place)
     if not found or not has_commits(project):
-        return found
+        return [told(hit) for hit in found]
     added = Counter(map(kind, found))
     older = {}
     for path, text in older_texts(project, older_names(renames_from_head(project), sources)):
         added.subtract(map(kind, enforced_findings(project, path, text, tokens)))
         older.setdefault(path, []).append(squeeze(text))
     everywhere = [text for texts in older.values() for text in texts]
-    candidates = [hit for hit in found if added[kind(hit)] > 0]
+    candidates = [hit for hit in found if added[kind(hit)] > 0 and not (hit.get('declared') and any(squeeze(hit['declared']) in text for text in everywhere))]
     rows = {path: (sources[path].split('\n'), scan_dart(sources[path])[0].split('\n')) for path in {hit['path'] for hit in candidates}}
 
     def familiar(hit):
@@ -116,16 +121,17 @@ def new_findings(project, files):
     for hit in sorted(candidates, key=familiar):
         if added[kind(hit)] > 0:
             added[kind(hit)] -= 1
-            new.append(hit)
+            new.append(told(hit))
     return sorted(new, key=place)
 
 
 def main():
     parser = argparse.ArgumentParser(description='Report the convention violations that the last commit did not have.')
     parser.add_argument('--project', type=Path, required=True)
+    parser.add_argument('--facts', choices=['-'], help='Read what the analyzer knows of the files from the standard input')
     parser.add_argument('files', nargs='*')
     args = parser.parse_args()
-    print(json.dumps(new_findings(args.project.resolve(), args.files)))
+    print(json.dumps(new_findings(args.project.resolve(), args.files, json.load(sys.stdin) if args.facts else None)))
     return 0
 
 

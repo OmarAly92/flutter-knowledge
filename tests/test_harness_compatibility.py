@@ -84,6 +84,18 @@ class HarnessDiscoveryTests(unittest.TestCase):
                 self.assertTrue(fields['description'].strip())
                 self.assertNotIn(fields.get('disable-model-invocation', '').strip().lower(), ('true', 'yes', 'on'))
 
+    def test_the_reviewer_only_reads_and_is_named_where_it_is_needed(self):
+        agents = sorted((PLUGIN / 'agents').glob('*.md'))
+        self.assertEqual([path.stem for path in agents], ['flutter-reviewer'])
+        head, body = agents[0].read_text().split('---', 2)[1:]
+        fields = dict(line.split(':', 1) for line in head.splitlines() if ':' in line)
+        self.assertEqual(fields['name'].strip(), 'flutter-reviewer')
+        self.assertEqual(set(fields['tools'].replace(' ', '').split(',')), {'Read', 'Grep', 'Glob', 'Bash'})
+        self.assertIn('You change no file', body)
+        skill = (SKILLS / 'flutter-review/SKILL.md').read_text()
+        self.assertIn('flutter-knowledge:flutter-reviewer', skill)
+        self.assertTrue((SKILLS / 'flutter-review' / '../../agents/flutter-reviewer.md').resolve().is_file())
+
     def test_skill_frontmatter_is_valid_yaml(self):
         try:
             import yaml
@@ -125,7 +137,7 @@ class HarnessDiscoveryTests(unittest.TestCase):
 
         claude = declared(read_json(PLUGIN / 'hooks/hooks.json')['hooks'])
         codex = declared(read_json(PLUGIN / '.codex-plugin/plugin.json')['hooks'])
-        self.assertEqual(claude - codex, {('PostToolUse', 'guard-generated-dart.mjs'), ('PreToolUse', 'guard-waiting-cat.mjs'), ('PreToolUse', 'guard-flutter-test.mjs'), ('PreToolUse', 'answer-analyze.mjs'), ('PostToolUse', 'log-script-failure.mjs'), ('PostToolUse', 'suggest-drive-app.mjs'), ('PostToolUse', 'suggest-testing-skill.mjs'), ('PostToolUseFailure', 'log-script-failure.mjs')})
+        self.assertEqual(claude - codex, {('PostToolUse', 'guard-generated-dart.mjs'), ('PreToolUse', 'guard-waiting-cat.mjs'), ('PreToolUse', 'guard-flutter-test.mjs'), ('PreToolUse', 'turn-of-commands.mjs'), ('PreToolUse', 'answer-analyze.mjs'), ('PostToolUse', 'log-script-failure.mjs'), ('PostToolUse', 'suggest-drive-app.mjs'), ('PostToolUse', 'suggest-testing-skill.mjs'), ('PostToolUseFailure', 'log-script-failure.mjs')})
         self.assertEqual(codex - claude, set())
         self.assertEqual({name for _, name, *_ in claude}, {path.name for path in (PLUGIN / 'hooks').glob('*.mjs')})
 

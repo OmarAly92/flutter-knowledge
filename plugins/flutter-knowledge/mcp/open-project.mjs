@@ -63,7 +63,7 @@ export class OpenProject {
     this.live = new LiveApp(root, { uncaught: (app) => this.launch.uncaught(app), own: () => this.launch.own });
     this.source = new SourceCheck(root);
     this.journal = new Journal(root, harness);
-    this.tests = new TestRuns(root);
+    this.tests = new TestRuns(root, process.env.CLAUDE_CODE_SESSION_ID);
     this.phones = [this];
     recordServer(root, true);
   }

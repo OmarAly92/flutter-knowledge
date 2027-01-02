@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import NoReturn
 
 try:
@@ -29,6 +30,7 @@ except ImportError:
 EXIT_OK = 0
 EXIT_DIFF = 1
 EXIT_ERROR = 2
+CAPTURE = Path(__file__).resolve().parents[2] / 'html-to-widget/scripts/capture_html.py'
 
 
 class ComparisonError(Exception):
@@ -46,6 +48,12 @@ def load(path: str, label: str) -> Image.Image:
         die(f"{label} image not found: {path}")
     except OSError as exc:
         die(f"{label} image could not be read ({path}): {exc}")
+
+
+def lies_outside(path: str) -> bool:
+    here = Path.cwd()
+    project = next((folder for folder in (here, *here.parents) if (folder / 'pubspec.yaml').is_file()), None)
+    return project is not None and project not in Path(path).resolve().parents
 
 
 def parse_region(text: str, option: str = "--ignore-region") -> tuple[int, int, int, int]:
@@ -260,6 +268,9 @@ def main() -> int:
         }
         print(json.dumps(result))
         return EXIT_DIFF if over_global or over_local else EXIT_OK
+
+    if lies_outside(args.expected):
+        print(f'The reference lies outside of this project and goes with its folder. Once the user agrees with the design, `python3 "{CAPTURE}" <its page> --size <width>x<height> --name <screen>` keeps its page, picture and layout in design/reference/.')
 
     if not (over_global or over_local):
         print("PASS")

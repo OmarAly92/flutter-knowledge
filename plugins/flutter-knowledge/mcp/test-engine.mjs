@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { digest, engineOf, filesUnder, hashOf, ownFolders } from './app-build.mjs';
 import { hasRoom, isShortOfMemory, noteClosed, noteOpen } from './engines.mjs';
 import { eachLine, flutterCall, isRunning, mainCheckout, packageConfig, packageName, readText } from './project.mjs';
-import { done } from './shell.mjs';
+import { done, endWithAll } from './shell.mjs';
 import { canCompile, SCHEME, TestCompiler } from './test-compiler.mjs';
 import { bundledBy } from './test-files.mjs';
 
@@ -20,12 +20,15 @@ const MARK = '@@fk ';
 const BESIDE = 'build/picture_changes';
 const STAYS_OPEN = 60000;
 const SILENT = 120000;
+const PREPARES_WITHIN = 30 * 60000;
 const LARGE = 20;
 const SHARE = 0.6;
 const FULL = 700 * 1024 * 1024;
 const MOST_ALONE = 20;
 const MOST_RUNS = 30;
 const WORTH_SPLITTING = 6000;
+const USUAL_TIME = 1500;
+const FEW_TIMES = 5;
 const PART = 6000;
 const MOST_PARTS = 3;
 const BESIDES = 1000;
@@ -128,10 +131,12 @@ function joined(results) {
 
 const isClash = ({ job, all }) => job.isSplit === true && all.some(({ errors = [] }) => errors.some(({ error }) => CLASHES.test(error)));
 
+const loadOfCore = () => loadavg()[0] / availableParallelism();
+
 function workersFor(jobs, isShort) {
-  const [cores, load] = [availableParallelism(), loadavg()[0]];
-  const room = load > 4 * cores ? 0.3 : load > 2 * cores ? 0.45 : SHARE;
-  return Math.min(jobs, isShort ? 2 : Math.max(2, Math.round(cores * room)));
+  const load = loadOfCore();
+  const room = load > 4 ? 0.3 : load > 2 ? 0.45 : SHARE;
+  return Math.min(jobs, isShort ? 2 : Math.max(2, Math.round(availableParallelism() * room)));
 }
 
 function goLater(pid) {
@@ -168,7 +173,7 @@ class Worker {
 
   #listen() {
     clearTimeout(this.#silence);
-    this.#silence = setTimeout(() => this.close(), SILENT);
+    this.#silence = setTimeout(() => this.close(), loadOfCore() > 4 ? 3 * SILENT : SILENT);
   }
 
   #hear(line) {
@@ -204,6 +209,8 @@ export class TestEngine {
   #stamps = new Map();
   #idle;
   #workers = new Set();
+  #preparing;
+  #isCompiling = false;
   #isStopped = false;
 
   constructor(root) {
@@ -234,31 +241,33 @@ export class TestEngine {
       return await this.#run(files, how);
     } finally {
       for (const worker of this.#workers) this.#end(worker);
+      await this.#rest();
     }
   }
 
   stop() {
     this.#isStopped = true;
-    this.#shut();
+    endWithAll(this.#preparing);
+    if (this.#isCompiling) this.#shut();
     for (const worker of this.#workers) worker.close();
   }
 
-  async #run(files, { name, takes = false, expected = new Set(), fontsOf = () => '', familiesOf = () => [], settingsOf = () => ({}), isAny = () => false, outside = [] }) {
+  async #run(files, { name, takes = false, expected = new Set(), fontsOf = () => '', familiesOf = () => [], settingsOf = () => ({}), isAny = () => false, outside = [], isMore = false, tell = () => {} }) {
     clearTimeout(this.#idle);
     const start = Date.now();
-    await this.#prepare();
-    const made = this.#isStopped ? STOPPED : await this.#compile(files, outside);
+    await this.#prepare(() => tell({ stage: 'bundles the assets' }));
+    tell({ stage: 'compiles the tests' });
+    this.#isCompiling = true;
+    const made = this.#isStopped ? STOPPED : await this.#compile(files, outside).finally(() => (this.#isCompiling = false));
     if (this.#isStopped) return STOPPED;
-    if (made.errors > 0) {
-      await this.#rest();
-      return { ...made, results: [], seconds: (Date.now() - start) / 1000 };
-    }
+    if (made.errors > 0) return { ...made, results: [], seconds: (Date.now() - start) / 1000 };
     const compiled = Date.now();
-    rmSync(join(this.#root, BESIDE), { recursive: true, force: true });
+    tell({ stage: 'runs the first of them' });
+    if (!isMore) rmSync(join(this.#root, BESIDE), { recursive: true, force: true });
     const known = this.#read('fonts.json');
     const own = files.map((file, index) => ({ file: index, name, takes, root: this.#root, fonts: known[file] ?? (fontsOf(file) ? undefined : 0), loads: fontsOf(file), ...(fontsOf(file) && { families: familiesOf(file) }), ...settingsOf(file), isOwn: isAny('tells', file) }));
     const jobs = name || takes ? own : await this.#split(own, files, (file) => isAny('splits', file));
-    const share = (some, isAlone) => this.#share(made.file, some, files, isAlone);
+    const share = (some, isAlone) => this.#share(made.file, some, files, isAlone, ({ job, all, ended }) => tell({ file: files[job.file], all, ended, isPart: Boolean(job.only || job.except) }));
     let results = joined(await share(jobs));
     const clashing = results.filter(isClash).map(({ job }) => job);
     if (clashing.length > 0) results = [...results.filter(({ job }) => !clashing.includes(job)), ...(await share(clashing))];
@@ -280,7 +289,6 @@ export class TestEngine {
       return [files[job.file], { times: all.filter(({ ms }) => ms > 0).map(({ test, ms }) => [test, ms]), parts, isWhole: clashing.includes(job) || this.#read('tests.json')[files[job.file]]?.isWhole }];
     });
     this.#keep('tests.json', lasting.filter(([, { times }]) => sumOf(times) >= WORTH_SPLITTING));
-    await this.#rest();
     return { results: results.map(({ job, ...rest }) => ({ file: files[job.file], ...rest })), compile: (compiled - start) / 1000, seconds: (Date.now() - start) / 1000 };
   }
 
@@ -293,12 +301,11 @@ export class TestEngine {
   }
 
   async #rest() {
-    if (await isShortOfMemory()) return this.#shut();
-    if (!hasRoom(KIND)) return this.#shut();
+    if (this.#compiler && ((await isShortOfMemory()) || !hasRoom(KIND))) this.#shut();
+    if (!this.#compiler) return;
     noteOpen(KIND);
     this.#idle = setTimeout(() => this.#shut(), STAYS_OPEN);
     this.#idle.unref();
-    return undefined;
   }
 
   #shut() {
@@ -307,7 +314,7 @@ export class TestEngine {
     noteClosed(KIND);
   }
 
-  async #prepare() {
+  async #prepare(begins) {
     if (!existsSync(this.#own)) sweep(this.#store);
     for (const folder of [this.#own, join(this.#store, `pictures-${PICTURES_SHAPE}`)]) mkdirSync(folder, { recursive: true, mode: 0o700 });
     utimesSync(this.#store, new Date(), new Date());
@@ -320,7 +327,13 @@ export class TestEngine {
     mkdirSync(join(this.#root, 'build'), { recursive: true });
     writeFileSync(empty, "import 'package:flutter_test/flutter_test.dart';\nvoid main() => test('bundles the assets', () {});\n");
     const [command, args, options] = flutterCall(this.#root, ['test', '--no-pub', empty]);
-    await done(command, args, { ...options, timeout: 300000 }).finally(() => rmSync(empty, { force: true }));
+    begins();
+    try {
+      await done(command, args, { ...options, timeout: PREPARES_WITHIN, started: (child) => (this.#preparing = child) });
+    } finally {
+      this.#preparing = undefined;
+      rmSync(empty, { force: true });
+    }
     writeFileSync(known, JSON.stringify(state));
   }
 
@@ -449,9 +462,20 @@ export class TestEngine {
     return file;
   }
 
+  lasts(files) {
+    return this.weights(files).reduce((sum, weight) => sum + weight, 0);
+  }
+
+  weights(files) {
+    const testers = workersFor(Infinity, false);
+    return this.#weights(files).map((weight) => weight / testers);
+  }
+
   #weights(files) {
     const times = this.#read('times.json');
-    return files.map((file) => times[file] ?? (statSync(join(this.#root, file), { throwIfNoEntry: false })?.size ?? 0) / 10);
+    const known = Object.values(times).sort((one, other) => one - other);
+    const usual = known.length < FEW_TIMES ? USUAL_TIME : known[Math.floor(known.length / 2)];
+    return files.map((file) => times[file] ?? usual + (statSync(join(this.#root, file), { throwIfNoEntry: false })?.size ?? 0) / 10);
   }
 
   async #split(jobs, files, isSplit) {
@@ -468,7 +492,7 @@ export class TestEngine {
     });
   }
 
-  async #share(dill, jobs, files, isAlone = false) {
+  async #share(dill, jobs, files, isAlone, tell) {
     const weights = this.#weights(files);
     const weight = ({ file }) => weights[file];
     const waiting = [...jobs].sort((one, other) => weight(other) - weight(one));
@@ -493,6 +517,7 @@ export class TestEngine {
         if (fonts !== 0) worker.loaded ??= { fonts, loads: job.loads };
         if (job.fonts === undefined) tally.set(job.loads, (tally.get(job.loads) ?? 0) + (fonts === 0 ? -1 : 1));
         results.push({ job, all, ended, fonts, isMixed, took: Date.now() - start });
+        if (!this.#isStopped && !isMixed) tell({ job, all, ended });
       }
       if (worker) this.#end(worker);
     };

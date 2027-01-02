@@ -1,6 +1,7 @@
 import argparse
 import base64
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -29,7 +30,7 @@ LONGEST_OF_THE_APP = 20000
 
 class Backend(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
-    changed = []
+    changed, asked = [], []
     rooms = [{'id': 1, 'name': 'Sea view', 'beds': 3, 'rent': 60}, {'id': 2, 'name': 'Garden view', 'beds': 3, 'rent': 50}]
 
     def answer(self, status, body):
@@ -41,6 +42,7 @@ class Backend(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        self.asked.append(self.path.split('?')[0])
         if self.path.startswith('/stops'):
             return self.answer(200, {'data': [{'id': 1}, {'id': 2}, {'id': 3}]})
         if self.path.startswith('/mine'):
@@ -57,7 +59,7 @@ class Backend(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.changed.append(self.path)
-        self.rfile.read(int(self.headers.get('content-length', 0)) or -1) if self.headers.get('content-length') else self.chunks()
+        self.chunks() if self.headers.get('transfer-encoding') == 'chunked' else self.rfile.read(int(self.headers.get('content-length', 0)))
         if self.path == '/session/extend':
             return self.answer(200, {'token': 'new'})
         self.answer(422, {'message': 'Wrong phone', 'access_token': 'answer-secret'})
@@ -66,6 +68,11 @@ class Backend(BaseHTTPRequestHandler):
         while (size := int(self.rfile.readline() or b'0', 16)):
             self.rfile.read(size + 2)
         self.rfile.readline()
+
+    def do_PUT(self):
+        self.changed.append(self.path)
+        self.rfile.read(int(self.headers.get('content-length', 0)))
+        self.answer(200, {})
 
     def do_PATCH(self):
         room = next(room for room in self.rooms if self.path == f"/rooms/{room['id']}")
@@ -236,6 +243,11 @@ def drive(check, project):
     size = [int.from_bytes(picture[start:start + 4], 'big') for picture in pictures for start in (16, 20)]
     check.that('gives it the size of the screen', size == [800, 600], size)
     fit(check, steps)
+    tries_alone(check, project, steps)
+    ready_step(check, project, steps)
+    design_alone(check, project, steps)
+    settings(check, project, steps)
+    structure(check, project)
     new_texts(project, steps)
     check('finds the code behind a text', 'widget_inspector', 'TextButton lib/counter.dart:15\nText "Count 2" :17', find='Count')
     source = project / 'lib/counter.dart'
@@ -483,6 +495,245 @@ def fit(check, steps):
     steps('closes a message that the design does not show', 'tap Mine', 'fake POST /mine/*/book: 409 {"message": "Closed"}', 'tap Book', 'match design/tight.png', 'back', expect=('A snackbar was showing before `match design/tight.png`.', 'After `back`:\n- "Trips"\n'))
 
 
+def tries_alone(check, project, steps):
+    git = lambda *args: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args], cwd=project, check=True, capture_output=True)
+    source = project / 'lib/tight.dart'
+    before = source.read_text()
+    record = Path(tempfile.gettempdir()) / f"flutter-knowledge-tried-{hashlib.sha256(str(project).encode()).hexdigest()}.json"
+    line = before.split("child: const Text('Invite')")[0].count('\n') + 1
+    tried = '`tight.dart` changed, so this screen was also tried on a small phone, with large text and in `ar`. What breaks there:\n'
+    wide = before.replace("child: const Text('Invite')", "child: const Row(children: [Text('Invite a friend who wants to come along with us')])")
+    try:
+        git('init', '-q')
+        git('add', '-A')
+        git('commit', '-qm', 'first')
+        steps('opens a screen that nobody changed', 'tap Tight', expect=('"Invite", button',), absent=('was also tried',))
+        source.write_text(before + '\n')
+        answer = steps('tries a screen by itself once its file changed', 'look', expect=(
+            f'No new runtime errors.\n{tried}', '- "A name that is too long for one line of a small phone", cut off (lib/tight.dart:19), on a 320x568 phone with text at 1.3', 'Fix what your change caused, and name what is older in one line instead.'))
+        check.that('says the same fault of several sizes once', answer[0].count('too long for one line') == 2, answer[0])
+        steps('leaves the screen as it was', 'look', expect=('"Invite", button',), absent=('was also tried',), within=3)
+        source.write_text(wide)
+        steps('tries it again at once while something was broken', 'look', expect=(tried, f'- A RenderFlex overflowed by', f'(lib/tight.dart:{line}:', 'Still there, as named before: "A name that is too long for one line of a small phone", cut off'), absent=('- "A name that is too long for one line of a small phone", cut off',))
+        source.write_text(before + '\n\n')
+        steps('says in one line what is left of it', 'look', expect=('"Invite", button', '`tight.dart` changed, so this screen was tried again. Still there, as named before: '), absent=('was also tried',))
+        source.write_text(wide)
+        steps('rests after a good try', 'look', expect=('"Invite a friend',), absent=('was also tried',), within=4)
+        facts = json.loads(record.read_text())
+        facts['files']['lib/tight.dart']['at'] -= 200000
+        record.write_text(json.dumps(facts))
+        source.write_text(wide + '\n')
+        steps('tries it again later, and names what came back', 'look', expect=(tried, 'A RenderFlex overflowed by'))
+        source.write_text(before)
+        steps('goes back', 'back', expect=('- "Trips"\n',), absent=('was also tried',))
+    finally:
+        source.write_text(before)
+        shutil.rmtree(project / '.git', ignore_errors=True)
+        record.unlink(missing_ok=True)
+    steps('loads the first code again', 'look', expect=('- "Trips"\n',))
+
+
+def ready_step(check, project, steps):
+    git = lambda *args: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args], cwd=project, check=True, capture_output=True)
+    mine, loaders = project / 'lib/mine.dart', project / 'lib/loaders.dart'
+    before = {source: source.read_text() for source in (mine, loaders)}
+    record = Path(tempfile.gettempdir()) / f"flutter-knowledge-tried-{hashlib.sha256(str(project).encode()).hexdigest()}.json"
+    unseen = 'Nobody has seen this screen loading, empty or failed since `mine.dart` changed.'
+    try:
+        git('init', '-q')
+        git('add', '-A')
+        git('commit', '-qm', 'first')
+        steps('says nothing of a screen that nobody changed', 'tap Mine', 'look', 'back', absent=(unseen,))
+        mine.write_text(before[mine] + '\n')
+        answer = steps('names the step that shows the states of a changed screen', 'tap Mine', expect=(f'{unseen} The steps `back` and `states /mine: tap Mine` show all three in one call, unless a story of this flow does.',))
+        named = re.findall('`([^`]+)`', answer[0].split(unseen)[1].split(' show')[0])
+        steps('which does so as it is written', *named, expect=('`/mine`, loading:', '`/mine`, empty', '`/mine`, failed with a 500', '`/mine`, offline', '`/mine`, without a fake'), absent=(unseen,))
+        steps('goes back from there', 'back', expect=('- "Trips"\n',))
+        mine.write_text(before[mine] + '\n\n')
+        steps('says it once a day', 'tap Mine', expect=('- "2 trips"\n',), absent=(unseen,))
+        record.unlink(missing_ok=True)
+        mine.write_text(before[mine] + '\n')
+        steps('names it for a screen that was open before the change', 'look', expect=(f'{unseen} The steps `back` and `states /mine: tap Mine` show',))
+        record.unlink(missing_ok=True)
+        steps('and after more steps on it', 'back', 'tap Mine', 'tap My trips', 'look', expect=(f'{unseen} The steps `back` and `states /mine: tap Mine` show',))
+        record.unlink(missing_ok=True)
+        booked = Backend.changed.count('/mine/7/book')
+        steps('never names a step that changes something', 'tap Book', expect=('"Wrong phone"', '`states /mine: tap Mine` show'), absent=('tap Book`',))
+        check.that('sends that booking once', Backend.changed.count('/mine/7/book') == booked + 1, Backend.changed)
+        steps('goes back from it', 'back', expect=('- "Trips"\n',))
+        loaders.write_text(before[loaders] + '\n')
+        steps('tries a page whose parts only have the names of loaders', 'open loaders-screen', expect=('`loaders.dart` changed, so this screen was also tried', '- "A name that does not fit on one line of a phone", cut off'))
+        record.unlink(missing_ok=True)
+        steps('waits with a page of bones', 'back', 'open bones-screen', absent=('was also tried',))
+        steps('goes back from that', 'back', expect=('- "Trips"\n',))
+    finally:
+        for source, text in before.items():
+            source.write_text(text)
+        shutil.rmtree(project / '.git', ignore_errors=True)
+        record.unlink(missing_ok=True)
+        Backend.changed.clear()
+    steps('loads the first code of those screens again', 'look', expect=('- "Trips"\n',))
+
+
+def design_alone(check, project, steps):
+    git = lambda *args: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args], cwd=project, check=True, capture_output=True)
+    source, design, path = project / 'lib/tight.dart', project / 'design/reference/tight.png', 'design/reference/tight.png'
+    before = source.read_text()
+    kept = project / '.flutter-knowledge/design/matches/design/reference/tight.json'
+    records = [Path(tempfile.gettempdir()) / f"flutter-knowledge-{kind}-{hashlib.sha256(str(project).encode()).hexdigest()}.json" for kind in ('tried', 'designs')]
+    line = before[:before.index('FilledButton(')].count('\n') + 1
+    off = lambda *lines: f'Compared with its design `{path}` as well. Off there, and not before:\n' + ''.join(f'- {one}' for one in lines)
+
+    def becomes(*changes):
+        text = before
+        for old, new in changes:
+            assert text.count(old) == 1, old
+            text = text.replace(old, new)
+        records[0].unlink(missing_ok=True)
+        source.write_text(text)
+
+    try:
+        git('init', '-q')
+        git('add', '-A')
+        git('commit', '-qm', 'first')
+        design.parent.mkdir(parents=True)
+        Image.new('RGB', (780, 1688), 'green').save(design)
+        steps('takes the picture of a screen', 'tap Tight', f'match {path}', expect=('does not match',))
+        shutil.copy(project / 'build/visual_diff/tight.png', design)
+        picture = Image.open(design).convert('RGB')
+        fill = '#%02x%02x%02x' % picture.getpixel((390, 1510))
+        names = ('Mona 4.9 · 3 orders', 'Reservation', 'We go', 'Nobody is here', 'Invite', 'Wide')
+        texts = [{'text': name, 'x': 0, 'y': 40 * index, 'right': 40, 'bottom': 40 * index + 16, 'lines': 1, 'size': 14, 'weight': 400, 'color': '', 'line': 20} for index, name in enumerate(names)]
+        design.with_suffix('.json').write_text(json.dumps({'width': 390, 'height': 844, 'scale': 2, 'texts': texts, 'boxes': [{'kind': 'box', 'x': 0, 'y': 744, 'w': 390, 'h': 100, 'fill': fill, 'radius': [50] * 4}]}))
+        for record in records:
+            record.unlink(missing_ok=True)
+        source.write_text(before + '\n')
+        first = steps('finds the design of a changed screen by its texts', 'look', expect=(f'This screen has a design, `{path}`, and differs from it in ', f' places. `match {path}` names them.'))
+        check.that('says nothing of it before a change', 'Compared with its design' not in first[0], first[0])
+        (project / '.flutter-knowledge').mkdir(exist_ok=True)
+        steps('keeps what an asked comparison leaves', f'match {path}', expect=(f'`match {path}`: ',))
+        check.that('keeps it in the folder of the plugin', kept.exists() and json.loads(kept.read_text())['left'], kept)
+        becomes(("'Mona 4.9 · 3 orders'),", "'Mona 4.9 · 3 orders', style: const TextStyle(fontWeight: FontWeight.w700)),"))
+        steps('tells only what the change broke', 'look', expect=(off('"Mona 4.9 · 3 orders": ', 'Mend what your change caused. ')[:-len('- Mend what your change caused. ')], 'weight 700 instead of 400'), absent=('"We go":', 'Box '))
+        becomes(('onPressed: () {},', "onPressed: () {}, style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0F766E)),"))
+        steps('names a box in another color with its line', 'look', expect=(off(f'Box 390x100 at 0,744 (lib/tight.dart:{line}): fill #0f766e instead of {fill}\n'),), absent=('weight 700',))
+        steps('keeps it when that is meant', f'match {path} as it is', expect=('All of this is kept as meant',))
+        records[1].unlink(missing_ok=True)
+        becomes(('onPressed: () {},', "onPressed: () {}, style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0F766E)), "))
+        steps('says no more about what is meant', 'look', absent=('Compared with its design', 'This screen has a design'))
+        answer = steps('leaves it out of an asked comparison', f'match {path}', expect=(' meant, as decided before.',), absent=('Box 390x100',))
+        check.that('has nothing else to fix', 'still to fix' not in answer[0], answer[0])
+        source.write_text(before)
+        steps('goes back from that screen', 'back', expect=('- "Trips"\n',))
+    finally:
+        source.write_text(before)
+        shutil.rmtree(project / '.git', ignore_errors=True)
+        shutil.rmtree(project / 'design/reference', ignore_errors=True)
+        shutil.rmtree(project / '.flutter-knowledge', ignore_errors=True)
+        for record in records:
+            record.unlink(missing_ok=True)
+    steps('loads the first code of it again', 'look', expect=('- "Trips"\n',))
+
+
+def settings(check, project, steps):
+    source = project / 'lib/tight.dart'
+    before = source.read_text()
+    told = "Text('${MediaQuery.platformBrightnessOf(context).name}, ${WidgetsBinding.instance.platformDispatcher.locale.languageCode}')"
+    try:
+        source.write_text(before.replace("const Text('Invite')", told))
+        answer = steps('shows the look and the language of the phone', 'tap Tight', expect=('"light, ',))
+        usual = re.search(r'"(light, \w+)"', answer[0])[1]
+        other = 'de' if usual.endswith('ar') else 'ar'
+        steps('makes the phone dark and gives it another language', 'dark', 'look', f'language {other}-EG', 'light', 'look', 'dark', expect=(f'"dark, {usual[7:]}"', f'"light, {other}"', f'"dark, {other}"'))
+        steps('gives both back when the call ends', 'look', expect=(f'"{usual}"',))
+        steps('keeps both when the app starts anew', 'dark', f'language {other}', 'reopen', 'tap Tight', expect=(f'"dark, {other}"',))
+        steps('gives them back after that too', 'look', expect=(f'"{usual}"',))
+        steps('saves a picture for the user', 'save tight.png', expect=('Saved build/pictures/tight.png, ',))
+        with Image.open(project / 'build/pictures/tight.png') as picture:
+            check.that('in the full size of the screen', picture.size[0] >= 800 and len(picture.convert('RGB').getcolors(1 << 20)) > 20, picture.size)
+    finally:
+        source.write_text(before)
+    steps('loads the usual code again', 'back', 'tap Count 0', 'tap Count 1', expect=('- "Trips"\n', '"Count 2"'))
+
+
+STRUCTURE = '''import 'package:flutter/material.dart' as m;
+import 'package:flutter/widgets.dart';
+
+abstract class AppBase extends StatelessWidget {
+  const AppBase({super.key});
+}
+
+class TripItem extends AppBase {
+  const TripItem({super.key});
+
+  Widget _one() => const SizedBox();
+  TripItem _two() => const TripItem();
+  _three() => const Padding(padding: EdgeInsets.zero);
+  m.Text? _four() => null;
+  List<Widget> get _five => [];
+  String _six() => 'Widget';
+  void _open() => m.showDialog<void>(context: throw 1, builder: (_) => const Text(''));
+  _opens() => m.showDialog<void>(context: throw 1, builder: (_) => const Text(''));
+  static Map<String, Widget> get _map => {};
+  _insets() => const EdgeInsets.all(4);
+  _day() => DateTime(2027);
+  List<m.DropdownMenuItem<int>> _items() => [];
+  TripList _list() => TripList();
+  _maybe(bool isIt) {
+    if (isIt) {
+      return const Text('');
+    }
+    return null;
+  }
+
+  Widget
+      _far(
+    int count,
+  ) =>
+          const Text('');
+  Future<Widget> _later() async => const Text('');
+
+  @override
+  Widget build(BuildContext context) => _one();
+}
+
+class TripList extends ListBase {}
+
+class ListBase<T extends Object> extends StatefulWidget {
+  const ListBase({super.key});
+
+  @override
+  State<ListBase<T>> createState() => throw 1;
+}
+
+class Row2<T extends Widget> {
+  T? _of(T one) => one;
+  PreferredSizeWidget? get _bar => null;
+}
+'''
+
+
+def structure(check, project):
+    source = project / 'lib/structure.dart'
+    source.write_text(STRUCTURE)
+    code = f'''
+        const {{ openFacts }} = await import('{(MCP / 'analysis.mjs').as_uri()}');
+        console.log(JSON.stringify(await openFacts('{project}', ['lib/structure.dart'], {{ timeout: 120000 }})));
+    '''
+    try:
+        start = time.monotonic()
+        done = subprocess.run(['node', '--input-type=module', '-e', code], cwd=project, text=True, capture_output=True, timeout=180)
+        facts = (json.loads(done.stdout or 'null') or {}).get('lib/structure.dart')
+        if facts is None:
+            return check.that('asks the analyzer, which needs room in the memory', 'null' in done.stdout, done.stderr)
+        widgets = [one['name'] for one in facts['members'] if 'Widget' in one['above']]
+        check.that(f'the analyzer tells which members return a widget ({time.monotonic() - start:.1f}s)', widgets == ['_one', '_two', '_three', '_four', '_five', '_items', '_list', '_maybe', '_far', 'build', '_bar'], widgets)
+        check.that('which class is one, also through one of the project', [(one['name'], 'Widget' in one['above']) for one in facts['classes']] == [('AppBase', True), ('TripItem', True), ('TripList', True), ('ListBase', True), ('Row2', False)], facts['classes'])
+        check.that('and what overrides another', [one['name'] for one in facts['members'] if one['isOverride']] == ['build', 'createState'], facts['members'])
+    finally:
+        source.unlink()
+
+
 def prompt(check):
     project = os.environ['CHECKED_PROJECT']
     session = f'session {check.count}'
@@ -703,6 +954,9 @@ def main():
                 launch(check, project, env)
         finally:
             check.tools.close()
+        log = project / '.flutter-knowledge/logs/feedback.jsonl'
+        faults = [one for one in map(json.loads, log.read_text().splitlines()) if one.get('kind') == 'bug'] if log.exists() else []
+        check.that('no tool failed without a word', not faults, json.dumps(faults, indent=1)[:3000])
     print(f'{check.failed} failed' if check.failed else 'All passed')
     return 1 if check.failed else 0
 

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shutil
@@ -177,6 +178,11 @@ class GeneratedGuardTests(unittest.TestCase):
         for other in ('xcrun simctl io booted screenshot a.png', 'grep -rn screenrecording lib', 'echo recordVideo'):
             self.assertIsNone(told(other), other)
         by_hand = 'xcrun simctl io booted recordVideo --codec h264 a.mov & sleep 5; kill -INT $!'
+        servers = Path(self.temp.name) / f"flutter-knowledge-servers-{hashlib.sha256(str(self.project).encode()).hexdigest()}.json"
+        for facts in ({}, {'pids': [os.getpid()]}, {'pids': [os.getpid()], 'offered': {os.getpid(): {'session': 'three', 'names': ['drive_app']}}}):
+            servers.write_text(json.dumps(facts))
+            self.assertIsNone(told(by_hand), 'this session has no such step')
+        servers.write_text(json.dumps({'pids': [os.getpid()], 'offered': {os.getpid(): {'names': ['drive_app', 'record']}}}))
         self.assertIsNone(told(by_hand, cwd=self.temp.name))
         self.assertIn('with `record <name>` as its first step', told(by_hand)['additionalContext'])
         self.assertIsNone(told(by_hand))

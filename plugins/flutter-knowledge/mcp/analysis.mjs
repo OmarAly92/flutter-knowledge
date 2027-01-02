@@ -9,7 +9,7 @@ import { ENGINES, hasRoom, isShortOfMemory } from './engines.mjs';
 import { WINDOWS, readRecord, writeRecord } from './project.mjs';
 
 const KEEPER = fileURLToPath(new URL('./analysis-keeper.mjs', import.meta.url));
-const SHAPE = 2;
+const SHAPE = 3;
 const LONGEST_PLACE = 100;
 const SOON_AGAIN = 5 * 60000;
 const LISTENS_WITHIN = 5000;
@@ -60,11 +60,15 @@ export function openEdits(root, wish, options = {}) {
   return answerOf(root, { ...options, wish });
 }
 
+export function openFacts(root, files, { within, ...options } = {}) {
+  return answerOf(root, { ...options, wish: { facts: files, within } });
+}
+
 async function answerOf(root, options) {
   const place = placeOf(root);
   if (process.env.FLUTTER_KNOWLEDGE_OPEN_ANALYSIS === '0' || (!WINDOWS && place.length > LONGEST_PLACE)) return null;
   const found = await asked(place, options).catch(({ code }) => (code === 'ENOENT' || code === 'ECONNREFUSED' ? undefined : null));
-  if (found !== undefined || options.signal?.aborted) return found ?? null;
+  if (found !== undefined || options.signal?.aborted || options.isOpenOnly) return found ?? null;
   const { at = 0 } = readRecord(root, RECORD);
   writeRecord(root, { at: Date.now() }, RECORD);
   if ((!options.wish && !options.opens && Date.now() - at > SOON_AGAIN) || !hasRoom('analysis') || (await isShortOfMemory())) return null;

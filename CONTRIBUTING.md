@@ -52,6 +52,15 @@ CI has no Flutter, so it can't compile Dart. When it prints
   adding it to `NEW_CODE_RULES` makes the `Stop` hook send it back when a change
   adds one. The hook counts findings by rule and message against the last commit,
   so put the name of the class or method in the message when there is one.
+- The scan reads text. What no pattern can judge comes from Dart itself while an analysis is
+  open (`facts` in `mcp/analysis-keeper.mjs`): which members return a widget under any type,
+  which classes build and which own a state, through every base class. They are not there in CI
+  nor in a session that never analyzed, so a rule has to hold without them, and they never open
+  an analyzer by themselves.
+- A rule that counts as definite is tried on finished apps before it ships, and each hit is read.
+  `build_effect` (`build_effects.py`, which leaves out the callbacks and keeps the builders, since
+  only these run with each build) found 8 places in 11,089 files, and all 8 were faults. With the
+  facts two more methods that return a widget turned up in 220 files, and nothing that is none.
 - The `flutter-knowledge` map is injected into every Flutter session. It holds
   only the rules that cost most when missed and the table of which skill to
   load; put anything else in the skill or reference that needs it.
@@ -71,6 +80,13 @@ CI has no Flutter, so it can't compile Dart. When it prints
 - `flutter-review` only reports. Its helper never formats, creates a config,
   fetches packages or updates a baseline. It includes untracked files and lists
   what it skipped. `--log-dir` writes evidence logs and nothing else.
+- `agents/flutter-reviewer.md` reads a large change without knowing how it came about, and
+  `review.py` names it from fifteen changed Dart files on, once nothing blocks any more. Claude
+  Code offers it by itself; elsewhere the agent gives its text to a subagent. It takes about eight
+  minutes and 200,000 tokens, so small work goes without it. In a change with eight planted faults
+  it named all eight, and three more that were there by mistake. In the same work written with
+  care it found three real ones, and in neither did it make one up. After a change to its text,
+  plant faults again and count both.
 - The stories of `flutter-testing` print what changed for the person themselves, so
   they need no hook and work in every harness. Their files, `test/**/written/*.txt` and
   `<flow>_cases.txt`, are read by the tests beside them: `run_tests` runs only those when
@@ -262,6 +278,25 @@ ignores.
   and the date and size of each source, test and bundled file. While that is the same,
   `run_tests` says so for a quarter of an hour instead of running again. A failure is always
   worth another try.
+- A run of tests goes on by itself (`OpenRun` in `mcp/run-tests.mjs`) and a call only waits for it,
+  two minutes at first. Before, a run that hung held the agent for half an hour without a word.
+  The `Stop` hook keeps the turn open while it goes on, six times at most and only when it
+  moved, and tells the end of one that nobody asked for again. The tests nearest to the change
+  come first when the whole takes longer than 25 seconds, and their failure is told at once.
+  `mcp/test-passes.mjs` leaves out a file that passed within the hour while nothing it uses has
+  changed since: what a small change runs after a large one fell from 388 to 25 seconds. `all`
+  leaves out only what passed in this very state, so it goes on where another call cut it. What
+  passed counts no more after another Flutter, package or branch, nor when a file was changed
+  meanwhile and put back, as by a `git stash`. Two agents of one session that want other tests wait
+  for each other's answer: before, each call ended the run of the other, 26 times in 20 seconds.
+  A call that needs no tester, as with a wrong name, leaves the running one alone, and what a run
+  has found that ended unheard comes with the next answer. A report calls nothing good of which a
+  file did not run, whatever cut it.
+- The record of a run is by folder and session, and holds the state it began with, so that the
+  `Stop` hook tells an end for what it is when the code has changed since. The hook formats
+  nothing while a run goes on, or it would begin again.
+- A session keeps the server it began with while an update brings new hooks to it at once. So a
+  hook that names a tool or a step asks `isOffered` in `mcp/project.mjs` whether this session has it.
 - `mcp/analysis-keeper.mjs` is one process for a project folder, whoever asks. It opens when
   somebody asks again within five minutes, so a single analysis costs nothing. The findings are
   word for word those of `flutter analyze`, so the hook `answer-analyze.mjs` may answer for it.
@@ -275,8 +310,22 @@ ignores.
   links itself: Dart answers with nothing once an excluded file is in the question, as generated
   ones often are, and it knows neither the other packages of the repository nor a conditional
   import.
-- One native build runs at a time on a computer, since two take longer than one after the
-  other. The next one opens what the first has built, when that fits.
+- Long work takes turns while a computer is crowded, in `mcp/turns.mjs`: a native build, tests of
+  more than a minute and the heavy commands that an agent types (`mcp/command-turns.mjs`, from
+  `hooks/turn-of-commands.mjs` and `hooks/guard-flutter-test.mjs`), those of a Laravel backend
+  beside the app too. Four sessions that ran 488 test files each were all done after twelve
+  minutes, where one alone takes five. In turns two of them were done after nine and the others
+  after fifteen, so it brings the first ones forward and saves nothing on average. A turn is a
+  small file in the temporary folder with the process it belongs to. It counts no more when that
+  process is gone, when nobody asks for it again, after a time in which such work has always ended,
+  and for a typed command when no process of its name runs. Nobody waits longer than five minutes,
+  nor for the load of programs that are not ours. The five minutes go on while an agent works on
+  something else: its place stays for a quarter of an hour, whatever it edits meanwhile and in
+  whatever words the command comes again, and no word of the command is written down. Two native
+  builds in one folder never run at once, not even when the user says now: Xcode locks the folder.
+  The answer says at once what it waits for, since only the user may put it first (`now`,
+  `run now`, `FK_NOW=1`). After a wait for a build, the last one is looked at again, since it may
+  fit now.
 - `mcp/open-project.mjs` holds what belongs to one project: its app, its analysis and its
   tickets. A session that works in a worktree gives its folder to `drive_app` as `project`,
   since nothing else says reliably which code is meant: agents also edit through the shell,
@@ -299,6 +348,35 @@ ignores.
 - A reply whose body nobody reads, such as the 404 of a picture, never ends in Flutter's
   record. After half a second it counts as answered, or each step would wait ten seconds for
   it.
+- An app that asks the server every few seconds never rests. A GET whose answer the step already
+  has is therefore not waited for, unless something was changed in between, the answer was a
+  failure or the screen shows that it loads. The answer has to be older than the question: two
+  parts of a page that ask at once each show their own. One that hung for ten seconds on a screen
+  that shows nothing of it costs that wait twice, and again once it was answered in time.
+- A changed screen is tried by itself where a walk stops at it (`mcp/screen-tries.mjs`): on a small
+  phone, with large text and in the other languages, which takes half a second on a simulator,
+  and against its design. The record in the temporary folder knows each file by its text without
+  the spaces, so each content is tried once. After a good try it rests for thirty times as long as
+  the try took, a quarter of a minute on a simulator. A fault that was told comes in one line from
+  then on, since silence would read as mended. Which files are on the screen Flutter says itself,
+  by the place where each widget was made. The comparison keeps out while a message is open, which
+  it would close, and while the page is scrolled. An app that opens anew with each language loses
+  its pages in such a try: it says so once, and stays in its own language for a day.
+- The states of a changed screen are not tried by themselves. That was built, and taken out again
+  after five reviews: to see a screen load, be empty and fail, the app has to run on made-up replies,
+  and it acts on them as on real ones. An empty list deleted what the phone kept, a part that only an
+  empty page shows sent a request to the real server, and to leave a page did more than close it. So
+  the answer names the step instead, as it has to be written and once a day for each request
+  (`whatItRead` in `mcp/app-steps.mjs`), and the agent decides. The `Stop` hook names the changed
+  screens that nobody has opened.
+- A loader goes by the name of its widget, but a `LoadingButton` and an overlay around the whole app
+  have such names too. So one with a text or a button in it is none, nor is a mark such as
+  `Skeleton.keep`, one that turns or a row of bones is one, and anything else counts only while an
+  answer is due (`loadsIn` in `mcp/app-screen.mjs`).
+- What only a try brings, such as an overflow on the small phone, is told with the try alone.
+  `noteTry` in `mcp/live-app.mjs` keeps its span, and every later report leaves it out.
+- `dark`, `light` and `language ar` change what Flutter knows of the phone (`mcp/app-settings.mjs`)
+  and not the phone itself, so nothing is left behind when a session dies.
 - Many apps ask with a `HEAD` request whether they are online before each real one. The tools
   wait for such a check, since the real request follows it, and leave an answered one out of
   every list.
@@ -540,6 +618,25 @@ ignores.
   server has it read them again. A restart would close the screen the agent is on, and
   its next walk would stop at the first step. It still comes when the app can't read the
   new texts, as with another localization package.
+- Nothing may show old code as the current one. After each load `stale` in `mcp/live-app.mjs` asks
+  the app for the source of each changed file and compares the texts. When one is older, the app
+  restarts, and when that doesn't help, no step is taken and the answer says so. Flutter itself
+  leaves out a file that came in with an old date, as after `mv`, so a file counts as changed
+  also when it is another one than at the last load (`#seen`), and then gets a new date. A file that
+  is gone counts too, and what asked for it is compiled. An app that somebody else started is
+  compared once with what was saved in the half hour before it (`meet`). The texts and the date in
+  the record are those from right before the load: what another agent saves during it comes with the
+  next call of any session and is no old code. A load that left old code is not recorded, so no
+  later call takes it for new, and the tool closes such an app of its own.
+- An earlier build holds the code of its day. On a simulator `waitingApp` in `mcp/app-build.mjs`
+  opens it with an empty program in the place of that code, and the current code is the first
+  that runs: the app starts once, and no request of the old code goes out. As soon as it is open
+  the phone gets the build as it was, so that nobody finds an empty app there later, and after
+  the start the current code goes into both (`renewBuild`). An APK is signed, so an emulator
+  still runs the old code for a moment before the restart. The stored build stays as it is while
+  another start opens from it (`openFrom`), with a new asset, whose name its list would lack, and
+  when the compiled code names another target than this start. Where the id of the app is a variable,
+  nobody could take the empty program off again, so the start is as before.
 - `drive_app` starts the app when none is running. `mcp/app-launch.mjs` keeps
   `flutter run --machine` as a child, so it has the console, with the errors of a build and
   of uncaught code, which no running app gives away. It ends the app with `app.stop`, since
@@ -591,6 +688,10 @@ ignores.
   takes for its own on Android has exactly the name of the app. iOS keeps the Keychain even then,
   so the answer says that a sign-in can survive. On Android it only clears the data of the app,
   which also takes back its permissions.
+- `run -d new iPhone 17e` makes a simulator for one session (`newSimulator` in `mcp/devices.mjs`),
+  since agents made and removed them by hand. It carries our name, goes a minute after the
+  session, and one that a crash left behind goes with the next that is made. It is refused with
+  less than 5 GB of room (`FLUTTER_KNOWLEDGE_ROOM`).
 - A simulator is busy for up to half a minute after it was opened, and the app waits as long
   to be installed. One that the tool opened therefore stays open for half an hour after the
   session. The process that closes it knows by the process of the simulator itself whether it
@@ -610,6 +711,19 @@ ignores.
   a text that moved by a part of one, as Flutter's whole line heights bring along, once gave
   right boxes a wrong radius. A new form of check there needs planted mistakes that it names,
   and silence on finished screens: `tests/test_pictures.py` has both.
+- `mcp/app-designs.mjs` finds the design of a screen: by the name of its files together with some
+  shared texts, or by nearly all of the texts alone. One text of it that no other design has must be
+  on the screen, or the empty list would be compared with the full one. What a comparison leaves
+  open and what the user wants so is in `.flutter-knowledge/design/matches/`, bound to the picture of
+  the design. A decision stays while its text is not on the screen. A comparison that nobody asked
+  for tells only what is not among these, nor was told before, counts what is still there, and says
+  nothing about texts that are not there, since the data of a day differ. Numbers that are nearly
+  the same count as known. When most texts have another color, the app shows its other skin, and the
+  design of that one is taken if there is one.
+- A design that an agent drew lies in a temporary folder, and 15 of 18 comparisons used such a
+  picture. So `capture_html.py` keeps a page from outside of the project beside its picture, with
+  the files it uses from its own folder, and `compare.py` and `match` say when a reference
+  lies outside.
 - `capture_html.py` draws the boards of Claude Design itself (`board-runtime.js`), since their
   own runtime (`support.js` beside the boards) fetches what a board imports, which no page opened
   as a file can do. Ours follows it: a box around each component and each filled-in text, the

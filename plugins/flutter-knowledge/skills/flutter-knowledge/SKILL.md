@@ -30,14 +30,14 @@ The `flutter` MCP tools see what no file shows: the running app, its requests, t
 | What the server really answered, or why a request failed | `http_requests` | `find` part of the path for the bodies; `send` asks for a path no screen loads yet |
 | The code behind something on the screen | `widget_inspector` | `find` its text |
 | To use the app: repeat a bug, try a change, walk a flow | `drive_app` | All steps in one call. It starts the app, loads and analyzes your changes, waits by itself and answers for the phone: `photo`, `face ok`, `push {…}` |
-| A screen loading, empty, failed and offline | `drive_app` | `states /trips: tap Trips`. Its replies are made up, only to see how the UI looks: never take them for what the server sends |
-| A screen on a small phone, with large text, in the other languages | `drive_app` | `fit` |
+| A screen loading, empty, failed and offline | `drive_app` | `states /trips: tap Trips`. Its replies are made up: never take them for what the server sends |
+| A screen on a small phone, with large text, in the other languages | `drive_app` | `fit`; what you changed is tried by itself |
 | A screen against its design | `drive_app` | `match design/reference/trips.png` |
 | Whether the tests pass, and what changed in a golden picture | `run_tests` | What your changes can touch, in seconds; `all` once at the end |
 | The project's own code | grep | |
 | To say what this plugin itself got wrong, lacks or could do better | `plugin_feedback` | A ticket the moment you notice it, then go on |
 
-What has saved the most so far:
+What has saved the most:
 
 - Each call is a round trip: finish the code of the whole flow, then [walk all of it in one call](references/dart-mcp.md#walk-a-finished-flow-in-one-call). After a fix, go back only to the screens it changed.
 - `drive_app` has already loaded and analyzed your changes: a reload, restart or analysis of your own adds nothing. A simulator control costs a picture and a guess for each touch, so keep it for what the answer says no step reaches.

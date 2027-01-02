@@ -1,11 +1,11 @@
 import { execFile } from 'node:child_process';
 import { existsSync, realpathSync, statSync, utimesSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { DartServer } from './dart-server.mjs';
 import { IconNames } from './icon-names.mjs';
-import { WINDOWS, changedAfter, dartCommand, datedApps, launchOf, packageConfig, packageName, pathInside, readRecord, standIns, writeRecord } from './project.mjs';
+import { WINDOWS, changedAfter, dartCommand, datedApps, launchOf, packageConfig, packageName, packagesOf, pathInside, readRecord, readText, sourcesNow, standIns, writeRecord } from './project.mjs';
 import { phoneOf } from './phone.mjs';
 import { SHARP, TABLET } from './pictures.mjs';
 import { Refusal } from './refusal.mjs';
@@ -111,6 +111,10 @@ const NEW_TEXTS = `() {
   return done;
 }()`;
 const MAX_ERRORS = 5;
+const MOST_COMPARED = 300;
+const ECHOES = 1000;
+const KEEPS_TRIES = 6 * 60 * 60000;
+const BUILDS_FOR = 30 * 60000;
 const START_UP = 10000;
 const SCREEN_WAIT = 20000;
 const ANSWER_WAIT = 45000;
@@ -293,6 +297,8 @@ export class LiveApp {
   #icons;
   #apps = [];
   #lines = new Map();
+  #seen = new Map();
+  #redated = new Map();
   #reloaded = false;
 
   constructor(root, { find = 15000, uncaught = () => [], own = () => null, isAside = false, ...limits } = {}) {
@@ -443,15 +449,91 @@ export class LiveApp {
     return by ? (by[uri] ?? 0) : at;
   }
 
+  #since(app) {
+    return Math.max(this.#loadedAt(app), launchOf(this.#root, app.uri).begun ?? app.started);
+  }
+
   changed(app) {
-    return changedAfter(this.#root, Math.max(this.#loadedAt(app), launchOf(this.#root, app.uri).begun ?? app.started));
+    const since = this.#since(app);
+    const now = sourcesNow(this.#root);
+    const seen = this.#seen.get(app.uri);
+    if (!seen) this.#see(app, since, now);
+    const isAnother = ({ file, mtimeMs, stamp }) => seen !== undefined && seen.stamps.get(file) !== stamp && (seen.since === since || mtimeMs <= seen.since);
+    const there = new Set(now.map(({ file }) => file));
+    const gone = [...(seen?.stamps.keys() ?? [])].filter((file) => file.endsWith('.dart') && !there.has(file));
+    return [...now.filter((one) => one.mtimeMs > since || isAnother(one)).map(({ file }) => file), ...gone];
+  }
+
+  async meet(app) {
+    if (this.#seen.has(app.uri) || launchOf(this.#root, app.uri).uri || this.#loadedAt(app) > app.started) return;
+    const isOfThatTime = ({ file, mtimeMs }) => file.endsWith('.dart') && mtimeMs <= app.started && mtimeMs > app.started - BUILDS_FOR;
+    const files = sourcesNow(this.#root).filter(isOfThatTime).map(({ file }) => file);
+    this.#dateAnew(await this.stale(app, files).catch(() => []));
+  }
+
+  #askersOf(gone) {
+    const names = gone.map((file) => file.split('/').at(-1));
+    const asks = (file) => file.endsWith('.dart') && names.some((name) => readText(this.#root, file).includes(name));
+    return gone.length > 0 ? sourcesNow(this.#root).map(({ file }) => file).filter(asks) : [];
+  }
+
+  #isThere(file) {
+    return existsSync(resolve(this.#root, file));
+  }
+
+  #see({ uri }, since, sources) {
+    this.#seen.set(uri, { since, stamps: new Map(sources.map(({ file, stamp }) => [file, stamp])) });
+  }
+
+  #textsOf(files) {
+    return new Map(files.filter((file) => file.endsWith('.dart')).map((file) => [file, readText(this.#root, file)]));
+  }
+
+  async stale({ uri }, files, loaded = new Map()) {
+    const wanted = new Set(files.filter((file) => file.endsWith('.dart') && this.#isThere(file)).slice(0, MOST_COMPARED));
+    if (wanted.size === 0) return [];
+    const { isolates } = await this.ask({ uri }, 'getVM');
+    const app = { uri, isolate: isolates[0]?.id };
+    const { scripts = [] } = await this.ask(app, 'getScripts');
+    const beside = new Map(packagesOf(this.#root).filter(({ isOwn }) => isOwn).map(({ name, folder }) => [name, folder]));
+    const own = scripts.map((script) => ({ id: script.id, file: this.#sourceOf(script.uri, beside) })).filter(({ file }) => wanted.has(file));
+    const running = await Promise.all(own.map(async ({ id, file }) => ({ file, ...(await this.ask(app, 'getObject', { objectId: id })) })));
+    if (running.some(({ source }) => typeof source !== 'string')) throw new Error('the running code can not be read');
+    const plain = (text) => text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    const isOld = ({ file, source }) => [readText(this.#root, file), loaded.get(file)].every((text) => text === undefined || plain(source) !== plain(text));
+    return [...new Set(running.filter(isOld).map(({ file }) => file))];
+  }
+
+  #sourceOf(uri, beside) {
+    const [, name, inside] = /^package:([^/]+)\/(.+)$/.exec(uri) ?? [];
+    const folder = name !== this.#name && beside.get(name);
+    return folder ? relative(this.#root, join(folder, 'lib', inside)).split(sep).join('/') : this.path(uri);
+  }
+
+  async #proven(app, changed, load) {
+    const [at, loaded] = [Date.now(), this.#textsOf(changed)];
+    const answer = { at, ...(await load()) };
+    const old = answer.done ? await this.stale(app, changed, loaded).catch(() => null) : [];
+    if (old === null) return { ...answer, isUnproven: true };
+    if (old.length === 0) return answer;
+    this.#dateAnew(old);
+    const [from, again] = [Date.now(), this.#textsOf(old)];
+    await this.#update(app, 'hot_restart');
+    const still = await this.stale(app, old, again).catch(() => old);
+    this.#dateAnew(still);
+    return { ...answer, at: from, restarted: true, old: still };
+  }
+
+  #movedIn(app, changed) {
+    const loaded = this.#since(app);
+    return changed.filter((file) => (statSync(resolve(this.#root, file), { throwIfNoEntry: false })?.mtimeMs ?? Infinity) <= loaded);
   }
 
   #missedByTheStart(app, changed) {
     const { begun, up } = launchOf(this.#root, app.uri);
     if (begun === undefined || this.#loadedAt(app) > begun) return [];
     const dated = (file) => (file && statSync(resolve(this.#root, file), { throwIfNoEntry: false })?.mtimeMs) || 0;
-    const missed = changed.filter((file) => dated(file) <= up);
+    const missed = changed.filter((file) => this.#isThere(file) && dated(file) <= up);
     if (missed.length === 0) return [];
     const { file: packages } = packageConfig(this.#root) ?? {};
     const resolved = dated(packages);
@@ -467,12 +549,14 @@ export class LiveApp {
     const { errors: before, last, early } = await this.history(app, record.seen?.[app.uri]);
     const changed = this.changed(app);
     const missed = this.#missedByTheStart(app, changed);
-    this.#dateAnew(missed);
+    const sources = sourcesNow(this.#root);
+    this.#redated.clear();
+    this.#dateAnew([...missed, ...this.#movedIn(app, changed), ...this.#askersOf(changed.filter((file) => !this.#isThere(file)))]);
     const isWanted = restart || missed.length > 0;
-    const { done, restarted, broken } = await this.#bringIn(app, changed, isWanted);
+    const { at, done, restarted, broken, old = [], isUnproven } = await this.#proven(app, changed, () => this.#bringIn(app, changed, isWanted));
     this.#reloaded = true;
-    if (!done) return { app, broken, errors: [] };
-    const at = Date.now();
+    if (!done || old.length > 0) return { app, broken, old, errors: [] };
+    this.#see(app, Math.max(at, launchOf(this.#root, app.uri).begun ?? app.started), sources.map((one) => this.#redated.get(one.file) ?? one));
     const most = restarted ? RESTARTS_WITHIN : RELOADS_WITHIN;
     await Promise.race([sleep(most), settles(app).then((settled) => settled || sleep(most))]);
     const { startup = [] } = record;
@@ -480,8 +564,8 @@ export class LiveApp {
     const { errors } = await this.history(app, last);
     const told = Object.fromEntries(errors.map(({ key }) => [key, record.told?.[key] ?? 0]));
     const seen = { ...record.seen, [app.uri]: last };
-    writeRecord(this.#root, { at, by: datedApps(record.by, app.uri, at), seen, told, startup: restarted ? Object.keys(told) : startup });
-    return { app, restarted, fellBack: restarted && !isWanted, errors: errors.map((error) => ({ ...error, old: known.has(error.key), told: told[error.key] })) };
+    writeRecord(this.#root, { at, by: datedApps(record.by, app.uri, at), seen, told, startup: restarted ? Object.keys(told) : startup, asides: readRecord(this.#root).asides });
+    return { app, restarted, isUnproven, fellBack: restarted && !isWanted, errors: errors.map((error) => ({ ...error, old: known.has(error.key), told: told[error.key] })) };
   }
 
   async #bringIn(app, changed, restart) {
@@ -531,9 +615,27 @@ export class LiveApp {
     return (await this.history(app, this.#lastReload(app))).errors;
   }
 
+  noteTry({ uri }, from, to, isLast) {
+    const { asides = {}, ...record } = readRecord(this.#root);
+    const isRecent = ([, end]) => to - end < KEEPS_TRIES;
+    const kept = Object.entries({ ...asides, [uri]: [...(asides[uri] ?? []), [from, isLast ? to + ECHOES : to]] }).map(([app, spans]) => [app, spans.filter(isRecent)]);
+    writeRecord(this.#root, { ...record, asides: Object.fromEntries(kept.filter(([, spans]) => spans.length > 0)) });
+  }
+
+  endTry({ uri }, at) {
+    const { asides = {}, ...record } = readRecord(this.#root);
+    if (asides[uri]?.at(-1)[1] > at) writeRecord(this.#root, { ...record, asides: { ...asides, [uri]: asides[uri].map(([from, to]) => [from, Math.min(to, at)]) } });
+  }
+
+  #isOutsideOfTries({ uri }) {
+    const spans = readRecord(this.#root).asides?.[uri] ?? [];
+    return ({ timestamp }) => !spans.some(([from, to]) => timestamp > from && timestamp <= to);
+  }
+
   async loggedErrors(app, since = this.#lastReload(app)) {
     const streams = await Promise.all(['Stdout', 'Logging'].map((stream) => this.stream(app, stream)));
-    const recent = streams.map((history) => history.filter(({ timestamp }) => timestamp > since));
+    const isOutside = this.#isOutsideOfTries(app);
+    const recent = streams.map((history) => history.filter((event) => event.timestamp > since && isOutside(event)));
     const text = recent.map((events) =>
       events.map(({ bytes, logRecord }) => (logRecord ? `${logRecord.message.valueAsString}\n` : Buffer.from(bytes ?? '', 'base64').toString())).join(''),
     );
@@ -702,7 +804,13 @@ export class LiveApp {
 
   #dateAnew(files) {
     const now = new Date();
-    for (const path of files.map((file) => resolve(this.#root, file))) if (existsSync(path)) utimesSync(path, now, now);
+    for (const file of files) {
+      const path = resolve(this.#root, file);
+      if (!existsSync(path)) continue;
+      utimesSync(path, now, now);
+      const { ino, mtimeMs, size } = statSync(path);
+      this.#redated.set(file, { file, stamp: `${ino} ${mtimeMs} ${size}` });
+    }
   }
 
   ask(app, method, args, limit) {
@@ -855,8 +963,9 @@ export class LiveApp {
   async history(app, since = 0) {
     const history = await this.stream(app, 'Extension');
     const reports = this.#reports(app, history);
+    const isOutside = this.#isOutsideOfTries(app);
     return {
-      errors: this.distinctErrors(reports.filter(({ timestamp }) => timestamp > since)),
+      errors: this.distinctErrors(reports.filter((report) => report.timestamp > since && isOutside(report))),
       early: reports.filter(({ timestamp }) => timestamp < app.started + START_UP).map((report) => this.#describe(report).key),
       last: Math.max(history.at(-1)?.timestamp ?? 0, reports.at(-1)?.timestamp ?? 0),
     };

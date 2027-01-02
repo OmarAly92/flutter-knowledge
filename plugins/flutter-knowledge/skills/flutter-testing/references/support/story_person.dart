@@ -131,6 +131,27 @@ class _Shown extends MatchFinder {
   bool matches(Element candidate) => _fits(candidate);
 }
 
+class _IfThere extends ChainedFinder {
+  _IfThere(super.parent);
+
+  @override
+  String get description => describeMatch(Plurality.many);
+
+  @override
+  String describeMatch(Plurality plurality) => parent.describeMatch(plurality);
+
+  @override
+  Iterable<Element> filter(Iterable<Element> parentCandidates) {
+    try {
+      return parentCandidates.toList();
+    } on StateError {
+      return const [];
+    } on RangeError {
+      return const [];
+    }
+  }
+}
+
 const _tick = Duration(milliseconds: 100);
 const _moment = Duration(milliseconds: 1200);
 
@@ -363,7 +384,7 @@ class Person {
   }
 
   Future<void> tapsOn(String name, Finder target) {
-    final aim = _aimed(target);
+    final aim = _aimed(_IfThere(target));
     return _does(() => 'taps $name', target: aim, () async {
       final one = await _find(aim, name);
       await _touches(_around(one).button ?? one, _middleOf(one));
@@ -372,7 +393,9 @@ class Person {
 
   Future<void> types(String usual, {Finder? into}) async {
     final text = _turn?.typedAt(_acts.length) ?? usual;
-    final field = _aimed(into ?? _here((widget) => widget is EditableText));
+    final field = _aimed(
+      into == null ? _here((widget) => widget is EditableText) : _IfThere(into),
+    );
     await _does(() => 'types "$text"', target: field, () async {
       if (field.evaluate().isEmpty) await _bringUp(field, 'a field');
       final inside = find.descendant(

@@ -153,7 +153,7 @@ export function packagesOf(root) {
   });
 }
 
-export function changedAfter(root, time) {
+export function sourcesNow(root) {
   const packages = packagesOf(root).filter(({ isOwn }) => isOwn).map(({ folder }) => relative(root, folder));
   const files = ['', ...packages].flatMap((place) => [join(place, 'lib'), join(place, 'assets')]).flatMap((folder) => {
     if (!existsSync(join(root, folder))) return [];
@@ -161,7 +161,14 @@ export function changedAfter(root, time) {
       .filter((file) => basename(folder) === 'assets' || /\.(?:dart|arb)$/.test(file))
       .map((file) => join(folder, file).split(sep).join('/'));
   });
-  return ['pubspec.yaml', ...files].filter((file) => statSync(join(root, file), { throwIfNoEntry: false })?.mtimeMs > time);
+  return ['pubspec.yaml', ...files].flatMap((file) => {
+    const { ino, mtimeMs, size } = statSync(join(root, file), { throwIfNoEntry: false }) ?? {};
+    return mtimeMs === undefined ? [] : [{ file, mtimeMs, stamp: `${ino} ${mtimeMs} ${size}` }];
+  });
+}
+
+export function changedAfter(root, time) {
+  return sourcesNow(root).filter(({ mtimeMs }) => mtimeMs > time).map(({ file }) => file);
 }
 
 export function standIns(root, files) {
@@ -225,6 +232,10 @@ export function writeRecord(key, record, kind = 'app') {
   } catch {}
 }
 
+export function clearRecord(key, kind) {
+  rmSync(recordFile(key, kind), { force: true });
+}
+
 const MOST_DATED = 6;
 
 export function datedApps(by = {}, uri, at) {
@@ -267,9 +278,31 @@ export function runningServers(root) {
   return (readRecord(root, 'servers').pids ?? []).filter(isRunning);
 }
 
+const offer = { session: process.env.CLAUDE_CODE_SESSION_ID, since: Date.now(), names: [] };
+
+export function offers(names) {
+  offer.names = names;
+}
+
 export function recordServer(root, running) {
+  const { offered = {} } = readRecord(root, 'servers');
   const others = runningServers(root).filter((pid) => pid !== process.pid);
-  writeRecord(root, { pids: running ? [...others, process.pid] : others }, 'servers');
+  const pids = running ? [...others, process.pid] : others;
+  const all = { ...offered, [process.pid]: offer };
+  writeRecord(root, { pids, offered: Object.fromEntries(pids.filter((pid) => all[pid]).map((pid) => [pid, all[pid]])) }, 'servers');
+}
+
+function offersTo(root, session) {
+  const { offered = {} } = readRecord(root, 'servers');
+  return runningServers(root).map((pid) => offered[pid]).filter((one) => one && (!session || !one.session || one.session === session));
+}
+
+export function isOffered(root, name, session) {
+  return offersTo(root, session).some(({ names }) => names.includes(name));
+}
+
+export function servedSince(root, session) {
+  return Math.min(...offersTo(root, session).map(({ since }) => since));
 }
 
 export function eachLine(stream, receive) {

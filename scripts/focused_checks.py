@@ -26,19 +26,19 @@ SUITES = {
         'golden_handoff', 'html_to_theme', 'layout_tree', 'benchmark_grade', 'core_references',
         'stop_hook', 'generated_guard', 'package_guard', 'running_app', 'weak_tests',
         'plugin_feedback', 'project_folder', 'web_pages', 'ios_windows', 'run_tests', 'open_analysis',
-        'pictures', 'app_truth', 'app_explore', 'real_use', 'film',
+        'pictures', 'app_truth', 'app_explore', 'real_use', 'film', 'app_tries', 'turns', 'dart_structure',
     )
 }
 SUITES['calibration'] = SKILLS + 'visual-verification/tests/test_calibration.py'
 INIT = {'flutter_init', 'flutter_init_bootstrap', 'flutter_core', 'flutter_review'}
-HOOKS_AND_SERVER = {'stop_hook', 'generated_guard', 'package_guard', 'running_app', 'plugin_feedback', 'project_folder', 'run_tests', 'open_analysis', 'app_truth', 'app_explore'}
+HOOKS_AND_SERVER = {'stop_hook', 'generated_guard', 'package_guard', 'running_app', 'plugin_feedback', 'project_folder', 'run_tests', 'open_analysis', 'app_truth', 'app_explore', 'app_tries', 'turns'}
 BROWSER = {'layout_tree', 'html_to_theme', 'web_pages'}
 VISUAL = {'compare', 'design_cache', 'verification_runner', 'calibration', 'golden_handoff'}
 GROUPS = {
     'flutter-init': INIT,
     'flutter-core': {'flutter_core'},
-    'flutter-review': {'flutter_review', 'stop_hook'},
-    'flutter-app-theme': {'token_audit', 'flutter_review', 'stop_hook'},
+    'flutter-review': {'flutter_review', 'stop_hook', 'dart_structure'},
+    'flutter-app-theme': {'token_audit', 'flutter_review', 'stop_hook', 'dart_structure'},
     'golden-tests': {'golden_handoff'},
     'flutter-testing': {'weak_tests'},
     'flutter-knowledge': {'plugin_feedback'},
@@ -48,7 +48,7 @@ GROUPS = {
 KNOWN_HELPERS = {
     'flutter-init': {'dart_source.py', 'empty_project.py', 'init_config.py', 'project_discovery.py', 'project_folder.py'},
     'flutter-core': {'inspect_core.py'},
-    'flutter-review': {'checks.py', 'conventions.py', 'design_evidence.py', 'new_findings.py', 'review.py'},
+    'flutter-review': {'build_effects.py', 'checks.py', 'conventions.py', 'design_evidence.py', 'new_findings.py', 'review.py'},
     'flutter-app-theme': {'project_tokens.py', 'token_audit.py'},
     'golden-tests': {'golden_handoff.py', 'state_coverage.py'},
     'flutter-testing': {'weak_tests.py'},
@@ -84,7 +84,7 @@ def names(suite):
             yield item.id()
 print(*names(unittest.defaultTestLoader.discover(str(path.parent), pattern=path.name)), sep=chr(10))
 '''
-ONE_BY_ONE = {'running_app'}
+ONE_BY_ONE = {'running_app', 'app_tries'}
 IN_ONE_PIECE = {'compare', 'token_audit', *BROWSER}
 TESTS_AT_ONCE = 10
 LONGEST_JOB = 900
@@ -204,7 +204,7 @@ def select(paths):
                 elif name in KNOWN_HELPERS.get(skill, set()):
                     selected.update(GROUPS[skill])
                     if name == 'dart_source.py':
-                        selected.add('stop_hook')
+                        selected.update({'stop_hook', 'dart_structure'})
                     if name == 'project_tokens.py':
                         selected.add('layout_tree')
                     if name == 'project_folder.py':
@@ -274,7 +274,7 @@ def event_files():
 
 
 def require_runtimes(plan):
-    for suite, tools in {**dict.fromkeys(('stop_hook', 'running_app', 'plugin_feedback', 'project_folder', 'run_tests', 'open_analysis'), ('node', 'git')), 'generated_guard': ('node',), 'package_guard': ('node',)}.items():
+    for suite, tools in {**dict.fromkeys(('stop_hook', 'running_app', 'app_tries', 'plugin_feedback', 'project_folder', 'run_tests', 'open_analysis'), ('node', 'git')), 'generated_guard': ('node',), 'package_guard': ('node',), 'turns': ('node',), 'dart_structure': ('git',)}.items():
         for tool in tools:
             if suite in plan['suites'] and not shutil.which(tool):
                 raise RuntimeError(f'Required {tool} runtime is unavailable')

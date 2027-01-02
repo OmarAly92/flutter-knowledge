@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -22,6 +22,15 @@ export function canCompile(cache) {
   return existsSync(join(cache, SERVER));
 }
 
+const compilerOf = (cache) => [join(cache, `dart-sdk/bin/dartaotruntime${WINDOWS}`), join(cache, SERVER), '--sdk-root', join(cache, 'artifacts/engine/common/flutter_patched_sdk/')];
+
+export function compileAlone(cache, source, output) {
+  const [runtime, ...server] = compilerOf(cache);
+  return new Promise((done) => {
+    execFile(runtime, [...server, '--target=flutter', '--no-link-platform', '--no-print-incremental-dependencies', '--output-dill', output, source], { timeout: 60000 }, (error) => done(!error && existsSync(output)));
+  });
+}
+
 export class TestCompiler {
   #child;
   #waiting;
@@ -33,10 +42,11 @@ export class TestCompiler {
   hasCompiled = false;
 
   constructor({ cache, roots, packages, output, start }) {
+    const [runtime, ...server] = compilerOf(cache);
     this.#child = spawn(
-      join(cache, `dart-sdk/bin/dartaotruntime${WINDOWS}`),
+      runtime,
       [
-        join(cache, SERVER), '--sdk-root', join(cache, 'artifacts/engine/common/flutter_patched_sdk/'), '--incremental', '--no-print-incremental-dependencies', '--target=flutter', '--experimental-emit-debug-metadata',
+        ...server, '--incremental', '--no-print-incremental-dependencies', '--target=flutter', '--experimental-emit-debug-metadata',
         ...versionsOf(cache), ...roots.flatMap((folder) => ['--filesystem-root', folder]), '--filesystem-scheme', SCHEME, '--output-dill', output, '--packages', packages, '-Ddart.vm.profile=false', '-Ddart.vm.product=false', '--enable-asserts', '--track-widget-creation',
         ...(start ? ['--initialize-from-dill', start] : []), '--verbosity=error',
       ],

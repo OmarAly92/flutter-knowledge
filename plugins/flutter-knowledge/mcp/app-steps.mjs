@@ -10,10 +10,11 @@ import { AppFront } from './app-front.mjs';
 import { AppMatch } from './app-match.mjs';
 import { AppMessages } from './app-messages.mjs';
 import { AppPhotos, PHOTO, fileIn } from './app-photos.mjs';
-import { urlOf } from './app-requests.mjs';
+import { bodyOf, typeOf, urlOf } from './app-requests.mjs';
 import { AppRest } from './app-rest.mjs';
 import { AppRoutes, ROUTE } from './app-routes.mjs';
 import { AppScanner, OPENED_AGAIN, SCAN } from './app-scanner.mjs';
+import { AppSettings, PICTURE, SETTING } from './app-settings.mjs';
 import { FOCUSED, ON_STAGE, OUT_OF_REACH, PROBE, WALK, brief, dialOf, fieldName, isUnderKeyboard, nameOf, quoted } from './app-screen.mjs';
 import { dart } from './live-app.mjs';
 import { OpenWindow } from './open-window.mjs';
@@ -52,6 +53,7 @@ const FORMS = [
   'tap <text>', 'tap <x>,<y>', 'tap <text> 3 times', 'double tap <text>', 'hold <text>', 'enter <field>: <text>', 'submit', 'scroll to <text>', 'scroll down',
   'swipe left <text>', 'drag <text> to <text>', 'drag <slider> to <value>', 'zoom in <text>', 'back', 'photo <file>', 'file <path>', 'face ok',
   'face no', 'location <latitude>, <longitude>', 'open <route|link>', 'push <json>', 'scan <code>', 'scan denied', 'background <seconds>', 'reopen',
+  'dark', 'light', 'language <code>', 'save <name>.png',
   'look', 'read', 'fit', 'match <design.png>', 'states <path>: <step>', 'fake <path>: <reply>', 'emit <state>', 'explore',
 ];
 const either = (forms) => forms.map((form) => `\`${form}\``).join(', ').replace(/, (?=`[^`]*`$)/, ' or ');
@@ -113,7 +115,22 @@ const ROUTES = `() {
   return routes.join(',');
 }()`;
 
-const clearing = (kept) => `() {
+const NAVIGATOR = 'package:flutter/src/widgets/navigator.dart';
+const STACKS = `() {
+  ${ON_STAGE}
+  final stacks = <String>[];
+  void visit(Element element) {
+    if (element is StatefulElement && element.state is NavigatorState) {
+      final entries = (element.state as NavigatorState)._history.where((entry) => entry.isPresent);
+      stacks.add(entries.map((entry) => identityHashCode(entry.route)).join(','));
+    }
+    onStage(element).forEach(visit);
+  }
+  visit(WidgetsBinding.instance.rootElement!);
+  return stacks.join(' ');
+}()`;
+
+const clearing = (kept, isLook = false) => `() {
   final kept = <String>{${kept.map(dart).join(', ')}};
   final messengers = <dynamic>[];
   var shown = false;
@@ -128,11 +145,12 @@ const clearing = (kept) => `() {
   }
   visit(WidgetsBinding.instance.rootElement!, false);
   if (wanted) return 'none';
-  for (final messenger in messengers) Timer.run(messenger.clearSnackBars);
+  ${isLook ? '' : 'for (final messenger in messengers) Timer.run(messenger.clearSnackBars);'}
   return shown ? '' : 'none';
 }()`;
 
 const CLEAR = clearing([]);
+const MESSAGE = clearing([], true);
 
 const SAVED_LANGUAGE = {
   from: 'package:easy_localization/src/easy_localization_controller.dart',
@@ -178,7 +196,15 @@ const CLOSED = `() {
   void seek(Element element) {
     final dynamic scope = element;
     final isProvider = element.runtimeType.toString().startsWith('_InheritedProviderScopeElement');
-    if (isProvider && scope.hasValue == true && isClosed(scope.value)) names.add(scope.value.runtimeType.toString());
+    if (isProvider && scope.hasValue == true) {
+      try {
+        final Object owner = scope.value;
+        if (isClosed(owner)) names.add(owner.runtimeType.toString());
+      } catch (error) {
+        final name = RegExp(r'\\bA (\\S+) was used after being disposed').firstMatch('$error')?.group(1);
+        if (name != null) names.add(name);
+      }
+    }
     element.visitChildren(seek);
   }
   WidgetsBinding.instance.rootElement!.visitChildren(seek);
@@ -564,6 +590,9 @@ export const LOOKS = /^(?:look|read)$/i;
 const READS = /^read$/i;
 const FITS = /^fit(?:\s+([1-3](?:\.\d+)?)x?)?$/i;
 const isStates = (step) => /^states\b/i.test(step);
+const LOADS_IT = /^(?:tap|open|reopen|swipe\s+down)\b/i;
+const HAS_A_LIST = /\[\s*[^\]\s]/;
+const MOST_READ = 5;
 const isMatch = (step) => /^match\b/i.test(step);
 const isAlone = (step) => isStates(step) || isMatch(step) || FITS.test(step) || EXPLORE.test(step);
 
@@ -586,6 +615,14 @@ function titleOf(part, first) {
 
 const PRODUCTION = /(?:(?<![A-Za-z])(?:prod|PROD)|Prod)(?!uct(?!ion))/;
 const AMOUNT = /-?\d+(?:[.,]\d+)?\s*%?/g;
+
+function hasOpenedOne(before, after) {
+  const [stacks, now] = [before, after].map((all) => all.split(' '));
+  const grown = now.find((stack, index) => stack !== stacks[index]);
+  return stacks.some((stack) => stack && grown?.startsWith(`${stack},`) && !grown.slice(stack.length + 1).includes(','));
+}
+
+const isJson = ({ response }) => response?.statusCode === 200 && typeOf(response.headers).includes('json');
 
 function isIdle({ exact, holds, expects, due }, rest) {
   return exact && !holds && !expects && !due.some((wait) => wait < rest);
@@ -622,6 +659,7 @@ export class AppSteps {
   #cubits;
   #routes;
   #scanner;
+  #settings;
   #screen;
   #steps = [];
   #faster;
@@ -630,6 +668,9 @@ export class AppSteps {
   #unsent;
   #window;
   #file;
+  #taken = [];
+  triesAlone = false;
+  hasLostPages = false;
   notes = [];
   film;
   #forms = [
@@ -654,6 +695,8 @@ export class AppSteps {
     [/^(?:(allow|deny)\s+)?location(?:\s+(.+))?$/i, ([, how, place]) => this.#faked(() => this.#locate(how, place))],
     [SUBMIT_STEP, () => this.#submit()],
     [BACK_STEP, () => this.#back()],
+    [SETTING, ([step]) => this.#faked(() => this.#settings.set(step))],
+    [PICTURE, ([step]) => this.#keepPicture(step)],
     [/^background(?:\s+(\d+(?:\.\d+)?)\s*s?(?:econds?)?)?$/i, ([, seconds]) => this.#leave(Number(seconds ?? 0))],
     [/^(?:run|fresh)\b/i, () => this.#refuse('it starts the app, so it has to be the first step.')],
     [/^reopen$/i, () => this.#reopen()],
@@ -674,6 +717,7 @@ export class AppSteps {
     this.#cubits = new AppCubits(live, app);
     this.#routes = new AppRoutes(live, app, root);
     this.#scanner = new AppScanner(live, app, this.#messages);
+    this.#settings = new AppSettings(live, app, root);
   }
 
   get #held() {
@@ -711,12 +755,14 @@ export class AppSteps {
     const state = this.#faster;
     this.#faster = undefined;
     if (state) await this.#live.evaluate(this.#app, `() { state(); return ''; }()`, { scope: { state } }).catch(() => {});
+    await this.#settings.stop();
     for (const calls of this.#held) await calls.stop();
     await this.#front.stop();
   }
 
   async *run(steps) {
     this.#steps = steps;
+    const isNoted = this.triesAlone && !this.film && this.#has('dio') && !steps.some((one) => isFake(one) || isStates(one));
     const window = await this.#front.before(this.#screen);
     this.#screen = this.#front.screen;
     if (window instanceof OpenWindow) this.#window = window;
@@ -744,6 +790,7 @@ export class AppSteps {
           this.#count += 1;
           this.#checkCancelled();
           await this.film?.begin(step, this.#count);
+          if (isNoted && !this.#window && !LOOKS.test(step)) await this.#noteStep(step);
           await this.#take(step);
           await this.film?.end(step, this.#count);
           if (!LOOKS.test(step)) this.#unsent = undefined;
@@ -763,6 +810,7 @@ export class AppSteps {
         const screen = part.some((step) => READS.test(step)) ? await this.#read() : this.#screen;
         yield { title: titleOf(part, this.#count === part.length), screen };
       }
+      if (this.#taken.length > 0 && !this.#window) await this.#noteReading();
       this.notes.push(...this.#held.flatMap(({ unused }) => unused.map((step) => `\`${brief(step)}\` answered nothing: the app did not ask for it after that.`)));
     } catch (error) {
       if (!error.step) throw Object.assign(error, this.#count > 0 && { during: `step ${this.#count}, \`${brief(steps[this.#count - 1])}\`` });
@@ -914,21 +962,87 @@ export class AppSteps {
     yield show(end);
   }
 
-  async *#fit(step) {
+  async *#fit(step, isInOwnLanguage) {
     const [, text] = FITS.exec(step);
     const fit = new AppFit(this.#live, this.#app);
     this.#resizes();
     try {
-      for await (const view of fit.views(text && Number(text))) yield { ...view, ...(await this.#show(view.title)), aside: true };
+      for await (const view of fit.views(text && Number(text), isInOwnLanguage)) yield { ...view, ...(await this.#show(view.title)), aside: true };
     } finally {
       await this.#ownSize(fit);
     }
     await this.#watch(this.#screen);
   }
 
+  get count() {
+    return this.#count;
+  }
+
+  get isDone() {
+    return this.#count >= this.#steps.length;
+  }
+
+  get at() {
+    return this.#screen.at;
+  }
+
+  get hasWindow() {
+    return this.#window !== undefined;
+  }
+
+  async *tryAlone(isInOwnLanguage) {
+    const stacks = await this.#stacks();
+    const isLost = async () => (await this.#stacks()) !== stacks;
+    for await (const one of this.#fit('fit', isInOwnLanguage)) {
+      this.hasLostPages = one.language !== undefined && (await isLost());
+      if (this.hasLostPages) return;
+      yield one;
+    }
+    this.hasLostPages = await isLost();
+  }
+
+  async *tryDesign(path) {
+    if ((await this.#do(MESSAGE)) === 'none') yield* this.#match(`match ${path}`, true);
+  }
+
+  async #stacks() {
+    const library = this.#app.libraries.find(({ uri }) => uri === NAVIGATOR)?.id;
+    return library ? this.#live.repeat(this.#app, STACKS, { library }) : '';
+  }
+
+  async #noteStep(step) {
+    const [stacks, since] = await Promise.all([this.#stacks(), this.#requests.now()]).catch(() => []);
+    if (since !== undefined) this.#taken.push({ step, stacks, since });
+  }
+
+  async #noteReading() {
+    const now = await this.#stacks();
+    const taken = this.#taken.map((one, index) => ({ ...one, after: this.#taken[index + 1] ?? { stacks: now, since: Infinity } }));
+    const opening = taken.findLast(({ stacks, after }) => after.stacks === now && hasOpenedOne(stacks, now));
+    const last = taken.at(-1);
+    const { step, since, after } = opening ?? (last && (last.stacks === now || /^reopen/i.test(last.step)) ? last : {});
+    if (!step || !LOADS_IT.test(step)) return;
+    const sent = (await this.#requests.since()).filter(({ startTime, method }) => startTime > since && startTime <= after.since && method !== 'HEAD');
+    const read = sent.filter(isJson);
+    if (read.length === 0 || sent.some(({ method }) => method !== 'GET')) return;
+    const whole = await Promise.all(read.slice(0, MOST_READ).map((one) => this.#requests.whole(one)));
+    const { uri } = whole.find(({ responseBody }) => HAS_A_LIST.test(bodyOf(responseBody))) ?? read[0];
+    this.#app.known.reading = { step, path: urlOf(uri).pathname, isOpened: opening !== undefined, stacks: now };
+  }
+
+  async whatItRead() {
+    const { stacks, ...reading } = this.#app.known.reading ?? {};
+    const isThis = stacks !== undefined && !this.#window && stacks === (await this.#stacks()) && !(await this.#isForProduction());
+    return isThis ? reading : undefined;
+  }
+
+  #has(name) {
+    return this.#app.libraries.some(({ uri }) => uri.startsWith(`package:${name}/`));
+  }
+
   async *#explore(step) {
     if (await this.#isForProduction()) this.#refuse('this is the app for production, so nobody goes round it alone.');
-    const itself = SENDS_ITSELF.filter((name) => this.#app.libraries.some(({ uri }) => uri.startsWith(`package:${name}/`)));
+    const itself = SENDS_ITSELF.filter((name) => this.#has(name));
     if (itself.length > 0) this.#refuse(`${itself.map((name) => `\`${name}\``).join(' and ')} would send what it does on the way to the real server, and nothing can hold that back.`);
     let asked = 0;
     const count = async () => (await this.#requests.since()).length;
@@ -977,6 +1091,12 @@ export class AppSteps {
     this.#follow();
     for (const calls of this.#held) await calls.startAgain();
     if (this.#faster) this.#faster = (await this.#live.run(this.#app, FASTER)).id;
+    await this.#settings.again();
+  }
+
+  async #keepPicture(step) {
+    await this.#look(true);
+    this.notes.push(`Saved ${await this.#settings.picture(step)}.`);
   }
 
   #resizes() {
@@ -990,18 +1110,18 @@ export class AppSteps {
     this.#screen = await this.#rest.calm();
   }
 
-  async *#match(step) {
+  async *#match(step, isAlone = false) {
     const match = new AppMatch(this.#live, this.#app, this.#root);
     const phone = await this.#faked(async () => match.phone(step));
     const fit = new AppFit(this.#live, this.#app);
-    if (phone.texts.length > 0 && (await this.#clear(clearing(phone.texts.map(({ text }) => text))))) this.notes.push(`A snackbar was showing before \`match ${phone.path}\`. The design has none there, so this closed it.`);
+    if (phone.texts.length > 0 && (await this.#clear(clearing(phone.texts.map(({ text }) => text)))) && !isAlone) this.notes.push(`A snackbar was showing before \`match ${phone.path}\`. The design has none there, so this closed it.`);
     this.#resizes();
     try {
       await fit.resize(phone);
       await this.#show('');
       await match.hideBanner();
       const { screen } = await this.#show('');
-      const { compared } = await match.report(phone);
+      const { compared } = await match.report(phone, isAlone);
       yield { title: `\`match ${phone.path}\``, screen, aside: true, compared };
     } finally {
       await match.stop();

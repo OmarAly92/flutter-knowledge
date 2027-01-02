@@ -119,7 +119,7 @@ export class AppFit {
     this.#app = app;
   }
 
-  async *views(text = PHONE.text) {
+  async *views(text = PHONE.text, isInOwnLanguage = false) {
     const phone = `${PHONE.width}x${PHONE.height} phone`;
     const largest = Math.max(text, LARGEST_TEXT);
     await this.resize({ ...PHONE, text });
@@ -130,13 +130,14 @@ export class AppFit {
       yield { title: `With text at ${largest}`, faultsOnly: true };
     }
     await this.stop();
+    if (isInOwnLanguage) return;
     const { id, names } = await this.#languages();
     if (names.length > 0) this.#undos.push(() => this.#speak(id, `state['stop']()`));
     for (const [index, name] of names.entries()) {
       await this.#speak(id, `state['speak'](${index})`);
-      yield { title: `In \`${name}\`` };
+      yield { title: `In \`${name}\``, language: name };
       await this.resize({ ...PHONE, text: largest });
-      yield { title: `In \`${name}\` on a ${phone} with text at ${largest}`, faultsOnly: true };
+      yield { title: `In \`${name}\` on a ${phone} with text at ${largest}`, faultsOnly: true, language: name };
       await this.#undoLast();
     }
     await this.stop();

@@ -1,5 +1,5 @@
 {
-  "description": "Load the Flutter/Dart conventions and the layout of the project at session start, tell subagents about them and the tools, tell the agent with each message what the running app shows and what went wrong in it since the last one, refuse or report hand edits to generated Dart files, name the tool that reads a package when its files are opened by hand, refuse a shell command that would wait for input for ever, name the tool that runs tests in seconds when they are run by hand, answer an analysis from the analyzer that is open, name the tool that uses the app when it is touched by hand in the simulator, name the skill for tests when the first one is written without it, write down when a script of the plugin crashes, and when a turn ends format and analyze the changed Dart files, report the conventions a change newly breaks and hot reload the running app, in projects with a pubspec.yaml",
+  "description": "Load the Flutter/Dart conventions and the layout of the project at session start, tell subagents about them and the tools, tell the agent with each message what the running app shows and what went wrong in it since the last one, refuse or report hand edits to generated Dart files, name the tool that reads a package when its files are opened by hand, refuse a shell command that would wait for input for ever, name the tool that runs tests in seconds when they are run by hand, have heavy commands take turns while the computer is crowded, answer an analysis from the analyzer that is open, name the tool that uses the app when it is touched by hand in the simulator, name the skill for tests when the first one is written without it, write down when a script of the plugin crashes, and when a turn ends format and analyze the changed Dart files, report the conventions a change newly breaks and hot reload the running app, in projects with a pubspec.yaml",
   "hooks": {
     "SessionStart": [
       {
@@ -145,6 +145,78 @@
               "${CLAUDE_PLUGIN_ROOT}/hooks/answer-analyze.mjs"
             ],
             "timeout": 120
+          },
+          {
+            "type": "command",
+            "if": "Bash(*pest*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/turn-of-commands.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(*phpunit*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/turn-of-commands.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(*artisan test*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/turn-of-commands.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(*composer test*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/turn-of-commands.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(*composer run test*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/turn-of-commands.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(*flutter build*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/turn-of-commands.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(*xcodebuild*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/turn-of-commands.mjs"
+            ],
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(*gradle*)",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/turn-of-commands.mjs"
+            ],
+            "timeout": 10
           }
         ]
       }

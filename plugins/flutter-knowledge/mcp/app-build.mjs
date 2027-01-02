@@ -1,15 +1,23 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { flutterCall, mainCheckout, packageConfig, packageName, packagesOf, readRecord, readText, writeRecord } from './project.mjs';
+import { flutterCall, isRunning, mainCheckout, packageConfig, packageName, packagesOf, readRecord, readText, writeRecord } from './project.mjs';
+import { compileAlone } from './test-compiler.mjs';
 
 const STORE = join(tmpdir(), 'flutter-knowledge-builds-2');
+const OLD_STORES = ['flutter-knowledge-builds', 'flutter-knowledge-builds-1'];
 const MOST_BUILDS = 5;
 const LEFT_OVER = 60 * 60000;
 const NAMED = 3;
+const CODE = 'kernel_blob.bin';
+const WAITING = 'waiting';
+const KERNEL = 0x90abcdef;
+const USED_BY = /^\.using (\d+) (.+)$/;
+const OPENS_FOR = 10 * 60000;
+const [AS_IT_IS, OF_A_PACKAGE, TRANSFORMS] = [/^[\w./@~-]+$/, /^(?:\.\.|packages)\//, /^\s+(?:-\s+)?transformers\s*:/m];
 const ARGUMENTS = 'the arguments';
 const PROCESSOR = 'the processor of the device';
 const BUILT = {
@@ -68,8 +76,16 @@ export function hashOf(file) {
   const { mtimeMs, ctimeMs, size } = statSync(file, { throwIfNoEntry: false }) ?? {};
   if (size === undefined) return undefined;
   const stamp = `${mtimeMs} ${ctimeMs} ${size}`;
-  if (hashes.get(file)?.stamp !== stamp) hashes.set(file, { stamp, hash: digest(readFileSync(file)) });
+  if (hashes.get(file)?.stamp !== stamp) hashes.set(file, { stamp, hash: contentOf(file) ?? stamp });
   return hashes.get(file).hash;
+}
+
+function contentOf(file) {
+  try {
+    return digest(readFileSync(file));
+  } catch {
+    return undefined;
+  }
 }
 
 function hashed(root, files) {
@@ -319,18 +335,90 @@ export async function storeBuild(root, { native, after, bundle, code, stamps, de
   const folders = assetFolders(root, bundled);
   const assets = Object.fromEntries(Object.entries(hashed(root, bundled)).map(([file, hash]) => [file, stamps[file] === stampOf(join(root, file)) ? hash : '']));
   const others = filesInFolders(root, folders).filter((file) => !(file in assets) && file in stamps);
-  const build = { platform, name: packageName(root), id: platform === 'android' ? idOf(root) : undefined, root: digest(resolve(root)), native, after, bundle, code: code === codeOf(root) ? code : '', assets, folders, others };
+  const build = { platform, name: packageName(root), id: platform === 'android' ? idOf(root) : undefined, root: digest(resolve(root)), place: resolve(root), native, after, bundle, code: code === codeOf(root) ? code : '', assets, folders, others };
   const [making, folder] = [join(STORE, `.${randomUUID()}`), join(STORE, digest(JSON.stringify([native, bundle])))];
   mkdirSync(making, { recursive: true, mode: 0o700 });
   if (existsSync(`${app}.sha1`)) await copied(`${app}.sha1`, join(making, `${kept}.sha1`));
-  if (await copied(app, join(making, kept))) {
+  if ((await copied(app, join(making, kept))) && !isInUse(folder)) {
     writeFileSync(join(making, 'build.json'), JSON.stringify(build), { mode: 0o600 });
     rmSync(folder, { recursive: true, force: true });
     renameSync(making, folder);
   }
   rmSync(making, { recursive: true, force: true });
   const unfinished = filesIn(STORE).filter((id) => id.startsWith('.') && Date.now() - timeOf(STORE, id) > LEFT_OVER);
-  for (const old of [...unfinished.map((id) => join(STORE, id)), ...storedBuilds().slice(MOST_BUILDS).map(({ folder: last }) => last)]) rmSync(old, { recursive: true, force: true });
+  for (const old of [...unfinished.map((id) => join(STORE, id)), ...storedBuilds().slice(MOST_BUILDS).map(({ folder: last }) => last), ...OLD_STORES.map((name) => join(tmpdir(), name))]) rmSync(old, { recursive: true, force: true });
+}
+
+const isInUse = (folder) => filesIn(folder).some((name) => {
+  const [, pid, device] = USED_BY.exec(name) ?? [];
+  return device && isRunning(Number(pid)) && Date.now() - timeOf(folder, name) < OPENS_FOR;
+});
+
+export function openFrom({ folder }, device) {
+  const mark = join(folder, `.using ${process.pid} ${device}`);
+  try {
+    writeFileSync(mark, '');
+  } catch {}
+  return () => rmSync(mark, { force: true });
+}
+
+export const codeIn = (app) => join(app, BUILT.ios.assets, CODE);
+
+export function putInto(app, root, code, assets) {
+  const inside = dirname(codeIn(app));
+  const isPlain = (file) => AS_IT_IS.test(file) && !OF_A_PACKAGE.test(file);
+  if (!existsSync(codeIn(app)) || !assets.every(isPlain) || (assets.length > 0 && TRANSFORMS.test(readText(root, 'pubspec.yaml')))) return false;
+  for (const [from, to] of [...assets.map((file) => [join(root, file), file]), [code, CODE]]) {
+    const place = join(inside, to);
+    mkdirSync(dirname(place), { recursive: true });
+    copyFileSync(from, `${place}.new`, constants.COPYFILE_FICLONE);
+    renameSync(`${place}.new`, place);
+  }
+  return true;
+}
+
+async function codeOfNothing(root) {
+  const ready = join(STORE, `nothing-${digest(engineOf(root))}.dill`);
+  if (existsSync(ready)) return ready;
+  const making = join(STORE, `.${randomUUID()}`);
+  mkdirSync(making, { recursive: true, mode: 0o700 });
+  const [source, output] = [join(making, 'nothing.dart'), join(making, 'nothing.dill')];
+  writeFileSync(source, 'void main() {}\n');
+  const isMade = await compileAlone(join(fileURLToPath(packageConfig(root).flutterRoot), 'bin/cache'), source, output);
+  if (isMade) renameSync(output, ready);
+  rmSync(making, { recursive: true, force: true });
+  return isMade ? ready : undefined;
+}
+
+export async function waitingApp(root, { platform, folder, app }) {
+  const waiting = join(folder, WAITING);
+  if (platform !== 'ios') return undefined;
+  if (existsSync(waiting)) return join(waiting, BUILT.ios.file);
+  const code = await codeOfNothing(root);
+  const making = join(STORE, `.${randomUUID()}`);
+  mkdirSync(making, { recursive: true, mode: 0o700 });
+  const copy = join(making, BUILT.ios.file);
+  const isMade = code && (await copied(app, copy)) && putInto(copy, root, code, []);
+  if (isMade && !existsSync(waiting)) renameSync(making, waiting);
+  rmSync(making, { recursive: true, force: true });
+  return isMade ? join(waiting, BUILT.ios.file) : undefined;
+}
+
+export async function renewBuild(root, { folder, app, platform, changed, isCurrent, used, ...build }, code, current) {
+  const isAnothers = build.root !== digest(resolve(root)) && existsSync(build.place ?? '');
+  const isNewAsset = changed.some((file) => !(file in build.assets));
+  if (platform !== 'ios' || isAnothers || isNewAsset) return;
+  const making = join(STORE, `.${randomUUID()}`);
+  mkdirSync(making, { recursive: true, mode: 0o700 });
+  const copy = join(making, BUILT.ios.file);
+  const hashesNow = hashed(root, changed.map((file) => join(root, file)));
+  if ((await copied(app, copy)) && putInto(copy, root, code, changed) && current === codeOf(root) && JSON.stringify(hashesNow) === JSON.stringify(hashed(root, changed.map((file) => join(root, file)))) && !isInUse(folder)) {
+    const others = build.others.filter((file) => !changed.includes(file));
+    writeFileSync(join(making, 'build.json'), JSON.stringify({ ...build, platform, root: digest(resolve(root)), place: resolve(root), code: current, assets: { ...build.assets, ...hashesNow }, others }), { mode: 0o600 });
+    rmSync(folder, { recursive: true, force: true });
+    renameSync(making, folder);
+  }
+  rmSync(making, { recursive: true, force: true });
 }
 
 export function findBuild(root, args, device) {
@@ -352,10 +440,16 @@ export function findBuild(root, args, device) {
   return { reasons: reasons.sort((one, other) => one.length - other.length)[0] ?? [] };
 }
 
-export function compiledSince(root, start) {
+function isOf(file, target) {
+  const kernel = readFileSync(file);
+  return kernel.length < 4 || kernel.readUInt32BE(0) !== KERNEL || kernel.includes(`/${basename(target)}`);
+}
+
+export function compiledSince(root, start, target) {
   const fresh = filesIn(join(root, 'build')).filter((name) => /cache\.dill(?:\.track\.dill)?$/.test(name) && timeOf(join(root, 'build', name)) >= start);
   const isOne = new Set(fresh.map((name) => name.replace(/\.track\.dill$/, ''))).size === 1;
-  return isOne ? fresh.map((name) => join(root, 'build', name)).sort((one, other) => timeOf(other) - timeOf(one))[0] : undefined;
+  const [newest] = isOne ? fresh.map((name) => join(root, 'build', name)).sort((one, other) => timeOf(other) - timeOf(one)) : [];
+  return newest && isOf(newest, target) ? newest : undefined;
 }
 
 export function useBuild({ folder }) {

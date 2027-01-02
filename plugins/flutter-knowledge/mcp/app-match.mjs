@@ -2,13 +2,15 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Differences, isSame } from './app-designs.mjs';
 import { ON_STAGE, quoted } from './app-screen.mjs';
 import { dart } from './live-app.mjs';
-import { WINDOWS } from './project.mjs';
+import { WINDOWS, pathInside } from './project.mjs';
 import { Refusal } from './refusal.mjs';
 
 const SCRIPTS = resolve(dirname(fileURLToPath(import.meta.url)), '../skills/visual-verification/scripts');
 const COMPARE = join(SCRIPTS, 'compare.py');
+const CAPTURE = resolve(SCRIPTS, '../../html-to-widget/scripts/capture_html.py');
 const BOXES = join(SCRIPTS, 'box_check.py');
 const OUT = 'build/visual_diff';
 const INSETS = { 375: [44, 34], 390: [47, 34], 393: [59, 34], 402: [62, 34], 428: [47, 34], 430: [59, 34], 440: [62, 34] };
@@ -20,11 +22,15 @@ const ALIKE = 0.5;
 const NAMED = 40;
 const ROUNDED = 'Part of that is Flutter making a line of text whole pixels high';
 const REMEDY = 'Let a space beside them take the difference.';
+const FOLLOWS = 'The other rows follow the one above them as in the design.';
+const OUTSIDE = `This picture lies outside of the project and goes with its folder. Once the user agrees with the design, \`python3 "${CAPTURE}" <its page> --size <width>x<height> --name <screen>\`, run in the project, keeps its page, picture and layout in design/reference/.`;
+const FEW = 3;
+const MOST_OFF = 0.6;
 const OF_THE_PHONE = /^(\p{Nd}{1,2}[:.]\p{Nd}{2}(\s?[AP]M)?|\p{Nd}{1,3}\s?[%٪]|[345]G\+?|LTE|Wi-?Fi)$/iu;
 const PART = '\u001f';
 const ITEM = '\u001e';
 
-export const MATCH = /^match\s+(\S.*?\.png)(?:\s+(\d+)\/(\d+))?$/i;
+export const MATCH = /^match\s+(\S.*?\.png)(?:\s+(\d+)\/(\d+))?(\s+as it is)?$/i;
 
 const BANNER = `() {
   final hidden = <void Function()>[];
@@ -160,7 +166,7 @@ const measure = (texts, isFront) => `() {
   return lines.join('\\u{1e}');
 }()`;
 
-const INSPECTOR = 'package:flutter/src/widgets/widget_inspector.dart';
+export const INSPECTOR = 'package:flutter/src/widgets/widget_inspector.dart';
 const drawn = (root) => `(bool isFront) {
   ${ON_STAGE}
   final dims = ${DIMS};
@@ -300,8 +306,8 @@ function lineOf({ lines }) {
   return at ? ` (${at})` : '';
 }
 
-function boxLines(boxes, places, pairs) {
-  const lines = boxes.flatMap((box) => {
+function boxesOff(boxes, places, pairs) {
+  return boxes.flatMap((box) => {
     const [right, below] = box.stands ?? box.moved;
     const moved = { ...box, x: box.x + right, y: box.y + below };
     const best = places.map((place) => ({ place, share: Math.max(alike(box, place), alike(moved, place)) })).reduce((one, two) => (two.share > one.share ? two : one), { share: 0 });
@@ -315,8 +321,11 @@ function boxLines(boxes, places, pairs) {
     ];
     const near = box.near.length > NAMED ? `${box.near.slice(0, NAMED - 1)}…` : box.near;
     const name = box.kind === 'icon' ? `Icon ${box.name}` : near ? `Box around ${quoted(near)}` : `${box.kind === 'picture' ? 'Photo' : 'Box'} ${box.w}x${box.h}`;
-    return off.length > 0 ? [{ off: off.join('; '), name: `${name} at ${Math.round(box.x)},${Math.round(box.y)}${at}` }] : [];
+    return off.length > 0 ? [{ off: off.join('; '), name: `${name} at ${Math.round(box.x)},${Math.round(box.y)}${at}`, near: box.near }] : [];
   });
+}
+
+function byWhatIsOff(lines) {
   const groups = new Map();
   for (const { off, name } of lines) groups.set(off, [...(groups.get(off) ?? []), name]);
   return [...groups].map(([off, names]) => `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}: ${off}`);
@@ -326,6 +335,31 @@ function grouped(differences, before = '') {
   const groups = new Map();
   for (const { text, off } of differences) groups.set(off, [...(groups.get(off) ?? []), quoted(text)]);
   return [...groups].map(([off, texts]) => `${before}${texts.slice(0, 6).join(' ')}${texts.length > 6 ? ` and ${texts.length - 6} more` : ''}: ${off}`);
+}
+
+class Known {
+  #known;
+  all = [];
+  hidden = 0;
+
+  constructor(known) {
+    this.#known = known;
+  }
+
+  isNew(kind, name, off) {
+    const one = [kind, name, off];
+    this.all.push(one);
+    const isNew = !this.#known.some((other) => isSame(one, other));
+    if (!isNew) this.hidden += 1;
+    return isNew;
+  }
+
+  of(kind, list, separator = ', ') {
+    return list.flatMap((one) => {
+      const off = one.off.split(separator).filter((part) => part && this.isNew(kind, one.text ?? one.name, part)).join(separator);
+      return off ? [{ ...one, off }] : [];
+    });
+  }
 }
 
 function answerOf(args, root) {
@@ -380,6 +414,14 @@ function shiftsOf(texts, measured) {
   });
 }
 
+export async function placesIn(live, app, root, isFront = false) {
+  const answer = await live.using(app, { parts: { from: INSPECTOR, source: drawn(`${pathToFileURL(root).href}/`) } }, `parts(${isFront})`);
+  return answer.split(ITEM).filter(Boolean).map((line) => {
+    const [x, y, w, h, fills, ...lines] = line.split(PART);
+    return { x: Number(x), y: Number(y), w: Number(w), h: Number(h), fills: fills === '1', lines };
+  });
+}
+
 export class AppMatch {
   #live;
   #app;
@@ -393,13 +435,13 @@ export class AppMatch {
   }
 
   phone(step) {
-    const [, path, top, bottom] = MATCH.exec(step) ?? [];
+    const [, path, top, bottom, isMeant] = MATCH.exec(step) ?? [];
     if (!path) throw new Refusal('write it as `match design/reference/trips.png`, with the picture of the design, and `47/34` after it when its top and bottom insets differ from the phone it was drawn for.');
     const file = resolve(this.#root, path);
     if (!existsSync(file)) throw new Refusal(`there is no picture at ${path}.`);
     const design = designOf(file);
     const insets = top ? [Number(top), Number(bottom)] : (INSETS[design.width] ?? [44, 34]);
-    return { ...design, path, file, name: basename(path, '.png'), text: 1, top: insets[0], bottom: insets[1], keyboard: 0 };
+    return { ...design, path, file, name: basename(path, '.png'), text: 1, top: insets[0], bottom: insets[1], keyboard: 0, isMeant: Boolean(isMeant) };
   }
 
   async hideBanner() {
@@ -413,7 +455,7 @@ export class AppMatch {
     await undo?.().catch(() => {});
   }
 
-  async report(phone) {
+  async report(phone, isAlone = false) {
     const { file, name, scale, facts, front } = phone;
     const folder = join(this.#root, OUT);
     mkdirSync(folder, { recursive: true });
@@ -427,33 +469,48 @@ export class AppMatch {
     const places = facts ? await this.#places(isFront).catch(() => []) : [];
     const filled = isFront ? filledIn(phone, places) : [];
     const compared = Promise.all([
-      answerOf([COMPARE, '--actual', actual, '--expected', file, '--output', output, '--json', ...(isFront ? onlyIn(phone, filled) : [])], this.#root),
+      isAlone ? {} : answerOf([COMPARE, '--actual', actual, '--expected', file, '--output', output, '--json', ...(isFront ? onlyIn(phone, filled) : [])], this.#root),
       facts ? answerOf([BOXES, '--design', facts, '--expected', file, '--actual', actual, '--shifts', JSON.stringify(shiftsOf(texts, measured)), ...(isFront ? ['--front'] : [])], this.#root) : [],
     ]);
-    return { compared: compared.then(([found, boxes]) => this.#described({ ...phone, texts }, { found, boxes: Array.isArray(boxes) ? boxes : [], unread: boxes.error, places, filled, measured, barrier, actual, output })) };
+    return { compared: compared.then(([found, boxes]) => this.#described({ ...phone, texts, isAlone }, { found, boxes: Array.isArray(boxes) ? boxes : [], unread: boxes.error, places, filled, measured, barrier, actual, output })) };
   }
 
-  #described({ texts, width, height, scale, top, bottom, facts, hasPhotos, front, sheet, barrier: dims }, { found, boxes, unread, places, filled, measured, barrier, actual, output }) {
+  #described({ file, texts, width, height, scale, top, bottom, facts, hasPhotos, front, sheet, barrier: dims, isMeant, isAlone }, { found, boxes, unread, places, filled, measured, barrier, actual, output }) {
     const [shade, ...area] = barrier?.split(PART) ?? [];
-    const missing = texts.filter(({ text, bottom: end }, index) => !measured[index] && !(end <= top && OF_THE_PHONE.test(text))).map(({ text }) => quoted(text));
+    const own = pathInside(this.#root, file);
+    const noted = own ? new Differences(this.#root, own) : undefined;
+    const isFirst = isAlone && noted?.known === undefined;
+    const known = new Known((isAlone ? noted?.known : !isMeant && noted?.meant) || []);
+    const gone = texts.filter(({ text, bottom: end }, index) => !measured[index] && !(end <= top && OF_THE_PHONE.test(text))).map(({ text }) => text);
+    const missing = isAlone ? [] : gone.filter((text) => known.isNew('text', text, 'not on the screen')).map(quoted);
     const pairs = texts.flatMap((design, index) => (measured[index] ? [paired(design, measured[index])] : []));
     const { spaces, heights, rounded } = spacesOf(rowsOf(pairs));
-    const differences = pairs.map(offsetOf).sort((one, two) => two.wrong - one.wrong);
-    const wrong = differences.filter((difference) => difference.wrong).length + missing.length;
-    const down = [...grouped(heights), ...grouped(spaces, 'Space above ')];
+    const offsets = pairs.map(offsetOf);
+    const isOtherSkin = isAlone && pairs.length >= FEW && offsets.filter(({ off }) => /(?:^|, )color /.test(off)).length / pairs.length > MOST_OFF;
+    const differences = known.of('text', offsets).sort((one, two) => two.wrong - one.wrong);
+    const moved = known.of('space', spaces);
+    const down = [...grouped(known.of('height', heights)), ...grouped(moved, 'Space above ')];
+    const wrong = (known.hidden > 0 ? differences.filter((one) => one.wrong).length + moved.length : offsets.filter((one) => one.wrong).length) + missing.length;
     const drawings = [
-      ...boxLines(boxes, places, pairs),
-      ...sheetOff(sheet, filled, boxes),
-      ...(shade && !isSameColor(shade, dims) ? [`The page behind is dimmed with ${shade} instead of ${dims}`] : []),
-      ...(shade && (area[0] < width - 1 || area[1] < height - 1) ? [`Only ${area.map(Number).map(round).join('x')} of the page behind is dimmed, not all ${width}x${height}`] : []),
+      ...byWhatIsOff(known.of('box', boxesOff(boxes, places, pairs).filter(({ near }) => !isAlone || !gone.includes(near)), '; ')),
+      ...[
+        ...sheetOff(sheet, filled, boxes),
+        ...(shade && !isSameColor(shade, dims) ? [`The page behind is dimmed with ${shade} instead of ${dims}`] : []),
+        ...(shade && (area[0] < width - 1 || area[1] < height - 1) ? [`Only ${area.map(Number).map(round).join('x')} of the page behind is dimmed, not all ${width}x${height}`] : []),
+      ].filter((line) => known.isNew('page', '', line)),
     ];
     const lines = [
       ...down,
       ...(rounded.length > 0 ? [`${ROUNDED}: ${rounded.join(', ')}. ${REMEDY}`] : []),
-      ...(down.length > 0 ? ['The other rows follow the one above them as in the design.'] : []),
+      ...(down.length > 0 ? [FOLLOWS] : []),
       ...grouped(differences.filter(({ off }) => off)),
       ...drawings,
     ];
+    if (isOtherSkin || found.error) known.all = undefined;
+    else if (isAlone) noted?.note(known.all, gone);
+    else noted?.keep(known.all, isMeant, gone);
+    const stays = isAlone && !isFirst && known.all ? known.hidden - known.all.filter((one) => noted?.meant.some((other) => isSame(one, other))).length : 0;
+    if (isAlone) return { isOtherSkin, isFirst, stays, count: known.all?.length ?? 0, lines: isOtherSkin || found.error ? [] : lines.filter((line) => !line.startsWith(ROUNDED) && line !== FOLLOWS) };
     const place = (path) => relative(this.#root, path);
     const percent = (share) => `${(share * 100).toFixed(2)} %`;
     const verdict = found.error
@@ -468,17 +525,17 @@ export class AppMatch {
         ...(missing.length > 0 ? [`Not on the screen: ${missing.join(' ')}`] : []),
         ...(texts.length > 0 && lines.length + missing.length === 0 ? [`Every text is in its place, with its size, weight and color${facts && !unread ? `, and no box or icon is off${hasPhotos ? '. A photo is looked for, not compared' : ''}` : ''}.`] : []),
         ...(unread ? [`Its boxes and icons could not be checked: ${unread}`] : []),
+        ...(isMeant && noted && known.all ? [`All of this is kept as meant, in .flutter-knowledge/design/matches/: \`match\` names it no more, until the picture of the design changes.`] : []),
+        ...(isMeant && !noted ? ['Nothing of this was kept as meant, since the picture lies outside of the project.'] : []),
+        ...(!isMeant && known.hidden > 0 ? [`${known.hidden} more ${known.hidden === 1 ? 'difference is' : 'differences are'} meant, as decided before.`] : []),
+        ...(noted ? [] : [OUTSIDE]),
       ],
       picture: { type: 'image', data: found.error ? undefined : readFileSync(output).toString('base64'), mimeType: 'image/png' },
     };
   }
 
-  async #places(isFront) {
-    const answer = await this.#live.using(this.#app, { parts: { from: INSPECTOR, source: drawn(`${pathToFileURL(this.#root).href}/`) } }, `parts(${isFront})`);
-    return answer.split(ITEM).filter(Boolean).map((line) => {
-      const [x, y, w, h, fills, ...lines] = line.split(PART);
-      return { x: Number(x), y: Number(y), w: Number(w), h: Number(h), fills: fills === '1', lines };
-    });
+  #places(isFront) {
+    return placesIn(this.#live, this.#app, this.#root, isFront);
   }
 
   async #measured(texts, isFront = false) {

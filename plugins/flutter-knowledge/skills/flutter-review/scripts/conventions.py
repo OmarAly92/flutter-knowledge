@@ -4,6 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from checks import finding
+from build_effects import build_effects
 from dart_source import expression_end, read_source, scan_dart
 from token_audit import arguments, closing
 
@@ -64,7 +65,12 @@ def feature_placement(parts, relative, code):
 NEW_CODE_RULES = frozenset({
     'widget_method', 'builder_filter', 'text_input_action', 'screenutil_import', 'static_constructor', 'untyped_locator',
     'fetch_failure_snackbar', 'joined_text', 'stale_const', 'typed_digits', 'material_ui_texts', 'raw_navigator', 'widget_per_file',
+    'build_effect',
 })
+BUILDS = {'StatelessWidget', 'StatefulWidget', 'ConsumerWidget', 'ConsumerStatefulWidget', 'HookWidget'}
+STATE_OWNERS = {'Cubit', 'Bloc', 'Notifier', 'AutoDisposeNotifier', 'ChangeNotifier'}
+OWNERS_THROUGH_OTHERS = STATE_OWNERS - {'ChangeNotifier'}
+PARTS_OF_A_MENU = {'DropdownMenuItem', 'PopupMenuEntry', 'PopupMenuItem', 'PopupMenuDivider', 'CheckedPopupMenuItem'}
 SDK_DELEGATES = re.compile(r'\blocalizationsDelegates\s*:\s*(?:context\s*\.\s*localizationDelegates\b|\w+\s*\.\s*localizationsDelegates\b|\[)')
 STATE_BUILDER = re.compile(r'\bBloc(?:Builder|Consumer|Selector)\s*<[^;{}]*?>\s*\(')
 UNSEEN_STRING = re.compile(r'''(?:[=!]=\s*|\w\[)(['"])(?:(?!\1).)*\1|(['"])(?:(?!\2).)*\2(?=\s*(?:\.\s*tr\b|[=!]=))''')
@@ -208,24 +214,50 @@ def navigation_methods(project):
     return frozenset()
 
 
-def hard_rule_findings(relative, code, strings):
+def widget_members(code, is_shown, facts):
+    found = {}
+    for match in WIDGET_FUNCTION.finditer(code):
+        if match[3] and (not is_shown or match[3] == 'build' or re.search(r'@override\s*$', code[:match.start()])):
+            continue
+        found[code.count('\n', 0, match.start()) + 1] = (match[1] or match[2] or match[3], None)
+    for member in facts['members'] if facts else []:
+        name = member['name']
+        if 'Widget' not in member['above'] or member['above'][0] in PARTS_OF_A_MENU or member['isOverride'] or name == 'build' or not (name.startswith('_') or is_shown):
+            continue
+        if name not in [known for known, _ in found.values()]:
+            found[member['line']] = name, f"{member.get('returns', '')} {'get ' if member['kind'] == 'GETTER' else ''}{name}"
+    return sorted((line, name, declared) for line, (name, declared) in found.items())
+
+
+def widget_classes(code, facts):
+    found = {match[1]: (code.count('\n', 0, match.start()) + 1, None) for match in WIDGET_CLASS.finditer(code)}
+    for one in facts['classes'] if facts else []:
+        if BUILDS & set(one['above']) and re.search(rf"\bclass\s+{re.escape(one['name'])}\b", code):
+            found.setdefault(one['name'], (one['line'], f"class {one['name']}"))
+    return sorted((line, name, declared) for name, (line, declared) in found.items())
+
+
+def hard_rule_findings(relative, code, strings, facts=None):
     hits = []
 
     def add(rule, message, start):
         hits.append(finding(rule, 'review', message, relative, code.count('\n', 0, start) + 1))
 
+    def add_at(rule, message, line, declared):
+        hits.append({**finding(rule, 'review', message, relative, line), **({'declared': declared} if declared else {})})
+
     is_shown = relative.startswith(('lib/feature/', 'lib/core/widgets/'))
-    for match in WIDGET_FUNCTION.finditer(code):
-        if match[3] and (not is_shown or match[3] == 'build' or re.search(r'@override\s*$', code[:match.start()])):
-            continue
-        add('widget_method', f'Extract {match[1] or match[2] or match[3]} into a StatelessWidget class in its own file instead of a method or getter that returns a widget.', match.start())
+    for line, name, declared in widget_members(code, is_shown, facts):
+        add_at('widget_method', f'Extract {name} into a StatelessWidget class in its own file instead of a method or getter that returns a widget.', line, declared)
     if is_shown and not relative.endswith('/space_widgets.dart'):
-        classes = list(WIDGET_CLASS.finditer(code))
+        classes = widget_classes(code, facts)
         own = Path(relative).stem.replace('_', '')
-        first = next((match for match in classes if match[1].lower() == own), classes[0] if classes else None)
-        for match in classes:
-            if match is not first:
-                add('widget_per_file', f'Give {match[1]} a file of its own: one widget class per file.', match.start())
+        first = next((one for one in classes if one[1].lower() == own), classes[0] if classes else None)
+        for line, name, declared in classes:
+            if (line, name, declared) != first:
+                add_at('widget_per_file', f'Give {name} a file of its own: one widget class per file.', line, declared)
+    for start, name, what in build_effects(code):
+        add('build_effect', f'{name} {what} while the widget is being built, and a build comes at any time and many times. Do it where its cause is: in the tap, a listener, or where the owner is made.', start)
     for start, name in static_only_constructors(code):
         add('static_constructor', f'{name} has only static members: declare it as sealed class {name} without a private constructor.', start)
     for match in re.finditer(r'(?<![\w.])sl\s*\(\s*\)', code):
@@ -250,10 +282,11 @@ def hard_rule_findings(relative, code, strings):
     return hits
 
 
-def source_findings(project, scope):
+def source_findings(project, scope, facts=None):
+    facts = facts or {}
     role_layout = (project / 'lib/feature/global').is_dir()
     sources = {relative: read_source(project / relative) for relative in scope if relative.startswith('lib/')}
-    return [hit for relative, text in sources.items() for hit in text_findings(relative, text, role_layout) + linked_findings(project, relative, text)]
+    return [hit for relative, text in sources.items() for hit in text_findings(relative, text, role_layout, facts.get(relative)) + linked_findings(project, relative, text)]
 
 
 def linked_findings(project, relative, text):
@@ -277,11 +310,11 @@ def linked_findings(project, relative, text):
     return hits
 
 
-def text_findings(relative, text, role_layout=False):
+def text_findings(relative, text, role_layout=False, facts=None):
     hits = []
     code, strings = scan_dart(text)
     hits.extend(placement_findings(relative, code, role_layout))
-    hits.extend(hard_rule_findings(relative, code, strings))
+    hits.extend(hard_rule_findings(relative, code, strings, facts))
     if relative.endswith('_state.dart'):
         for getter in re.finditer(r'\bget\s+(?:props|hashCode)\s*(?:=>[^;]+;|\{[^}]*\})', code):
             for match in re.finditer(r'\bidentityHashCode\s*\(\s*this\s*\)', getter.group()):
@@ -314,8 +347,11 @@ def text_findings(relative, text, role_layout=False):
             hits.append(finding('failure_code_branch', 'blocking',
                                 'Branch on a named Failure getter from core/data/error_handling/failure_extensions.dart instead of comparing apiStatus or statusCode.',
                                 relative, code.count('\n', 0, match.start()) + 1))
-    for match in re.finditer(r'\bclass\s+(\w+)\s+extends\s+(Cubit|Bloc|Notifier|AutoDisposeNotifier|ChangeNotifier)\b', code):
-        name, base = match.groups()
+    owners = {one['name']: next(name for name in one['above'] if name in OWNERS_THROUGH_OTHERS) for one in (facts['classes'] if facts else []) if OWNERS_THROUGH_OTHERS & set(one['above'])}
+    for match in re.finditer(r'\bclass\s+(\w+)(?:<[^{]*?>)?\s+extends\s+(\w+)\b', code):
+        name, base = match[1], match[2] if match[2] in STATE_OWNERS else owners.get(match[1])
+        if not base or name.startswith('Base') or re.search(r'\babstract\s+(?:\w+\s+)*$', code[:match.start()]):
+            continue
         expected_file = re.sub(r'(?<!^)(?=[A-Z])', '_', name).lower() + '.dart'
         if not name.endswith('Cubit') or Path(relative).name != expected_file or base == 'Bloc':
             hits.append(finding('state_naming', 'review', 'Keep XCubit and x_cubit.dart naming for state owners; configured Bloc mechanics use Cubit, never event-based Bloc.', relative, code.count('\n', 0, match.start()) + 1))

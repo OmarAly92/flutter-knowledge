@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { AppErrors } from './app-errors.mjs';
 import { AppFakes } from './app-fakes.mjs';
 import { AppFilm, RECORD } from './app-film.mjs';
-import { closed } from './app-launch.mjs';
+import { closed, stored } from './app-launch.mjs';
 import { AppRebuilds } from './app-rebuilds.mjs';
 import { AppRequests, address } from './app-requests.mjs';
 import { AppRest } from './app-rest.mjs';
@@ -22,8 +22,9 @@ import { OpenProject } from './open-project.mjs';
 import { packageList, packageSource } from './packages.mjs';
 import { PhoneScreen } from './phone-screen.mjs';
 import { lighter } from './pictures.mjs';
-import { eachLine, hasWorktrees, pathInside, projectRoot, readRecord, recordServer, writeRecord } from './project.mjs';
+import { eachLine, hasWorktrees, offers, pathInside, projectRoot, readRecord, recordServer, writeRecord } from './project.mjs';
 import { Refusal } from './refusal.mjs';
+import { ScreenTries } from './screen-tries.mjs';
 import { reasonOf } from './shell.mjs';
 import { PERSON } from './step-text.mjs';
 import { isNear } from './vm-line.mjs';
@@ -31,10 +32,12 @@ import { isNear } from './vm-line.mjs';
 const PLUGIN = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const START = resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd());
 const SESSION = process.env.CLAUDE_CODE_SESSION_ID;
+const TEST_WAITS = [120000, 240000];
 const ROOM_AFTER = 3 * 60000;
 const SHARED = 10 * 60000;
 const AGENTS_WITHIN = 60 * 60000;
 const MAX_SCREEN = 8000;
+const STORES_WITHIN = 3000;
 const NO_APP = 'No debug build of this project is running, so there is nothing to look at or reload. `drive_app` starts one.';
 const CONSOLE_ONLY = ' An uncaught error in async code shows only in the console of `flutter run`.';
 const OPENING = /^(?:run|fresh)(?:\s+|$)/i;
@@ -54,7 +57,7 @@ const TOOLS = [
     description:
       'Load your code changes into the running app, as `drive_app` does by itself, restarting it where needed. ' +
       'Returns new runtime errors, compile errors and what analysis and the conventions find in the changed files, with the line.',
-    properties: { restart: flag('Restart it from main(), for a change to static or global state.') },
+    properties: { restart: flag('Restart it, for a change to static or global state.') },
     loads: true,
     ofApp: true,
     call: ({ restart = false }, project) => reload(project, restart),
@@ -63,7 +66,7 @@ const TOOLS = [
     name: 'drive_app',
     description:
       'Use the app yourself: tap, type and scroll by the text on the screen. Starts it on a simulator when none runs, loads your code changes first and waits after each step, so one call walks a whole flow. ' +
-      '`look` returns the screen, `fit` it small, with large text and in other languages, `states` loading, empty, failed and offline, `match` against its design. `explore` goes round alone. ' +
+      '`look` returns the screen, `states` it loading, empty, failed and offline, `fit` small, with large text and in other languages, `match` against its design: the last two come by themselves after a change. `explore` goes round alone. ' +
       'Returns texts, fields, button states, what is cut off, hidden or out of date, new errors and requests. ' +
       'Take only steps the task needs, with invented data or a test account. Real passwords, paying, writing to real people and deleting what you did not create are for the user.',
     destructive: true,
@@ -72,20 +75,20 @@ const TOOLS = [
         type: 'array',
         items: { type: 'string' },
         description:
-          'Such as ["reopen", "tap Join", "look", "enter Name: Mona", "enter Phone: 0100", "tap Save", "look", "fit"], or none to read the screen. `reopen` is the first screen; `fresh`, as first step, also removes its data. ' +
+          'Such as ["reopen", "tap Join", "look", "enter Name: Mona", "enter Phone: 0100", "tap Save", "look"], or none to read the screen. `reopen` is the first screen; `fresh`, as first step, also removes its data. ' +
           '`enter` needs no tap: fill a whole form, then submit it once. Also `scroll down`, `swipe left <text>`, `hold <text>`, `drag <text> to <text>`, `submit`, `back`, `tap Save #2`, `tap 120,300` in the picture. ' +
           'For the phone: `photo`, `file <path>`, `face ok`, `location 30.04, 31.23`, `open <route|link>`, `push <json>`. ' +
-          '`states /trips: tap Trips` answers that request with made-up replies that only show the UI: name the step that sends it, several with `then`, or `reopen` for the first screen. ' +
+          '`states /trips: tap Trips` makes its replies up: name the step that sends that request, several with `then`, or `reopen` for the first screen. ' +
           '`fake /trips: 422 {"message":"Full"}` gives it your own reply until the call ends. ' +
-          '`run` alone starts the app while you go on; add a run configuration, `--flavor`, `-t` or `-d` if needed. ' +
-          '`match design/reference/trips.png` names each text, box and icon that is off. ' +
+          '`run` alone starts the app while you go on; add a run configuration, `--flavor` or `-d`. ' +
+          '`match design/reference/trips.png` names what is off. ' +
           '`as seller: tap Pack`, `as buyer: look`: two phones at once. ' +
-          '`record login` films the steps after it for a user who asks; `record login before`, later `record login after`: side by side.',
+          'For a user who asks: `record login` films the steps after it, `save login.png` is a picture. `dark` and `language ar` end with the call.',
       },
       picture: flag('Also a picture of each screen.'),
-      rebuilds: flag('Also count the widgets rebuilt, with file and line.'),
-      device: text('Part of the name of the phone.'),
-      project: text('Folder of the code to run, if not the session\'s own: a worktree or another app. The tools stay with it.'),
+      rebuilds: flag('Also count rebuilt widgets, with file and line.'),
+      device: text('Part of the phone\'s name.'),
+      project: text('Folder of the code to run, if not the session\'s own, such as a worktree. The tools stay with it.'),
     },
     loads: true,
     ofApp: true,
@@ -94,14 +97,16 @@ const TOOLS = [
   {
     name: 'run_tests',
     description:
-      'Run tests, by default those that your changes since the last commit can touch, in a fraction of the time of `flutter test`. ' +
-      'Returns what failed, with its line, in words what changed in a golden picture, with its widget, and analyzes your changed files.',
+      'Run tests, by default those that your changes since the last commit can touch, far faster than `flutter test`. ' +
+      'Returns what failed, with its line, what changed in a golden picture, with its widget, and analyzes your changed files.',
     destructive: false,
     properties: {
       tests: { type: 'array', items: { type: 'string' }, description: 'Files or folders under test/, or a file of lib/ for what reaches it.' },
       name: text('Only tests with this in their name.'),
       all: flag('Every test, once before you are done.'),
       pictures: { ...text('`take` writes the golden pictures anew: for new ones, or a change that is meant.'), enum: ['check', 'take'] },
+      now: flag('Out of turn, when the user says so.'),
+      stop: flag('End the run.'),
       project: text('As in `drive_app`.'),
     },
     loads: true,
@@ -110,10 +115,10 @@ const TOOLS = [
   {
     name: 'get_runtime_errors',
     description:
-      'Exceptions, overflows and layout errors in the running app since the last reload, each with its file and line, and the errors the app logged itself, such as a failed request. ' +
+      'Exceptions, overflows and layout errors in the running app since the last reload, with file and line, and the errors the app logged itself, such as a failed request. ' +
       'Start here when something on screen is wrong.',
     readOnly: true,
-    properties: { details: flag('Add the full message, constraints, hints and project stack frames.') },
+    properties: { details: flag('Add the whole message, constraints, hints and project stack.') },
     ofApp: true,
     call: runtimeErrors,
   },
@@ -141,7 +146,7 @@ const TOOLS = [
   {
     name: 'package_source',
     description:
-      'Everything about a package, or Flutter itself, at the version this project uses, or the newest of one it does not have yet, so its files never need opening by hand. ' +
+      'Everything about a package, or Flutter itself, at the version this project uses, or the newest of one it does not have yet, instead of opening its files by hand. ' +
       'With `find`, the code, file or lines you name. Without it, what the package does, needs and declares, its cached versions and newest changes.',
     readOnly: true,
     properties: {
@@ -153,7 +158,7 @@ const TOOLS = [
   },
   {
     name: 'pub_dev_search',
-    description: 'Search pub.dev for packages: newest version, its date and needs, likes, downloads, points and what each one does.',
+    description: 'Search pub.dev: newest version, its date and needs, likes, downloads, points and what each package does.',
     readOnly: true,
     properties: { query: { type: 'string' } },
     required: ['query'],
@@ -168,14 +173,14 @@ const TOOLS = [
     aside: true,
     properties: {
       kind: {
-        ...text('`bug`: broken, wrong or a false alarm. `improvement`: could be better. `idea`: a missing case, tool or rule. `correction`: the user wanted it another way than a skill says.'),
+        ...text('`bug`: broken, wrong or a false alarm. `improvement`: could be better. `idea`: what is missing. `correction`: the user wanted it another way than a skill says.'),
         enum: KINDS,
       },
       part: text('The tool, skill, script or rule.'),
-      weight: { ...text('`high` stopped you or gave a wrong result, `medium` cost you steps, `low` is small.'), enum: WEIGHTS },
+      weight: { ...text('`high` stopped you or was wrong, `medium` cost steps, `low` is small.'), enum: WEIGHTS },
       title: text('One line that says it all.'),
-      happened: text('What it does now, with the words, file or call that show it, and what it cost you.'),
-      better: text('What would have been right or better, and why.'),
+      happened: text('What it does now, with the words or call that show it, and its cost to you.'),
+      better: text('What would be right or better, and why.'),
     },
     required: ['kind', 'part', 'weight', 'title', 'happened', 'better'],
     call: (ticket, { journal }) => journal.ticket(ticket),
@@ -280,19 +285,26 @@ async function load(project, restart) {
   const since = new Map();
   let refused = false;
   const apps = await runningApps(project, { all: true });
+  await Promise.all(apps.map(({ app, live }) => live.meet(app)));
   source.start(apps.flatMap(({ app, live }) => live.changed(app)));
   for (const { app, phone, live, launch, on } of apps) {
     since.set(app.uri, await new AppRequests(live, app).now());
-    const { broken, restarted, fellBack, errors } = await live.reload(app, { restart, settles: ({ uri }) => settles(live, uri, since.get(uri)) });
-    refused ||= broken !== undefined;
+    const { broken, restarted, fellBack, old = [], isUnproven, errors } = await live.reload(app, { restart, settles: ({ uri }) => settles(live, uri, since.get(uri)) });
+    refused ||= broken !== undefined || old.length > 0;
     if (broken?.length > 0) {
       answers.push(list(`The app${on} still runs the old code, because the project does not compile:`, broken.slice(0, 20)));
+    } else if (old.length > 0) {
+      const files = old.map((file) => `\`${file}\``).join(', ');
+      answers.push((await launch.endIt(app))
+        ? `The app${on} still ran the old code of ${files}, also after a restart, so it is closed now. Send the same call again: \`drive_app\` starts it anew.`
+        : `The app${on} still runs the old code of ${files}, also after a restart, so nothing that it shows now proves anything. It was not started here: ask the user to end it, or start another one with \`run\`.`);
     } else if (broken) {
       answers.push(`The app${on} refused a hot reload and a hot restart. The console of \`flutter run\` has the reason.`);
     } else {
       const done = fellBack ? 'A hot reload could not apply this change, so this restarted' : `Hot ${restarted ? 'restarted' : 'reloaded'}`;
       markTold(root, errors);
-      const outdated = launch.isOutdated(app) ? ' Its native code is new, which only a build brings in: `drive_app` does that.' : '';
+      const unproven = isUnproven ? ' Its running code could not be read, so nothing proves that it is the new one.' : '';
+      const outdated = `${launch.isOutdated(app) ? ' Its native code is new, which only a build brings in: `drive_app` does that.' : ''}${unproven}`;
       answers.push(errors.length > 0 ? list(`${done} the app${on}.${outdated} It now reports:`, errorLines(errors)) : `${done} the app${on}. No runtime errors.${outdated}`);
       if (phone.known?.last) phone.known = { last: await lookOf(live, app.uri), at: Date.now() };
     }
@@ -302,7 +314,8 @@ async function load(project, restart) {
 
 async function restartHere(live, app, requests, counter) {
   const since = await requests.now();
-  const { broken } = await live.reload(app, { restart: true, settles: ({ uri }) => settles(live, uri, since) });
+  const { broken, old = [] } = await live.reload(app, { restart: true, settles: ({ uri }) => settles(live, uri, since) });
+  if (old.length > 0) throw new Refusal(`the app still runs the old code of ${old.map((file) => `\`${file}\``).join(', ')}, also after a restart, so nothing that it shows proves anything.`);
   if (!broken) await appsAgain(live);
   if (broken || !live.renew(app)) throw new Refusal(`the app has to be restarted to open it again, and it refused that${broken?.length > 0 ? ` because the project does not compile: ${broken.slice(0, 3).join('; ')}` : ''}.`);
   await requests.follow(since);
@@ -494,18 +507,20 @@ async function walk({ steps = [], picture, rebuilds, device: named, film }, proj
   const films = all.findIndex((step) => RECORD.test(step));
   const from = films < 0 ? Infinity : films - openings.length;
   const isEarly = openings.some((step) => /^run/i.test(step));
-  const asked = openings.map((step) => step.replace(OPENING, '')).filter(Boolean).join(' ');
+  const asked = openings.map((step) => step.replace(OPENING, '').replace(/(?:^|\s+)now$/i, '')).filter(Boolean).join(' ');
   const opened = await launch.open(find, {
     step: isEarly || asked ? asked : undefined,
     walks: given.length > 0 || !isEarly,
     fresh: openings.some((step) => /^fresh/i.test(step)),
     device: named,
+    isUrgent: openings.some((step) => /\snow$/i.test(step)),
     elsewhere: (device) => live.elsewhere(device),
     makeRoom: () => othersMakeRoom(project),
   });
   if (opened.answer) return only(opened.answer, { stopped: given.length > 0 });
   const device = named ?? opened.device;
   let apps = await (opened.started ? again() : find());
+  await Promise.all(apps.map((app) => live.meet(app)));
   const loaded = apps.some((app) => live.changed(app).length > 0) && (await load(project, false));
   if (loaded?.refused) return only([opened.started, loaded.answer]);
   if (loaded) apps = await again();
@@ -528,8 +543,11 @@ async function walk({ steps = [], picture, rebuilds, device: named, film }, proj
   if (counter) await counter.start();
   const fakes = new AppFakes(live, app, root);
   const driver = new AppSteps(live, app, requests, fakes, root, () => restartHere(live, app, requests, counter), isCancelled);
+  driver.triesAlone = !film && !rebuilds && process.env.FLUTTER_KNOWLEDGE_TRY_SCREENS !== '0';
   const parts = [];
+  const told = {};
   let start = await driver.start(given.length > 0 && !rebuilds && !film);
+  live.endTry(app, start.at);
   const news = newsFor(project);
   if (news) {
     const isNewCode = live.loadedAt(app) > news.at;
@@ -543,6 +561,32 @@ async function walk({ steps = [], picture, rebuilds, device: named, film }, proj
     start = { ...now, at: start.at };
   }
   const reported = new AppErrors(live, app, start.at);
+  const tries = new ScreenTries(driver, { live, app, root, person: project.person }, given);
+  const logged = [];
+  const gaps = [];
+  let logsFrom = opened.started ? undefined : start.at;
+  const readLog = async () => logged.push(...(await live.loggedErrors(app, logsFrom)));
+  const tried = async (isLast) => {
+    if (!driver.triesAlone) return;
+    const began = driver.at;
+    let due;
+    try {
+      due = await tries.due(parts.at(-1), isLast);
+      if (!due) return;
+      const from = isLast ? undefined : await requests.now();
+      if (!isLast) await readLog();
+      await tries.look(parts.at(-1), due);
+      if (isLast) return;
+      gaps.push([from, await requests.now()]);
+      logsFrom = driver.at;
+      await reported.skip(driver.at);
+    } catch (error) {
+      if (error.gone) throw Object.assign(error, { during: 'the try of this screen on a small phone' });
+      logFailure(root, 'drive_app', error, { harness });
+    } finally {
+      if (driver.at > began) live.noteTry(app, began, driver.at, isLast);
+    }
+  };
   let drawn;
   let faked;
   try {
@@ -554,8 +598,13 @@ async function walk({ steps = [], picture, rebuilds, device: named, film }, proj
       const like = part.state && parts.find((other) => other.request === part.request && looksSame({ before: other.screen, screen: part.screen }));
       parts.push({ ...part, faults, like, before: parts.findLast(({ aside }) => !aside)?.screen ?? start, picture: shown?.data !== drawn && shown });
       drawn = shown?.data ?? drawn;
+      if (!driver.isDone) await tried(false);
     }
-    faked = await fakes.report(await requests.since());
+    const sent = (await requests.since()).filter(({ startTime }) => !gaps.some(([from, to]) => startTime > from && startTime <= to));
+    faked = await fakes.report(sent);
+    await readLog();
+    Object.assign(told, { found: await reported.found(), requests: requests.lines(sent) });
+    await tried(true);
   } finally {
     await fakes.stop();
     await driver.stop();
@@ -564,12 +613,12 @@ async function walk({ steps = [], picture, rebuilds, device: named, film }, proj
     const { picture: diff, ...result } = await part.compared;
     Object.assign(part, result, { picture: picture && diff.data && diff });
   }
-  const found = await reported.found();
+  const { found } = told;
   parts.filter(({ isNews }) => !isNews).forEach((part, index) => Object.assign(part, { errors: found[index] }));
   for (const part of parts.filter(({ faults, errors }) => faults?.length === 0 && errors.length === 0)) part.picture = undefined;
-  const logged = await live.loggedErrors(app, opened.started ? undefined : start.at);
-  const requestLines = requests.lines(await requests.since());
+  const requestLines = told.requests;
   const truth = await truthOf(new AppTruth(live, app, requests), given, faked.sent, parts, project, news?.last).catch((error) => {
+    if (error.gone) throw Object.assign(error, { during: 'the look after the last step' });
     logFailure(root, 'drive_app', error, { harness });
     return [];
   });
@@ -577,7 +626,7 @@ async function walk({ steps = [], picture, rebuilds, device: named, film }, proj
   const errors = [...early, ...found.flat()];
   const isTold = (part, index) => index > 0 && parts[index - 1].isNews && part.title === AT_START && !part.problem && looksSame(part);
   const several = parts.length > 1;
-  markTold(root, errors);
+  markTold(root, [...errors, ...tries.errors]);
   logUnread(root, app, parts);
   const answer = [
     opened.started,
@@ -595,7 +644,8 @@ async function walk({ steps = [], picture, rebuilds, device: named, film }, proj
     requestLines.length > 0 && list('Requests sent meanwhile:', requestLines),
     ...truth,
     errors.length === 0 && `No new runtime errors${parts.some(({ screen }) => screen.items.some(({ kind }) => kind === 'error widget')) ? ': the one on the screen is from before' : ''}.`,
-    ...loggedLines(logged),
+    ...loggedLines([...new Set(logged)]),
+    ...tries.texts,
     counter && (await counter.stop()),
     !several && parts[0].picture,
   ];
@@ -692,9 +742,10 @@ function loggedLines(logged) {
   return logged.length > 0 ? [list('The app logged:', logged)] : [];
 }
 
-async function runTests(input, { tests, journal, source }, isCancelled) {
+async function runTests({ stop, ...input }, { tests, journal, source }, isCancelled) {
+  if (stop === true) return tests.stop();
   source.startNew(await tests.changed());
-  const { text: told, error } = await tests.run(input, isCancelled);
+  const { text: told, error } = await tests.run(input, { isCancelled, waits: TEST_WAITS });
   if (error) journal.failed('run_tests', error);
   return told;
 }
@@ -796,11 +847,13 @@ async function receive(line) {
   else send({ id, error: { code: -32601, message: `Unknown method ${method}` } });
 }
 
-function stop() {
+async function stop() {
   moveTo(null);
+  await stored(STORES_WITHIN);
   process.exit(0);
 }
 
+offers([...TOOLS.map(({ name }) => name), 'record']);
 moveTo(projectRoot(START));
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

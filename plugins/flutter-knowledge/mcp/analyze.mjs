@@ -3,10 +3,11 @@
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openFindings } from './analysis.mjs';
+import { openFacts, openFindings } from './analysis.mjs';
 import { flutterCall, projectRoot } from './project.mjs';
 
 const LONGEST = 500000;
+const [FACTS_WITHIN, ANSWERS_WITHIN] = [20000, 60000];
 
 export function likeFlutter(findings, seconds) {
   const sorted = [...findings].sort((one, other) => (one.path === other.path ? one.line - other.line || one.column - other.column : one.path < other.path ? -1 : 1));
@@ -19,6 +20,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const args = process.argv.slice(2);
   const [folder = '.'] = args.includes('--project') ? args.splice(args.indexOf('--project'), 2).slice(1) : [];
   const root = projectRoot(resolve(folder));
+  if (args[0] === '--facts') {
+    const facts = root && (await openFacts(root, args.slice(1), { timeout: ANSWERS_WITHIN, within: FACTS_WITHIN, isOpenOnly: true }).catch(() => null));
+    process.stdout.write(JSON.stringify(facts || null));
+    process.exit(0);
+  }
   const begun = Date.now();
   const findings = root && (await openFindings(root, { timeout: LONGEST }).catch(() => null));
   if (findings) {

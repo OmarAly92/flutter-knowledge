@@ -40,7 +40,7 @@ const quoted = (text) => `"${text.length > 40 ? `${text.slice(0, 39)}…` : text
 const alike = (title, step) => `${title} ${step}`.replace(/[\d٠-٩]+/g, '#');
 const shownLines = (screen) => screenLines(screen).map((line) => line.replace(CHANGING, ''));
 const wordsOf = (name) => name.replace(/[\s_\-./]+/g, ' ').replace(/(\p{Ll})(\p{Lu})/gu, '$1 $2').toLowerCase().trim();
-const isLosing = (name) => LOSING.test(wordsOf(name));
+export const isLosing = (name) => LOSING.test(wordsOf(name));
 const isShort = (name) => wordsOf(name).split(' ').length <= MOST_WORDS || BEGINS.test(wordsOf(name));
 const losesBy = (names) => names.find((name) => isLosing(name) && (names.length === 1 || isShort(name)));
 

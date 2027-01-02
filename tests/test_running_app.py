@@ -97,6 +97,10 @@ else:
             libraries = {**widgets, **app.get('libraries', {})}
             return {**({'pauseEvent': app['paused']} if 'paused' in app else {}), 'rootLib': {'uri': app['main']}, 'startTime': app['started'], 'extensionRPCs': app.get('rpcs', ['ext.flutter.reassemble', 'ext.dart.io.getHttpProfile']),
                     'libraries': [{'uri': uri, 'id': name} for uri, name in libraries.items()]}
+        if method == 'getScripts':
+            return {'scripts': [{'uri': uri, 'id': f'scripts/{uri}'} for uri in app.get('running', {})]}
+        if method == 'getObject' and given['objectId'].startswith('scripts/'):
+            return {'source': app['running'][given['objectId'][8:]]}
         if method == 'lookupResolvedPackageUris':
             return {'uris': [app['main'], None]}
         if method == 'getStreamHistory':
@@ -154,7 +158,8 @@ else:
             app['recording'] = enabled or given.get('enabled') == 'true'
             return {'enabled': enabled}
         if method == 'ext.dart.io.getHttpProfile':
-            return {'timestamp': app.get('now', 100), 'requests': [] if int(given.get('updatedSince', 0)) > 10 ** 15 else app.get('requests', [])}
+            isLater = int(given.get('updatedSince', 0)) > 10 ** 15
+            return {'timestamp': app['clock'].pop(0) if isLater and app.get('clock') else app.get('now', 100), 'requests': [] if isLater else app.get('requests', [])}
         if method == 'ext.dart.io.clearHttpProfile':
             app['requests'] = []
             return {'type': 'Success'}
@@ -171,6 +176,20 @@ else:
         code = given['expression']
         assert given['disableBreakpoints'] is True
         answer = {'type': '@Instance', 'kind': 'String', 'valueAsString': ''}
+        if 'phone._configuration' in code:
+            log('setting', 'made')
+            return {'type': '@Instance', 'id': 'objects/settings'}
+        if given.get('scope') == {'state': 'objects/settings'}:
+            log('setting', code.removeprefix('() { ').removesuffix("; return ''; }()"))
+            if 'bool' in code and len(app['screens']) > 1:
+                app['screens'].pop(0)
+            return answer
+        if '_getCreationLocation(element.widget)' in code:
+            log('shown')
+            return {**answer, 'valueAsString': '\n'.join(app.get('files', []))}
+        if '_history.where' in code:
+            stacks = app.get('stacks', ['1'])
+            return {**answer, 'valueAsString': stacks.pop(0) if len(stacks) > 1 else stacks[0]}
         if given['targetId'] == 'libraries/gestures':
             return {'type': '@Error', 'message': 'no such method'} if app.get('deaf') else {'type': '@Instance', 'kind': 'Closure', 'id': 'closures/touches'}
         if code.startswith('touches('):
@@ -296,6 +315,10 @@ else:
         if fits:
             assert given['scope'] == {'small': {'media': 'objects/media', 'mend': 'closures/named'}, 'larger': {'state': 'objects/media'}, 'own size': {'state': 'objects/small'}}.get(fits, {'state': 'objects/languages'})
             log('fit', fits)
+            app['Extension'] = app.get('Extension', []) + stamped(app.get('at a size', {}).pop(fits, []))
+            for one in app.get('requests at a size', {}).pop(fits, []):
+                app['requests'] = app.get('requests', []) + [{**one, 'startTime': app.get('now', 100) + 1}]
+                app['now'] = app.get('now', 100) + 2
             if app.get('strays'):
                 app['touched'] = [*app.get('touched', []), f'down 9 0.9 0.9 false {now_of(app)}']
             app['screens'].pop(0)
@@ -318,12 +341,15 @@ else:
             answer['valueAsString'] = '' if shown else 'none'
             if shown:
                 app['screens'].pop(0)
+        elif "== 'SnackBar'" in code:
+            answer['valueAsString'] = '' if app.get('message', 'none') in app['screens'][0] else 'none'
         elif 'popUntil' in code:
             answer['valueAsString'] = str(app.get('home', '') in app['screens'][0])
         elif 'appFlavor' in code:
             answer['valueAsString'] = app.get('flavor', 'null')
         elif '_InheritedProviderScopeElement' in code:
-            answer['valueAsString'] = app.get('closes', '')
+            closes = app.get('closes', '')
+            answer['valueAsString'] = closes if isinstance(closes, str) else closes.pop(0) if len(closes) > 1 else closes[0]
         elif 'debugDidSendFirstFrameEvent' in code:
             answer['valueAsString'] = app.get('first frame', 'true')
         elif 'sending.length' in code:
@@ -340,6 +366,7 @@ else:
             if len(app['screens']) > 1 and not answer['valueAsString']:
                 app['screens'].pop(0)
             app['Extension'] = app.get('Extension', []) + stamped(app.pop('after Extension', []) + app.get('at each step', []))
+            app['Stdout'] = app.get('Stdout', []) + stamped(app.pop('after Stdout', []))
             app['requests'] = app.get('requests', []) + app.pop('after requests', [])
         return answer
 
@@ -373,11 +400,16 @@ else:
             log(name, given['appUri'])
             time.sleep(0.002)
             refused = app.get(name) == 'refuse'
+            for file, texts in app.get('saved meanwhile', {}).items():
+                if texts:
+                    Path(file).write_text(texts.pop(0))
+                    time.sleep(0.02)
             if 'bundle' in app and loses_assets(app, refused) or refused:
                 save(state)
                 return 'Hot reload failed.'
             app['Extension'] = app.get('Extension', []) + stamped(app.pop('next', []))
             if name == 'hot_restart':
+                app['running'] = app.pop('running after a restart', app.get('running', {}))
                 app.update(app.pop('after restart', {}), started=time.time() * 1000, recording=False, restarts=app.get('restarts', 0) + 1, kept=[], replies=None)
             save(state)
             return 'Hot reload succeeded.'
@@ -541,7 +573,28 @@ elif 'recordVideo' in args:
     log('filmed', args[2])
 elif tool == 'xcrun':
     simulators, (_, action, *names) = state.get('simulators', {}), args
-    if action == 'list':
+    if action == 'list' and 'runtimes' in names:
+        types = [{'name': name, 'identifier': f'SimDeviceType.{name}'} for name in ('iPhone 17 Pro', 'iPhone 17', 'iPhone 17e', 'iPad mini', 'iPhone 11 Pro')]
+        print(json.dumps({'runtimes': [{'identifier': f'com.apple.CoreSimulator.SimRuntime.{name}', 'version': version, 'isAvailable': there, 'supportedDeviceTypes': types}
+                                       for name, version, there in (('iOS-26-4', '26.4', True), ('iOS-27-10', '27.10', True), ('iOS-27-2', '27.2', True), ('iOS-28-0', '28.0', False), ('watchOS-30', '30.0', True))]}))
+    elif action in ('create', 'delete'):
+        log(action, *names)
+        with alone():
+            state = load()
+            if action == 'create':
+                number = f"SIM-NEW-{sum(key.startswith('SIM-NEW') for key in state['simulators']) + 1}"
+                state['simulators'][number] = {'name': names[0], 'state': 'Shutdown'}
+                print(number)
+            else:
+                state['simulators'].pop(names[0], None)
+            save(state)
+    elif action == 'status_bar':
+        log(action, *names[:2])
+        print(state.get('bar', '') if names[1] == 'list' else '')
+    elif action == 'io' and 'screenshot' in names and (folder / 'still.png').exists():
+        log('still')
+        shutil.copy(folder / 'still.png', names[-1])
+    elif action == 'list':
         devices = [{'udid': key, 'name': item['name'], 'state': item['state'], 'dataPath': str(folder / 'Devices' / key / 'data'),
                     'deviceTypeIdentifier': 'SimDeviceType.' + item.get('type', 'iPhone-17')} for key, item in simulators.items()]
         print(json.dumps({'devices': {'iOS-27': devices}}))
@@ -559,6 +612,9 @@ elif tool == 'xcrun':
                 app, = state['apps'].values()
                 app.update(app.pop('comes back', {}))
                 save(state)
+        time.sleep(state.get('boots for', 0) if action == 'boot' else 0)
+        if action == 'boot' and names[0] not in load()['simulators']:
+            sys.exit(f'Invalid device: {names[0]}')
         if action in ('boot', 'shutdown'):
             with alone():
                 state = load()
@@ -578,6 +634,10 @@ else:
     run, last = state.get('run', {}), '--use-application-binary' in args
     log('run', os.getpid(), *(['last build'] if last else []), *args[args.index('-d') + 1:])
     signal.signal(signal.SIGTERM, lambda *_: leave('killed'))
+    if device.startswith('SIM') and device not in state['simulators']:
+        print(f"No supported devices found with name or id matching '{device}'.", flush=True)
+        log('failed')
+        sys.exit(1)
     event('app.start', deviceId=device)
     if not last:
         log('build', 'one architecture' if os.environ.get('FLUTTER_XCODE_ONLY_ACTIVE_ARCH') == 'YES' else 'both')
@@ -589,7 +649,11 @@ else:
         event('app.progress', message='Running Xcode build...')
         if run.get('compiles'):
             (folder / 'compiler').write_text(str(subprocess.Popen(['sleep', '60']).pid))
-    time.sleep(run.get('takes', 0))
+    time.sleep(run['takes'].get(device, 0) if isinstance(run.get('takes'), dict) else run.get('takes', 0))
+    while run.get('builds until') and not Path(run['builds until']).exists():
+        time.sleep(0.05)
+    if last and not Path(args[args.index('--use-application-binary') + 1]).exists():
+        run = {'fails': True, 'says': ['The application binary does not exist.']}
     for path in run.get('writes', []):
         Path(path).write_text(f'built by {os.getpid()}')
     print('\n'.join(run.get('says', [])), flush=True)
@@ -607,6 +671,8 @@ else:
     elif not last:
         bundle = Path('build/ios/iphonesimulator/Runner.app')
         shutil.copytree('assets', bundle / 'Frameworks/App.framework/flutter_assets/assets', dirs_exist_ok=True)
+        if Path('.env').exists():
+            shutil.copy('.env', bundle / 'Frameworks/App.framework/flutter_assets/.env')
         for name in ('Info.plist', 'Frameworks/App.framework/flutter_assets/kernel_blob.bin'):
             (bundle / name).write_text('built')
     if device in state['simulators']:
@@ -614,11 +680,19 @@ else:
         app = Path(args[args.index('--use-application-binary') + 1]) if last else Path('build/ios/iphonesimulator/Runner.app')
         if app.exists():
             shutil.copytree(app, owner(device).parent / 'Runner.app', dirs_exist_ok=True)
+            code = app / 'Frameworks/App.framework/flutter_assets/kernel_blob.bin'
+            log('opened with', code.read_text(errors='replace') if code.exists() else '')
+    time.sleep(run.get('compiles for', 0))
+    if run.get('does not compile'):
+        print(run['does not compile'], flush=True)
+        event('app.stop')
+        log('failed')
+        sys.exit(1)
     if not run.get('keeps no code'):
         Path('build').mkdir(exist_ok=True)
         target = next((args[at + 1] for at, name in enumerate(args) if name == '--target'), 'lib/main.dart')
         time.sleep(run.get('compiles in', {}).get(target, 0))
-        Path('build/abc.cache.dill.track.dill').write_text(Path(target).read_text())
+        Path('build/abc.cache.dill.track.dill').write_bytes((b'\x90\xab\xcd\xef' + f'/{Path(target).name} '.encode() if run.get('kernels') else b'') + Path(target).read_bytes())
     for path in run.get('changes meanwhile', []):
         Path(path).write_text('changed')
     if run.get('hangs at'):
@@ -1188,6 +1262,15 @@ class RunningAppCase(unittest.TestCase):
     def steps(self):
         return [code for code, in self.logged('step')]
 
+    def module(self, code):
+        lines = '''
+            const [{ DartServer }, { LiveApp }, { AppFakes }] = await Promise.all(['dart-server', 'live-app', 'app-fakes'].map((name) => import(`${process.argv[1]}/${name}.mjs`)));
+            const failure = ({ message }) => message;
+        ''' + code
+        done = subprocess.run([NODE, '--input-type=module', '-e', lines, SERVER.parent.as_uri()], cwd=self.project, env=self.env, capture_output=True, encoding='utf-8', timeout=30)
+        self.assertEqual(done.stderr, '')
+        return done.stdout.splitlines()
+
 
 EXACT = {'keyboard': '0', 'moving': '', 'due': '', 'asked': '', 'loading': '0', 'phase': 'resumed', 'top': '50', 'natives': '', 'called': '', 'turns': '0'}
 PICKER = 'package:image_picker_platform_interface/src/method_channel/method_channel_image_picker.dart'
@@ -1316,6 +1399,98 @@ class ServerTests(RunningAppCase):
     def sent(self):
         self.state = json.loads((self.fake / 'state.json').read_text())
         return sorted(self.state['apps']['ws://app'].pop('sent', []))
+
+    def test_the_code_that_runs_is_compared_with_the_files_before_anything_is_shown(self):
+        uri, text = 'package:app/' + CARD.removeprefix('lib/'), 'class TripItem {\n  final a = 1;\n}\n'
+        older = text.replace('1', '0')
+        still = f'The app still runs the old code of `{CARD}`, also after a restart, so nothing that it shows now proves anything. It was not started here: ask the user to end it, or start another one with `run`.'
+        for title, written, running, restarted, answer, calls in (
+            ('the new code runs', text, text, None, 'Hot reloaded the app. No runtime errors.', ['hot_reload']),
+            ('only its line ends differ', '\ufeff' + text.replace('\n', '\r\n'), text, None, 'Hot reloaded the app. No runtime errors.', ['hot_reload']),
+            ('the old code runs until a restart', text, older, text, 'A hot reload could not apply this change, so this restarted the app. No runtime errors.', ['hot_reload', 'hot_restart']),
+            ('the old code stays', text, older, older, still, ['hot_reload', 'hot_restart']),
+        ):
+            with self.subTest(title):
+                self.age_files()
+                os.utime(self.project / 'lib/main.dart', (time.time() - 7200,) * 2)
+                (self.project / CARD).write_bytes(written.encode())
+                self.update(running={'package:flutter/widgets.dart': 'x', uri: running, 'package:app/main.dart': 'older, and nobody changed it'}, **({'running after a restart': {uri: restarted}} if restarted else {}))
+                self.assertEqual(self.ask('hot_reload').splitlines()[0], answer)
+                self.assertEqual(self.calls('hot_reload', 'hot_restart'), calls)
+        self.write('.dart_tool/package_config.json', json.dumps({'packages': [{'name': 'app', 'rootUri': '../'}, {'name': 'shared', 'rootUri': '../packages/shared'}, {'name': 'flutter', 'rootUri': 'file:///flutter/packages/flutter'}], 'flutterRoot': 'file:///flutter', 'pubCache': 'file:///cache'}))
+        self.write('packages/shared/pubspec.yaml', 'name: shared\n')
+        self.age_files()
+        self.write('packages/shared/lib/src/price.dart', text)
+        self.update(running={'package:shared/src/price.dart': older}, **{'running after a restart': {'package:shared/src/price.dart': older}})
+        self.assertEqual(self.ask('hot_reload').splitlines()[0], still.replace(CARD, 'packages/shared/lib/src/price.dart'), 'a package beside the app counts too')
+        self.update(running={uri: older}, screens=[screen(('text', 'Trips'))])
+        self.write(CARD, text)
+        look = {'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {'steps': ['tap Trips']}}}
+        for told in [answer['content'][0]['text'] for answer in self.talk(look, look)] + [self.ask('drive_app', {'steps': ['tap Trips']})]:
+            self.assertIn(still, told, 'it is no old news for the next call or session')
+            self.assertNotIn('On the screen now', told)
+
+    def test_what_the_running_code_lacks_without_a_new_date_is_noticed_too(self):
+        uri, text = 'package:app/' + CARD.removeprefix('lib/'), 'class TripItem {\n  final a = 1;\n}\n'
+        look = {'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {}}}
+        said = lambda answers: [next((line for line in answer['content'][0]['text'].splitlines() if 'the app' in line.lower()), '') for answer in answers]
+        self.update(screens=[screen(('text', 'Trips'))])
+        gone, asks = self.project / 'lib/feature/trips/gone.dart', self.project / 'lib/feature/trips/asks.dart'
+        self.write('lib/feature/trips/gone.dart', 'class Gone {}\n')
+        self.write('lib/feature/trips/asks.dart', "import 'gone.dart';\n")
+        self.age_files()
+        self.assertEqual(said(self.talk(look, gone.unlink, look, look)), ['', 'Hot reloaded the app. No runtime errors.', ''], 'a file that is gone is a change')
+        self.assertLess(time.time() - asks.stat().st_mtime, 60, 'and Flutter compiles what asked for it')
+        self.write(CARD, text)
+        for title, saved, running, told in (
+            ('saved while the app was built', 60, text.replace('1', '0'), 'A hot reload could not apply this change, so this restarted the app. No runtime errors.'),
+            ('and it has that code', 60, text, ''),
+            ('another one from long ago is none of ours', 7200, text.replace('1', '0'), ''),
+        ):
+            with self.subTest(title):
+                self.age_files()
+                for path in self.project.rglob('*.dart'):
+                    os.utime(path, (time.time() - 7200,) * 2)
+                os.utime(self.project / CARD, (time.time() - saved,) * 2)
+                self.record('app', str(self.project)).unlink(missing_ok=True)
+                self.update(started=time.time() * 1000, running={uri: running}, **{'running after a restart': {uri: text}})
+                self.assertEqual(said(self.talk(look)), [told])
+        self.age_files()
+        self.write(CARD, text + '\n')
+        self.update(running={uri: None})
+        self.assertEqual(self.ask('hot_reload').splitlines()[0], 'Hot reloaded the app. No runtime errors. Its running code could not be read, so nothing proves that it is the new one.')
+
+    def test_what_is_saved_during_a_load_reaches_every_session(self):
+        uri = 'package:app/' + CARD.removeprefix('lib/')
+        loads = lambda: self.ask('drive_app').splitlines()[0] == 'Hot reloaded the app. No runtime errors.'
+        self.update(screens=[screen(('text', 'Trips'))], running={uri: 'two\n'}, **{'saved meanwhile': {str(self.project / CARD): ['three\n']}})
+        self.write(CARD, 'two\n')
+        self.assertTrue(loads())
+        self.update(running={uri: 'three\n'})
+        self.assertEqual((loads(), loads()), (True, False), 'each call is a session of its own')
+
+    def test_a_file_that_came_in_with_an_old_date_is_brought_in_too(self):
+        look = {'method': 'tools/call', 'params': {'name': 'drive_app', 'arguments': {}}}
+        other = self.project / 'other.dart'
+
+        def moved_in():
+            other.write_text('class TripItem { final b = 2; }\n')
+            os.utime(other, (time.time() - 86400,) * 2)
+            os.replace(other, self.project / CARD)
+
+        self.update(screens=[screen(('text', 'Trips'))])
+        first, second, third = self.talk(look, moved_in, look, look)
+        self.assertEqual(['Hot reloaded the app.' in answer['content'][0]['text'] for answer in (first, second, third)], [False, True, False])
+        self.assertLess(time.time() - (self.project / CARD).stat().st_mtime, 60, 'or Flutter would leave it out')
+        subprocess.run(['git', 'init', '-q'], cwd=self.project, check=True)
+
+        def moved_in_before_the_end_of_a_turn():
+            moved_in()
+            self.write(SCREEN, 'class TripsScreenBody { final c = 3; }\n')
+            self.run_hook(STOP_HOOK, cwd=str(self.project), session_id='one')
+
+        self.talk(look, moved_in_before_the_end_of_a_turn, look)
+        self.assertLess(time.time() - (self.project / CARD).stat().st_mtime, 60, 'the hook that loaded the other one does not hide it')
 
     def test_new_fonts_arrive_although_the_old_ones_are_gone(self):
         self.bundle('assets/fonts/roboto/Old.ttf', 'assets/icons/old.svg', 'packages/other/assets/icon.svg')
@@ -2209,6 +2384,43 @@ class ServerTests(RunningAppCase):
         self.assertEqual(self.ask('drive_app', {'steps': ['match design/reference/trips.png']}).splitlines()[0],
                          'A snackbar was showing before `match design/reference/trips.png`. The design has none there, so this closed it.')
 
+    def test_the_phone_is_dark_and_speaks_another_language_until_the_call_ends(self):
+        home, dark = screen(('text', 'Trips')), screen(('text', 'Trips in the dark'))
+        self.update(screens=[home, dark, home], libraries={**READ_EXACTLY, 'dart:ui': 'libraries/ui'})
+        answer = self.ask('drive_app', {'steps': ['dark', 'look', 'language ar', 'language zh-hant-tw', 'light mode']})
+        self.assertIn('- "Trips in the dark"', answer)
+        self.assertEqual([call for call, in self.logged('setting')], [
+            'made', "(state['look'] as void Function(bool))(true)", '(state[\'language\'] as void Function(Locale))(Locale.fromSubtags(languageCode: "ar", scriptCode: null, countryCode: null))',
+            '(state[\'language\'] as void Function(Locale))(Locale.fromSubtags(languageCode: "zh", scriptCode: "Hant", countryCode: "TW"))', "(state['look'] as void Function(bool))(false)", "state['back']!()"])
+        self.update(screens=[home], libraries={})
+        self.assertIn('Step 1, `dark`: the settings of the phone can only be changed in a debug build.', self.ask('drive_app', {'steps': ['dark']}))
+        self.update(screens=[home], closes='AppCubit', libraries={**READ_EXACTLY, 'dart:ui': 'libraries/ui'}, **{'after restart': {'screens': [home]}})
+        self.ask('drive_app', {'steps': ['dark', 'reopen', 'look']})
+        self.assertEqual([call for call, in self.logged('setting')], ['made', "(state['look'] as void Function(bool))(true)"] * 2 + ["state['back']!()"], 'the app began anew')
+
+    def test_a_picture_of_the_screen_is_kept_in_a_file(self):
+        def still(width, height):
+            data = io.BytesIO()
+            Image.new('RGB', (width, height), 'white').save(data, 'PNG')
+            return data.getvalue()
+
+        saved = lambda name: (self.project / f'build/pictures/{name}.png').read_bytes()
+        self.update(screens=[screen(('text', 'Trips'))], png=base64.b64encode(still(800, 600)).decode())
+        self.assertIn('Saved build/pictures/my-trips.png, 800x600.', self.ask('drive_app', {'steps': ['save my trips.png']}))
+        self.assertEqual(saved('my-trips'), still(800, 600))
+        self.assertEqual(self.logged('banner'), [['hidden'], ['shown']])
+        self.on_a_simulator(screen(('text', 'Trips')))
+        (self.fake / 'still.png').write_bytes(still(1206, 2622))
+        for title, bar, calls in (('a clean bar', 'Current Status Bar Overrides:\n=============================\n', ['list', 'override', 'clear']),
+                                  ('the bar that somebody has set', 'Current Status Bar Overrides:\n=============================\nTime: 10:00\n', ['list'])):
+            with self.subTest(title):
+                self.state['bar'] = bar
+                self.save()
+                self.update(screens=[screen(('text', 'Trips'))])
+                self.assertIn('Saved build/pictures/Trips.v2.png, 1206x2622.', self.ask('drive_app', {'steps': ['save picture Trips.v2.png', 'look']}))
+                self.assertEqual(saved('Trips.v2'), still(1206, 2622))
+                self.assertEqual([action for _, action in self.logged('status_bar')], calls)
+
     def test_going_back_on_the_first_screen_does_not_stop_the_rest(self):
         self.update(screens=[screen(('text', 'Trips')), screen(('text', 'Cairo'))], answers={'handlePopRoute': 'none'})
         self.assertEqual(self.ask('drive_app', {'steps': ['back', 'back', 'tap Trips']}).splitlines()[:3],
@@ -2601,15 +2813,6 @@ class ServerTests(RunningAppCase):
         self.update(screens=[screen(('text', 'Main gate\u2028Door 4')), screen(('text', 'Done'))])
         answer = self.ask('drive_app', {'steps': ['tap Main gate\u2028Door 4']})
         self.assertIn('- "Done"', answer)
-
-    def module(self, code):
-        lines = '''
-            const [{ DartServer }, { LiveApp }, { AppFakes }] = await Promise.all(['dart-server', 'live-app', 'app-fakes'].map((name) => import(`${process.argv[1]}/${name}.mjs`)));
-            const failure = ({ message }) => message;
-        ''' + code
-        done = subprocess.run([NODE, '--input-type=module', '-e', lines, SERVER.parent.as_uri()], cwd=self.project, env=self.env, capture_output=True, encoding='utf-8', timeout=30)
-        self.assertEqual(done.stderr, '')
-        return done.stdout.splitlines()
 
     def test_a_picture_is_sharp_enough_to_read_and_a_heavy_one_is_made_lighter(self):
         code = '''
@@ -3477,8 +3680,9 @@ final class GetTripSuccessState extends TripState {
             const server = new DartServer(process.cwd(), { limit: 200 });
             const connect = () => server.call('dtd', { command: 'connect', uri: 'ws://daemon' }).then((lines) => lines[0].split('.')[0], failure);
             console.log(await connect());
-            await new Promise((done) => setTimeout(done, 1500));
-            console.log(await connect());
+            let told = '';
+            for (let times = 0; times < 50 && !told.startsWith('Connection'); times++) told = await connect();
+            console.log(told);
             server.close();
         '''), ['the Dart MCP server is still starting, which takes longer the first time. Call again in a minute', 'Connection succeeded to ws://daemon'])
 
@@ -3615,7 +3819,7 @@ final class GetTripSuccessState extends TripState {
             const requests = [reply(200, 100000), reply(200, 990000), reply(404, 100000), reply(404, 990000), { id: 'no reply', method: 'HEAD', uri: '/', startTime: 1 }];
             const sent = new AppRequests({ ask: async () => ({ timestamp: 1000000, requests }) }, { http: true });
             await sent.follow(0);
-            console.log((await sent.pending()).join('\\n'));
+            console.log((await sent.pending()).open.map(({ id }) => id).join('\\n'));
         '''), ['200 since 100000', '200 since 990000', '404 since 990000', 'no reply'])
 
     def test_a_long_record_is_read_before_it_is_emptied(self):
@@ -5055,9 +5259,10 @@ class RestTests(unittest.TestCase):
     HARNESS = r'''
         import { syncBuiltinESMExports } from 'node:module';
         import { mock } from 'node:test';
-        mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+        mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 100000 });
         syncBuiltinESMExports();
         const { AppRest } = await import(`${process.argv[1]}/app-rest.mjs`);
+        const { AppRequests } = await import(`${process.argv[1]}/app-requests.mjs`);
         const names = ['keyboard', 'moving', 'due', 'asked', 'loading', 'phase', 'top', 'natives', 'called', 'turns', 'loads'];
         const listings = [];
         function appThat(shows, { isOld = false, lag = () => 0, loops = {} } = {}) {
@@ -5088,8 +5293,20 @@ class RestTests(unittest.TestCase):
               simulation: tick in loops ? { class: { name: '_RepeatingSimulation' }, fields: [count] } : { class: { name: '_InterpolationSimulation' } },
             }[kind];
           };
-          const rest = new AppRest({ repeat, given, object }, {}, { pending: async () => now().sent ?? [] });
+          const profile = async (app, method) => {
+            const at = Date.now() - start;
+            const requests = (now().requests ?? []).filter(({ from }) => from <= at).map(({ from, to = Infinity, method: how = 'GET', path = '/trips', status = 200 }, index) => ({
+              id: `${index}`, method: how, uri: `https://api.example.invalid${path}`, startTime: (start + from) * 1000,
+              ...(to <= at && { response: { statusCode: status, startTime: (start + to) * 1000, endTime: (start + to) * 1000, headers: {} } }),
+            }));
+            return method.endsWith('getHttpProfile') ? { timestamp: Date.now() * 1000, requests } : { enabled: true };
+          };
+          const real = new AppRequests({ ask: profile }, { http: true });
+          const ready = real.follow(0);
+          const pending = async () => ({ now: Date.now() * 1000, open: (now().sent ?? []).map((id) => ({ id, name: `GET ${id}` })) });
+          const rest = new AppRest({ repeat, given, object }, {}, now().requests ? real : { pending });
           return async (quiet) => {
+            await ready;
             const began = Date.now();
             let answer;
             rest.begin();
@@ -5139,6 +5356,46 @@ class RestTests(unittest.TestCase):
             const polls = appThat((at) => ({ moving: '9', sent: at % 500 < 300 ? [`${Math.floor(at / 500)}`] : [] }));
             answers.push(await polls(), await polls());
         ''', (1000, 'Home'), (0, 'Home'), (150, 'Home'), (10000, 'Home'), (0, 'Home'), (10000, 'Home'), (0, 'Home'))
+
+    def test_a_question_that_the_step_has_an_answer_to_is_not_waited_for(self):
+        every = "Array.from({ length: 40 }, (_, index) => ({ from: 400 * index, to: 400 * index + 350, ...more }))"
+        self.assertWaits(f'''
+            const polls = (more = {{}}) => {every};
+            answers.push(await appThat(() => ({{ requests: polls() }}))(), await appThat(() => ({{ requests: polls() }}))(true));
+            const app = appThat(() => ({{ requests: polls() }}));
+            answers.push(await app(), await app());
+            const first = {{ from: 0, to: 300 }};
+            answers.push(await appThat(() => ({{ requests: [{{ ...first, status: 503 }}, {{ from: 310, to: 1500 }}] }}))());
+            answers.push(await appThat((at) => ({{ text: at < 1200 ? 'One' : 'Two', requests: [first, {{ from: 310, to: 1200, path: '/trips?page=2' }}] }}))());
+            answers.push(await appThat((at) => ({{ text: at < 1500 ? 'Old' : 'New', requests: [first, {{ from: 200, to: 600, method: 'POST' }}, {{ from: 590, to: 1500 }}] }}))());
+            answers.push(await appThat((at) => ({{ kind: at < 1500 ? 'progress indicator' : 'text', moving: at < 1500 ? '4' : '', text: at < 1500 ? '' : 'Trips', requests: [first, {{ from: 310, to: 1500 }}] }}))());
+            answers.push(await appThat((at) => ({{ text: at < 1500 ? 'Old' : 'New', requests: [{{ from: -900, to: -600 }}, {{ from: 0, to: 1500 }}] }}))());
+            answers.push(await appThat((at) => ({{ text: at < 1500 ? 'Half' : 'Whole', requests: [{{ from: 0, to: 200 }}, {{ from: 5, to: 1500 }}] }}))());
+        ''', (350, 'Home'), (600, 'Home'), (350, 'Home'), (350, 'Home'), (1500, 'Home'), (1200, 'Two'), (1500, 'New'), (1500, 'Trips'), (1500, 'New'), (1500, 'Whole'))
+
+    def test_a_question_that_hangs_costs_its_wait_twice(self):
+        self.assertWaits('''
+            const hangs = [[0, 30000], [30010, 60000]];
+            const asks = (...times) => appThat((at) => ({ requests: [...times.map(([from, to]) => ({ from, to, path: '/events' })), { from: 30020, to: 31500 }].filter(({ from }) => from <= at) }));
+            const events = asks(...hangs, [60010, 90000]);
+            answers.push(await events(), await events());
+            mock.timers.tick(21000);
+            answers.push(await events());
+            mock.timers.tick(20000);
+            answers.push(await events());
+            const eased = asks(...hangs, [60010, 61000], [70000, 72000]);
+            answers.push(await eased());
+            mock.timers.tick(21000);
+            answers.push(await eased());
+            mock.timers.tick(19500);
+            answers.push(await eased());
+            mock.timers.tick(10500);
+            answers.push(await eased());
+            const slow = appThat((at) => ({ kind: 'progress indicator', moving: '4', requests: [{ from: 0, to: 12000 }, { from: 12010, to: 14000 }] }));
+            answers.push(await slow());
+            mock.timers.tick(2100);
+            answers.push(await slow());
+        ''', (10000, 'Home'), (0, 'Home'), (10000, 'Home'), (0, 'Home'), (10000, 'Home'), (10000, 'Home'), (0, 'Home'), (850, 'Home'), (10000, 'Home'), (1850, 'Home'))
 
     def test_an_animation_that_repeats_for_ever_is_known_after_a_moment(self):
         self.assertWaits('''
@@ -5276,6 +5533,12 @@ class LaunchTests(RunningAppCase):
         answers = self.talk(*(asked if callable(asked) else message(asked) for asked in given), **options)
         return [answer['content'][0]['text'] for answer in answers]
 
+    def crash(self):
+        pid = [json.loads(line)[1] for line in (self.fake / 'calls.log').read_text().splitlines() if line.startswith('["run"')][-1]
+        self.change(daemons=[], apps={})
+        os.kill(pid, 9)
+        time.sleep(0.5)
+
     def runs(self):
         log = self.fake / 'calls.log'
         deadline = time.time() + 5
@@ -5284,7 +5547,7 @@ class LaunchTests(RunningAppCase):
             time.sleep(0.05)
         found = [json.loads(line) for line in log.read_text().splitlines()]
         log.unlink()
-        return [[*call[:1], *call[2:]] if call[0] == 'run' else call for call in found if call[0] in ('run', 'restarted', 'failed', 'pub get', 'boot', 'shutdown', 'uninstall', 'stopped', 'killed', 'devices', 'android')]
+        return [[*call[:1], *call[2:]] if call[0] == 'run' else call for call in found if call[0] in ('run', 'restarted', 'failed', 'pub get', 'boot', 'shutdown', 'uninstall', 'stopped', 'killed', 'devices', 'android', 'create', 'delete')]
 
     def test_it_starts_the_app_where_it_is_installed_and_closes_it_with_the_session(self):
         answer, = self.drive(['look'])
@@ -5296,6 +5559,61 @@ class LaunchTests(RunningAppCase):
         first, again, plain = self.drive(['run', 'look'], ['run', 'look'], ['look'])
         self.assertEqual([goes_on in answer.splitlines() for answer in (first, again, plain)], [False, True, False])
         self.assertEqual([call for call in self.runs() if call[0] == 'run'], [['run', 'SIM-2']])
+
+    def test_a_new_phone_is_made_for_one_session_and_goes_away_after_it(self):
+        self.env['FLUTTER_KNOWLEDGE_ROOM'] = '0'
+        made, kind = ['create', 'iPhone 17e (flutter-knowledge)', 'SimDeviceType.iPhone 17e', 'com.apple.CoreSimulator.SimRuntime.iOS-27-10'], 'iPhone 17e (flutter-knowledge)'
+        simulators = {**self.state['simulators'], 'SIM-LEFT': {'name': 'iPad mini (flutter-knowledge)', 'state': 'Shutdown'}, 'SIM-OPEN': {'name': kind, 'state': 'Booted'}}
+        self.change(simulators=simulators)
+        first, again, other, anew = self.drive(['run -d new iPhone 17e', 'look'], ['run -d new iPhone 17e', 'look'], {'steps': ['look'], 'device': 'new iPhone 17e'}, self.crash, ['run -d new iPhone 17e', 'look'])
+        self.assertEqual(first.splitlines()[0], f'Started the app on {kind}, a simulator without a window.')
+        self.assertEqual([answer.splitlines()[-2] for answer in (again, other)], ['- "Trips"'] * 2)
+        self.assertEqual(anew.splitlines()[0], f'Started the app on {kind}, a simulator without a window. It had closed by itself.')
+        self.assertEqual(self.runs(), [['delete', 'SIM-LEFT'], made, ['boot', 'SIM-NEW-1'], ['run', 'SIM-NEW-1'], ['run', 'last build', 'SIM-NEW-1'], ['stopped']], 'one phone for all of it, and what an earlier session left is gone')
+        self.state = json.loads((self.fake / 'state.json').read_text())
+        self.end_closing()
+        self.record('closing', 'SIM-NEW-1').unlink(missing_ok=True)
+        opened = self.record('opened', 'SIM-NEW-1')
+        opened.write_text(json.dumps({**json.loads(opened.read_text()), 'left': (time.time() - 61) * 1000}))
+        subprocess.run([NODE, str(PLUGIN / 'mcp/devices.mjs'), 'SIM-NEW-1'], env=self.env, timeout=30, check=True)
+        self.assertEqual(self.runs(), [['shutdown', 'SIM-NEW-1'], ['delete', 'SIM-NEW-1']])
+        self.assertIn('SIM-OPEN', json.loads((self.fake / 'state.json').read_text())['simulators'], 'another session may be using that one')
+        self.assertEqual(self.drive(['run -d new Nokia', 'look']), ['drive_app failed: no new simulator can be a "Nokia". There are iPhone 17 Pro, iPhone 17, iPhone 17e, iPad mini, iPhone 11 Pro.'])
+        self.env['FLUTTER_KNOWLEDGE_ROOM'] = '999999'
+        refused, = self.drive(['run -d new iPhone 17', 'look'])
+        self.assertRegex(refused, r'^drive_app failed: there are only [\d.]+ GB free on this computer, and a new simulator takes two or more\. Name one that is there, or make room first\.')
+
+    def made(self):
+        return [call[1].removesuffix(' (flutter-knowledge)') if call[0] == 'create' else call[-1] for call in self.runs() if call[0] in ('create', 'run', 'delete')]
+
+    def test_each_one_who_asks_for_a_new_phone_gets_one_and_keeps_it(self):
+        self.env['FLUTTER_KNOWLEDGE_ROOM'] = '0'
+        self.change(**{'boots for': 1})
+        starting, both = self.drive(['as seller: run -d new Pro', 'as buyer: run -d new iPhone 17e'], ['as seller: look', 'as buyer: look'])
+        self.assertEqual(both.count('- "Trips"'), 2)
+        self.assertEqual(self.made(), ['iPhone 17 Pro', 'iPhone 17e', 'SIM-NEW-1', 'SIM-NEW-2'], 'the newest of its kind, and the second leaves the first alone')
+        self.change(simulators={key: one for key, one in self.state['simulators'].items() if 'NEW' not in key})
+        other = self.base / 'other'
+        shutil.copytree(self.project, other)
+        self.git('init', '-q')
+        steps = ['run -d new iPhone 17e', 'look']
+        first, second, again = self.drive({'steps': steps, 'project': str(self.project)}, {'steps': steps, 'project': str(other)}, {'steps': ['look'], 'project': str(self.project)})
+        self.assertIn('Started the app on iPhone 17e', first)
+        self.assertIn(f'Started the app of `{other}` on iPhone 17e', second)
+        self.assertNotIn('Started', again)
+        self.assertEqual(self.made(), ['iPhone 17e', 'SIM-NEW-1', 'iPhone 17e', 'SIM-NEW-2'], 'two agents of one session work apart')
+
+    def test_another_session_gets_a_new_phone_of_its_own(self):
+        self.env['FLUTTER_KNOWLEDGE_ROOM'] = '0'
+        found, isUp, isDone = {}, threading.Event(), threading.Event()
+        one = threading.Thread(target=lambda: found.update(first=self.drive(['run -d new iPhone 17e', 'look'], lambda: isUp.set() or isDone.wait(30))))
+        one.start()
+        isUp.wait(40)
+        second, = self.drive(['run -d new iPhone 17e', 'look'])
+        isDone.set()
+        one.join()
+        self.assertEqual([answer.splitlines()[0] for answer in (*found['first'], second)], ['Started the app on iPhone 17e (flutter-knowledge), a simulator without a window.'] * 2)
+        self.assertEqual(self.made(), ['iPhone 17e', 'SIM-NEW-1', 'iPhone 17e', 'SIM-NEW-2'])
 
     def test_the_simulator_stays_open_for_the_next_session_and_closes_later(self):
         def close_after(minutes, most=30, **simulator):
@@ -5365,15 +5683,15 @@ class LaunchTests(RunningAppCase):
             ('Dart code of an own package', lambda: self.write('packages/own/lib/own.dart', 'new\n'), restarted, ''),
             ('a text', lambda: self.write(texts, '{}'), restarted, ''),
             ('a hidden file among the assets', lambda: self.write('.env', 'SERVER=two'), restarted, ''),
-            ('one more size of an image', lambda: self.write('assets/icons/3.0x/car.png', 'new'), restarted, ''),
             ('a resource of the localizations', lambda: self.write('lib/l10n/app_en.arb', '{}'), restarted, ''),
             ('a package without native code', lambda: self.packages(http='hosted/pub.dev/http-2.0.0'), restarted, ''),
-            ('a file that pub get writes', lambda: self.write('ios/Flutter/Generated.xcconfig', 'new'), restarted, ''),
-            ('settings that nothing names', lambda: self.write('ios/Flutter/Old.xcconfig', 'KEY = 1\n'), restarted, ''),
+            ('a file that pub get writes', lambda: self.write('ios/Flutter/Generated.xcconfig', 'new'), current, ''),
+            ('settings that nothing names', lambda: self.write('ios/Flutter/Old.xcconfig', 'KEY = 1\n'), current, ''),
             ('Dart code in a folder with the name of the builds', lambda: self.write('lib/feature/build/page.dart', 'new\n'), restarted, ''),
-            ('native code of a package for another app of the workspace', lambda: self.write('packages/theirs/ios/Classes/Theirs.swift', 'new'), restarted, ''),
+            ('native code of a package for another app of the workspace', lambda: self.write('packages/theirs/ios/Classes/Theirs.swift', 'new'), current, ''),
+            ('one more size of an image', lambda: self.write('assets/icons/3.0x/car.png', 'new'), restarted, ''),
             ('native code', lambda: self.write(swift, 'new'), built, f'`{swift}`'),
-            ('the native code from before', lambda: self.write(swift, 'old'), restarted, ''),
+            ('the native code from before, whose build lists no such image', lambda: self.write(swift, 'old'), restarted, ''),
             ('native code of an own package', lambda: self.write('packages/own/ios/Classes/Own.swift', 'new'), built, '`packages/own/ios/Classes/Own.swift`'),
             ('native code beside the folders of the phones', lambda: self.write('packages/own/src/own.c', 'new'), built, '`packages/own/src/own.c`'),
             ('a build hook', lambda: self.write('packages/own/hook/build.dart', 'new'), built, '`packages/own/hook/build.dart`'),
@@ -5400,6 +5718,149 @@ class LaunchTests(RunningAppCase):
         self.assertEqual(self.runs(), [['run', 'last build', 'SIM-2', *flags], ['failed'], ['run', 'SIM-2', *flags], ['stopped']])
         self.assertIn('this changed: the arguments.', self.drive(['run --flavor other', 'look'])[0])
         self.assertEqual(self.runs()[0], ['run', 'SIM-2', '--flavor', 'other'])
+
+    def compiler(self, flutter, works=True):
+        program = flutter / 'bin/cache/dart-sdk/bin/dartaotruntime'
+        program.parent.mkdir(parents=True, exist_ok=True)
+        program.write_text(f'''#!/usr/bin/env python3
+import sys
+source, output = sys.argv[-1], sys.argv[sys.argv.index('--output-dill') + 1]
+if not {works} or '--no-link-platform' not in sys.argv:
+    sys.exit(1)
+open(output, 'w').write('nothing of ' + open(source).read().strip())
+''')
+        program.chmod(0o755)
+
+    def codes(self):
+        calls = [json.loads(line) for line in (self.fake / 'calls.log').read_text().splitlines()]
+        owner, = (self.fake / 'Devices/SIM-2/data/Containers/Bundle/Application').glob('*/Runner.app')
+        stored, = self.base.glob('flutter-knowledge-builds-2/*/Runner.app')
+        code = lambda app: (app / 'Frameworks/App.framework/flutter_assets/kernel_blob.bin').read_text()
+        found = [code for kind, *rest in calls for code in rest if kind == 'opened with'], sum(call[0] == 'restarted' for call in calls), code(owner), code(stored)
+        self.runs()
+        return found
+
+    def until(self, wanted):
+        for _ in range(100):
+            if wanted():
+                return
+            time.sleep(0.05)
+        self.fail('it never came')
+
+    def test_the_old_code_of_the_last_build_never_starts(self):
+        flutter = self.packages(http='hosted/pub.dev/http-1.0.0').parents[2]
+        main, nothing = 'lib/main.dart', 'nothing of void main() {}'
+        self.compiler(flutter)
+        self.write(main, 'first')
+        self.age_files()
+        self.drive(['look'])
+        self.assertEqual(self.codes(), (['built'], 0, 'built', 'built'))
+        self.drive(['look'])
+        self.assertEqual(self.codes()[:2], (['built'], 0), 'it is the current code')
+        self.write(main, 'second')
+        self.write('assets/translations/en.json', '{"a": 1}')
+        self.drive(['look'])
+        self.assertEqual(self.codes(), ([nothing], 1, 'second', 'second'), 'an empty program waits for the code, and both builds have that code after it')
+        self.drive(['look'])
+        self.assertEqual(self.codes(), (['second'], 0, 'second', 'second'), 'nothing has changed since, so it opens once more as it is')
+        stored, = self.base.glob('flutter-knowledge-builds-2/*/Runner.app')
+        self.assertEqual((stored / 'Frameworks/App.framework/flutter_assets/assets/translations/en.json').read_text(), '{"a": 1}')
+        self.write(main, 'third')
+        self.change(run={'restart fails': True, 'restart says': ["lib/main.dart:1:1: Error: Undefined name 'third'."]})
+        self.assertIn("Undefined name 'third'", self.drive(['look'])[0])
+        self.assertEqual(self.codes(), ([nothing], 1, 'second', 'second'), 'the phone keeps a build that opens, also after code that does not compile')
+        self.change(run={'keeps no code': True})
+        self.drive(['look'])
+        self.assertEqual(self.codes()[2:], ('second', 'second'), 'without the compiled code the phone has the last build, not the empty program')
+        shutil.rmtree(self.base / 'flutter-knowledge-builds-2')
+        self.change(run={})
+        self.compiler(flutter, works=False)
+        self.drive(['look'])
+        self.runs()
+        self.write(main, 'fourth')
+        self.drive(['look'])
+        self.assertEqual(self.codes()[:2], (['built'], 1), 'without an empty program it starts as before')
+
+    def test_the_empty_program_never_stays_on_the_phone(self):
+        self.compiler(self.packages(http='hosted/pub.dev/http-1.0.0').parents[2])
+        main, nothing = 'lib/main.dart', 'nothing of void main() {}'
+        self.write(main, 'first')
+        self.age_files()
+        self.drive(['look'])
+        self.runs()
+        error = "lib/main.dart:1:1: Error: Undefined name 'second'."
+        for title, run, calls in (('the code does not compile', {'does not compile': error}, (['look'],)), ('the session ends while it opens', {'compiles for': 6}, (['run'], lambda: time.sleep(3)))):
+            with self.subTest(title):
+                self.write(main, title)
+                self.change(run=run)
+                self.drive(*calls)
+                self.assertEqual(self.codes(), ([nothing], 0, 'built', 'built'))
+        self.change(run={})
+        self.write('ios/Runner.xcodeproj/project.pbxproj', 'PRODUCT_BUNDLE_IDENTIFIER = "$(APP_ID)";\n')
+        shutil.rmtree(self.base / 'flutter-knowledge-builds-2')
+        self.drive(['run -d iPhone Two', 'look'])
+        self.runs()
+        self.write(main, 'third')
+        self.drive(['run -d iPhone Two', 'look'])
+        self.assertEqual(self.codes()[:2], (['built'], 1), 'nobody could take it off again, so it starts as before')
+
+    def test_a_stored_build_stays_what_it_says_it_is(self):
+        self.compiler(self.packages(http='hosted/pub.dev/http-1.0.0').parents[2])
+        self.change(simulators={f'SIM-{number}': {'name': f'iPhone {name}', 'state': 'Booted'} for number, name in ((1, 'One'), (2, 'Two'))})
+        main, code = 'lib/main.dart', 'Frameworks/App.framework/flutter_assets/kernel_blob.bin'
+        self.write(main, 'first')
+        self.age_files()
+        self.drive(['run -d SIM-1', 'look'])
+        self.runs()
+        self.write(main, 'second')
+        self.change(run={'takes': {'SIM-1': 1, 'SIM-2': 3}})
+        both = self.drive(['as seller: run -d SIM-1', 'as buyer: run -d SIM-2'], ['as seller: look', 'as buyer: look'])[1]
+        self.assertEqual(both.count('- "Trips"'), 2)
+        self.assertEqual(sorted(call for call in self.runs() if call[0] in ('run', 'failed')), [['run', 'last build', 'SIM-1'], ['run', 'last build', 'SIM-2']], 'the first one does not take it away from under the second')
+
+        shutil.rmtree(self.base / 'flutter-knowledge-builds-2')
+        names = ('seller', 'buyer')
+        for name in names:
+            self.write(f'lib/main_{name}.dart', f'the {name} app')
+        self.age_files()
+        asked = {name: {'steps': [f'run -d SIM-{number} -t lib/main_{name}.dart', 'look']} for number, name in enumerate(names, 1)}
+        self.change(run={})
+        for name in names:
+            self.drive(asked[name])
+        self.write(SCREEN, 'class New {}\n')
+        self.change(run={'kernels': True, 'takes': {'SIM-1': 1, 'SIM-2': 1.2}, 'restarts in': 0.6})
+        threads = [threading.Thread(target=self.drive, args=(asked[name],)) for name in names]
+        for one in threads:
+            one.start()
+        for one in threads:
+            one.join()
+        codes = [(app / code).read_bytes() for app in self.base.glob('flutter-knowledge-builds-2/*/Runner.app')]
+        own = [text for text in codes if text != b'built']
+        self.assertEqual((len(codes), len(set(own))), (2, len(own)), 'no two of them have the code of one app')
+
+        shutil.rmtree(self.base / 'flutter-knowledge-builds-2')
+        self.change(run={})
+        self.drive(['run -d SIM-1', 'look'])
+        self.runs()
+        self.write('assets/images/new.png', 'new')
+        for _ in range(2):
+            self.drive(['run -d SIM-1', 'look'])
+            self.assertEqual([call[0] for call in self.runs()], ['run', 'restarted', 'stopped'], 'its list of pictures does not have the new one, so the app gets it each time')
+
+    def test_the_build_of_a_checkout_stays_its_own(self):
+        flutter = self.packages(http='hosted/pub.dev/http-1.0.0').parents[2]
+        self.compiler(flutter)
+        self.write('lib/main.dart', 'first')
+        self.age_files()
+        self.drive(['look'])
+        self.runs()
+        copy = self.base / 'copy'
+        shutil.copytree(self.project, copy, ignore=shutil.ignore_patterns('build'))
+        (copy / 'lib/main.dart').write_text('second')
+        self.drive(['look'], cwd=copy)
+        self.assertEqual(self.codes(), (['nothing of void main() {}'], 1, 'second', 'built'), 'the phone has the code of the copy, and the build the one of its own checkout')
+        self.drive(['look'])
+        self.assertEqual(self.codes()[:2], (['built'], 0), 'which opens it as it is')
 
     def test_a_copy_of_the_project_opens_the_same_build(self):
         self.drive(['look'])
@@ -5531,15 +5992,111 @@ class LaunchTests(RunningAppCase):
         self.assertEqual(json.loads(done.stdout), ['Started the app on iPhone Two', 'Started the app on iPhone One', None, True, 'Started the app on iPhone Two', 'Started the app on iPhone One'])
 
     def test_a_build_waits_for_the_one_of_another_session(self):
-        other = subprocess.Popen(['sleep', '60'])
-        self.addCleanup(other.wait)
-        self.addCleanup(other.kill)
-        self.record('build', 'this computer').write_text(json.dumps({'pid': other.pid}))
-        starting, waiting, started = self.drive(['run'], lambda: time.sleep(2), {'steps': ['run', 'look'], 'device': 'nothing like it'}, lambda: other.kill() or other.wait(), ['look'])
+        def another():
+            other = subprocess.Popen(['sleep', '60'])
+            self.addCleanup(other.wait)
+            self.addCleanup(other.kill)
+            (self.base / 'fk-turns').mkdir(exist_ok=True)
+            (self.base / f'fk-turns/{other.pid}.json').write_text(json.dumps({'key': 'theirs', 'kind': 'build', 'what': 'a build of `shop`', 'pid': other.pid, 'at': 1, 'begun': (time.time() - 200) * 1000}))
+            return other
+
+        other = another()
+        starting, waiting, nowhere, started = self.drive(['run'], ['look'], {'steps': ['run', 'look'], 'device': 'nothing like it'}, lambda: other.kill() or other.wait(), ['look'])
         self.assertIn('Starting the app on iPhone Two', starting)
-        self.assertNotIn('Started', waiting)
+        self.assertRegex(waiting, r'^Nothing is built yet\. This computer is busy with a build of `shop` \(for 3 min\), so this waits its turn\. It begins at \d\d:\d\d at the latest, whatever still runs then\. None of the steps was taken\. Tell the user so in one line .* When the user says to start now, put `run now` before them, never by yourself\.$')
+        self.assertNotIn('Started', nowhere)
         self.assertIn('Started the app on iPhone Two', started)
         self.assertEqual([call for call in self.runs() if call[0] == 'run'], [['run', 'SIM-2']])
+        shutil.rmtree(self.base / 'flutter-knowledge-builds-2')
+        another()
+        begun = time.time()
+        waiting, started = self.drive(['look'], ['run now', 'look'])
+        self.assertIn('Nothing is built yet.', waiting)
+        self.assertIn('Started the app on iPhone Two', started)
+        self.assertLess(time.time() - begun, 15, 'the user does not want to wait')
+        self.assertEqual([call for call in self.runs() if call[0] == 'run'], [['run', 'SIM-2']])
+
+    def waits_for(self, seconds):
+        other = subprocess.Popen(['sleep', str(seconds)])
+        threading.Thread(target=other.wait, daemon=True).start()
+        (self.base / 'fk-turns').mkdir(exist_ok=True)
+        (self.base / f'fk-turns/{other.pid}.json').write_text(json.dumps({'key': f'{other.pid}', 'kind': 'build', 'what': 'a build of `shop`', 'pid': other.pid, 'at': 1, 'begun': (time.time() - 200) * 1000}))
+
+    def test_after_its_turn_has_come_a_call_waits_for_the_app(self):
+        for title, seconds, calls in (('it was told that it waits', 6, (['run'], lambda: time.sleep(7), ['look'])), ('its turn came at once', 2, (['look'],))):
+            with self.subTest(title):
+                shutil.rmtree(self.base / 'flutter-knowledge-builds-2', ignore_errors=True)
+                self.change(run={'takes': 3})
+                self.waits_for(seconds)
+                last = self.drive(*calls)[-1]
+                self.assertEqual(last.splitlines()[:3], ['Started the app on iPhone Two, a simulator without a window.', 'On the screen now:', '- "Trips"'])
+        shutil.rmtree(self.base / 'flutter-knowledge-builds-2')
+        self.waits_for(60)
+        starting, afresh = self.drive(['run'], ['fresh', 'look'])
+        self.assertIn('Nothing is built yet.', afresh, 'nothing of it is taken in the data of the user')
+
+    def test_one_folder_builds_once_at_a_time_whatever_the_user_says(self):
+        for title, buyer, switches in (('in turns', 'run now', {}), ('without the queue', 'run', {'FLUTTER_KNOWLEDGE_QUEUE': '0'})):
+            with self.subTest(title):
+                shutil.rmtree(self.base / 'flutter-knowledge-builds-2', ignore_errors=True)
+                self.change(run={'takes': 2})
+                self.env.update(switches)
+                _, both = self.drive(['as seller: run', f'as buyer: {buyer}'], ['as seller: look', 'as buyer: look'])
+                self.assertEqual(both.count('Started the app on '), 2)
+                self.assertEqual(sorted(len(call) for call in self.runs() if call[0] == 'run'), [2, 3], 'the second one opens what the first has built')
+
+    def test_one_that_gives_up_its_wait_for_the_folder_frees_it_for_nobody(self):
+        simulators = {**self.state['simulators'], 'SIM-3': {'name': 'iPhone Three', 'state': 'Shutdown'}}
+        for phone in ('Three', 'Two'):
+            with self.subTest(phone):
+                done = self.base / f'built for {phone}'
+                shutil.rmtree(self.base / 'flutter-knowledge-builds-2', ignore_errors=True)
+                self.change(simulators=simulators, run={'builds until': str(done)})
+
+                def goes_on():
+                    time.sleep(2)
+                    self.assertEqual((self.fake / 'calls.log').read_text().count('["run"'), 1, 'the first one still builds there')
+                    done.touch()
+
+                *_, both = self.drive(['as seller: run -d iPhone One'], ['as buyer: run -d iPhone Two'], [f'as buyer: run -d iPhone {phone} now'], goes_on, ['as seller: look', 'as buyer: look'])
+                self.assertEqual(both.count('Started the app on '), 2)
+                self.assertEqual(sorted(len(call) for call in self.runs() if call[0] == 'run'), [2, 3], 'the second one opens what the first has built')
+
+    def test_what_is_saved_during_a_load_is_no_old_code(self):
+        uri, place = f"package:app/{SCREEN.removeprefix('lib/')}", str(self.project / SCREEN)
+
+        def goes(**values):
+            def change():
+                apps = json.loads((self.fake / 'state.json').read_text())['apps']
+                self.change(apps={at: {**app, **values} for at, app in apps.items()})
+            return change
+
+        def saved(running, meanwhile, restarted=None):
+            def change():
+                self.write(SCREEN, 'two\n')
+                goes(running={uri: running}, **{'saved meanwhile': {place: meanwhile}, 'running after a restart': {uri: restarted or running}})()
+            return change
+
+        reloaded, restarted = 'Hot reloaded the app. No runtime errors.', 'A hot reload could not apply this change, so this restarted the app. No runtime errors.'
+        for title, change, told in (('while it reloads', saved('two\n', ['three\n']), reloaded), ('while it restarts', saved('one\n', ['two\n', 'three\n'], 'two\n'), restarted)):
+            with self.subTest(title):
+                _, first, second, third = self.drive(['look'], change, ['look'], goes(running={uri: 'three\n'}), ['look'], ['look'])
+                self.assertEqual([answer.splitlines()[0] for answer in (first, second, third)], [told, reloaded, 'On the screen now:'], 'it comes with the next call')
+                self.assertEqual([call[0] for call in self.runs()].count('stopped'), 1, 'only the end of the session closes the app')
+
+    def test_old_code_that_stays_ends_the_app_that_was_started_here(self):
+        uri = f"package:app/{SCREEN.removeprefix('lib/')}"
+
+        def changed():
+            self.write(SCREEN, 'new\n')
+            apps = json.loads((self.fake / 'state.json').read_text())['apps']
+            self.change(apps={place: {**app, 'running': {uri: 'old'}, 'running after a restart': {uri: 'old'}} for place, app in apps.items()})
+
+        _, told, anew = self.drive(['look'], changed, ['tap Trips'], ['look'])
+        self.assertEqual(told.splitlines()[0], f'The app still ran the old code of `{SCREEN}`, also after a restart, so it is closed now. Send the same call again: `drive_app` starts it anew.')
+        self.assertNotIn('On the screen now', told)
+        self.assertIn('Started the app on iPhone Two', anew)
+        self.assertEqual([call[0] for call in self.runs()], ['boot', 'run', 'stopped', 'run', 'restarted', 'stopped'])
 
     def test_a_start_is_told_once_also_when_it_was_up_before_the_next_call(self):
         self.change(run={'then': ['flutter: [ERROR:flutter/runtime/dart_vm_initializer.cc(40)] Unhandled Exception: Bad state: No key', f'#0      load (package:app/{SCREEN[4:]}:7:3)', 'fine']})
@@ -5555,6 +6112,24 @@ class LaunchTests(RunningAppCase):
         self.assertIn(f'Uncaught: Bad state: No key ({SCREEN}:7:3)', first)
         self.assertNotIn('already running', first)
         self.assertNotIn('Started', again)
+
+    def test_a_start_that_comes_up_while_somebody_looks_for_it_is_not_begun_again(self):
+        self.change(run={'takes': 1})
+        told = self.module('''
+            const [{ AppLaunch }, { readRecord }] = await Promise.all(['app-launch', 'project'].map((name) => import(`${process.argv[1]}/${name}.mjs`)));
+            const root = process.cwd();
+            const launch = new AppLaunch(root, undefined, () => {});
+            const open = (find, step, walks) => launch.open(find, { step, walks, elsewhere: async () => null });
+            const comesUp = async () => {
+              while (!readRecord(root, 'launch').uri) await new Promise((done) => setTimeout(done, 20));
+              return [];
+            };
+            const answers = [await open(async () => [], '', false), await open(comesUp, undefined, true)];
+            console.log(JSON.stringify(answers.map(({ answer, started }) => (answer ?? started).split(':')[0])));
+            launch.close();
+        ''')
+        self.assertEqual(json.loads(told[0]), ['Starting the app on iPhone Two', 'Started the app on iPhone Two, a simulator without a window.'])
+        self.assertEqual([call[0] for call in self.runs() if call[0] == 'run'], ['run'])
 
     def test_a_first_build_for_android_is_the_only_one(self):
         shutil.rmtree(self.project / 'ios')
@@ -6171,12 +6746,7 @@ syncBuiltinESMExports();
         self.assertIn('this project has no `ios` or `android` folder', self.drive(['look'])[0])
 
     def test_an_app_that_closed_or_has_new_native_code_starts_again(self):
-        def crash():
-            log = self.fake / 'calls.log'
-            pid = [json.loads(line)[1] for line in log.read_text().splitlines() if line.startswith('["run"')][-1]
-            self.change(daemons=[], apps={})
-            os.kill(pid, 9)
-            time.sleep(0.5)
+        crash = self.crash
 
         def message(name):
             return {'method': 'tools/call', 'params': {'name': name, 'arguments': {}}}
@@ -6649,6 +7219,16 @@ class ReloadHookTests(RunningAppCase):
         self.assertEqual(self.calls(), ['format', 'analyze', 'daemons', 'dtd', 'hot_reload'])
         self.assertIsNone(self.finish_turn())
         self.assertEqual(self.calls(), ['format', 'analyze'])
+
+    def test_an_app_that_keeps_its_old_code_is_named_until_it_has_the_new_one(self):
+        uri = f"package:app/{SCREEN.removeprefix('lib/')}"
+        self.write(SCREEN, 'changed\n')
+        self.update(running={uri: 'old\n'}, **{'running after a restart': {uri: 'old\n'}})
+        told = f'The running app still has the old code of these files, also after a restart, so nothing that it shows proves your change. `drive_app` starts it anew:\n- {SCREEN}'
+        self.assertIn(told, self.finish_turn()['reason'])
+        self.write(SCREEN, 'changed once more\n')
+        self.update(running={uri: 'old\n'}, **{'running after a restart': {uri: 'changed once more\n'}})
+        self.assertNotIn('reason', self.finish_turn() or {})
 
     def test_each_app_of_the_folder_gets_the_change(self):
         self.state['apps']['ws://tablet'] = self.app(device='Big Tablet', isolate='isolates/4')

@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import re
 import tempfile
 import shutil
@@ -11,6 +12,8 @@ from pathlib import Path, PurePosixPath
 SKILLS = Path(__file__).resolve().parents[2]
 TEST_RUNNER = SKILLS.parent / 'mcp/run-tests.mjs'
 ANALYZER = SKILLS.parent / 'mcp/analyze.mjs'
+MOST_ASKED = 80
+LARGE = 15
 sys.path.insert(0, str(SKILLS / 'flutter-init/scripts'))
 from init_config import ConfigError, declared_packages, read_mapping, yaml
 from project_folder import config_path, report_path
@@ -31,7 +34,8 @@ MANUAL_CHECKS = [
 
 
 def capture(command, cwd):
-    return subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=540)
+    at_once = {**os.environ, 'FLUTTER_KNOWLEDGE_QUEUE': '0'}
+    return subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=540, env=at_once)
 
 
 def represented_by_git(project):
@@ -386,6 +390,21 @@ def run_tools(project, scope, config, skip_tests, keep_going, report, pubspec, a
             raise ConfigError(f'No verified review command for test_runner: {runner}')
 
 
+def seen_by_the_analyzer(project, scope, known):
+    files = [path for path in scope if path.startswith('lib/')]
+    if not files or len(files) > MOST_ASKED or not ANALYZER.is_file() or shutil.which('node') is None:
+        return []
+    try:
+        told = subprocess.run(['node', str(ANALYZER), '--project', str(project), '--facts', *files], capture_output=True, text=True, timeout=90)
+        facts = json.loads(told.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+    place = lambda hit: (hit['rule'], hit.get('path'), hit.get('line'), hit['message'])
+    before = {place(hit) for hit in known}
+    found = source_findings(project, scope, facts) if facts else []
+    return [{name: value for name, value in hit.items() if name != 'declared'} for hit in found if place(hit) not in before]
+
+
 def review(project, all_files, skip_tests, design_screens=None, design_report=None, log_dir=None, keep_going=False, all_tests=False):
     report = {'project': str(project), 'scope': [], 'scope_kind': '', 'checks': [], 'findings': [], 'manual_checks': MANUAL_CHECKS, 'design_results': [], 'completion': 'manual_review_required'}
     try:
@@ -412,6 +431,11 @@ def review(project, all_files, skip_tests, design_screens=None, design_report=No
         report['design_results'] = results
         report['checks'].append(design_check)
         run_tools(project, scope, config, skip_tests, keep_going, report, pubspec, all_files or all_tests)
+        report['findings'].extend(seen_by_the_analyzer(project, scope, report['findings']))
+        count = sum(path.startswith('lib/') for path in scope)
+        if count >= LARGE and label == CHANGED_FILES and not any(hit['severity'] in ('blocking', 'error') for hit in report['findings']):
+            report['next'] = (f'This change touches {count} Dart files of the app. Before you call it done, let somebody read it once who does not know how it came about: '
+                              'the `flutter-reviewer` agent of this plugin. See "Large work" in the flutter-review skill.')
     except (ValueError, OSError, yaml.YAMLError, subprocess.TimeoutExpired) as error:
         report['findings'].append(finding('configuration' if not report['scope_kind'] else 'tooling', 'error', str(error)))
     errors = any(hit['severity'] == 'error' for hit in report['findings'])
@@ -435,6 +459,8 @@ def print_report(report):
     print('NOT CHECKED AUTOMATICALLY — manual review still required:')
     for item in report['manual_checks']:
         print('  ' + item)
+    if report.get('next'):
+        print(report['next'])
 
 
 def main():

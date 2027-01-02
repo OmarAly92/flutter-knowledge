@@ -318,6 +318,7 @@ class StopHookTests(unittest.TestCase):
             'untyped_locator': ('lib/feature/home/home_injection.dart', 'void registerHome() => sl.registerFactory<XCubit>(() => XCubit(sl()));\n'),
             'raw_navigator': (self.FORM, 'void close() => Navigator.pop(context);\n'),
             'widget_per_file': (self.FORM, 'class HomeForm extends StatelessWidget {}\n\nclass _HomeRow extends StatelessWidget {}\n'),
+            'build_effect': (self.FORM, 'class HomeForm extends StatelessWidget {\n  Widget build(BuildContext context) {\n    context.read<HomeCubit>().load();\n    return const AppText();\n  }\n}\n'),
             'token': (self.FORM, 'final padding = EdgeInsets.all(16);\n'),
             'print': (self.FORM, 'void show() => print(name);\n'),
             'error_boundary': (logic + 'home_cubit.dart', 'void load() {\n  throw StateError(message);\n}\n'),

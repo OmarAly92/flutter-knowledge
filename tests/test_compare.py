@@ -134,6 +134,17 @@ def main():
             ok = False
         failures += not ok
         print(f"{'ok  ' if ok else 'FAIL'} JSON capture errors never contain invented percentages")
+    with tempfile.TemporaryDirectory() as tmp:
+        project = os.path.join(tmp, 'app')
+        os.makedirs(os.path.join(project, 'lib'))
+        draft, own = os.path.join(tmp, 'draft.png'), os.path.join(project, 'own.png')
+        for path in (draft, own):
+            ref.save(path)
+        open(os.path.join(project, 'pubspec.yaml'), 'w').close()
+        told = lambda folder, expected, *more: 'outside of this project' in subprocess.run([sys.executable, COMPARE, '--actual', own, '--expected', expected, *more], cwd=folder, capture_output=True, text=True).stdout
+        ok = [told(os.path.join(project, 'lib'), draft), told(project, own), told(project, 'own.png'), told(tmp, draft), told(project, draft, '--json')] == [True, False, False, False, False]
+        failures += not ok
+        print(f"{'ok  ' if ok else 'FAIL'} a reference outside of the project is told, and only there")
     bad_size = Image.new('RGB', (100, 100))
     code, _ = run(bad_size, ref)
     print(f"{'ok  ' if code == 2 else 'FAIL'} a size mismatch cannot run (exit {code}, want 2)")

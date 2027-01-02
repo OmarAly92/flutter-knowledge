@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { elsewhere, projectFolder, readRecord, sessionProject, writeRecord } from '../mcp/project.mjs';
+import { elsewhere, isOffered, projectFolder, readRecord, sessionProject, writeRecord } from '../mcp/project.mjs';
 
 const GENERATED = ['.g.dart', '.freezed.dart', '.mocks.dart', '.gr.dart', '.gen.dart'];
 const GENERATOR = /\b(?:dart|pub)['", ]+run\b|\b(?:build_runner|gen-l10n|fluttergen|slang|make|melos|just|task|git)\b|\.sh\b/;
@@ -137,7 +137,8 @@ function picturesByHand(cwd, { session_id: session, agent_id: agent = '', tool_i
 
 function filmedByHand(cwd, { session_id: session, agent_id: agent = '', tool_input: { command = '' } = {} }) {
   const key = `${session}\n${agent}`;
-  if (!session || !FILMS.test(command) || !projectFolder(cwd) || readRecord(key, 'film').told) return null;
+  const root = session && FILMS.test(command) && (sessionProject(session) ?? projectFolder(cwd));
+  if (!root || !isOffered(root, 'record', session) || readRecord(key, 'film').told) return null;
   writeRecord(key, { told: true }, 'film');
   const cut = process.platform === 'darwin' ? ', each touch marked, the pauses cut and two phones beside each other. `record <name> before` ahead of a change and `record <name> after` it put both into one video.' : '.';
   const additionalContext = `\`drive_app\` films a walk itself: with \`record <name>\` as its first step it writes \`build/videos/<name>.mp4\`${cut}`;

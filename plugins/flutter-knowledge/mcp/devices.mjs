@@ -1,21 +1,26 @@
 import { execFile, spawn } from 'node:child_process';
-import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, statfsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { androidDevices, androidNames, clearApp, closeTasks, installedOn, isOneOf, putCode } from './android-phone.mjs';
+import { putInto } from './app-build.mjs';
+import { isShortOfMemory } from './engines.mjs';
 import { claim, flutterCall, readRecord, readText, release, writeRecord } from './project.mjs';
 import { Refusal } from './refusal.mjs';
 
 export const TEST_DEVICE = { id: 'flutter-tester', name: 'Flutter test device' };
 const INSTALLED = 'Containers/Bundle/Application';
 const OWNER = '.com.apple.mobile_container_manager.metadata.plist';
-const BUNDLED = 'Frameworks/App.framework/flutter_assets';
-const CODE = 'kernel_blob.bin';
-const [AS_IT_IS, OF_A_PACKAGE, TRANSFORMS] = [/^[\w./@~-]+$/, /^(?:\.\.|packages)\//, /^\s+(?:-\s+)?transformers\s*:/m];
 const OPEN_LIMIT = 180000;
 const STAYS_OPEN = 30 * 60000;
+const MADE_STAYS = 60000;
+const LOOKS_EVERY = 60000;
+const NEW = /^new(?:\s+(\S.*?))?\s*$/i;
+const OF_OURS = ' (flutter-knowledge)';
+const GIGABYTE = 1024 ** 3;
+const ROOM = Number(process.env.FLUTTER_KNOWLEDGE_ROOM ?? 5) * GIGABYTE;
 const SELF = fileURLToPath(import.meta.url);
 const PERMISSIONS = [
   ['microphone', /Microphone/, 'the microphone'],
@@ -54,6 +59,8 @@ function namesAll(root, ids) {
   return !isOpen && [...ids].some((id) => !/Tests$/.test(id));
 }
 
+export const canRenew = (root) => namesAll(root, bundleIds(root));
+
 function isOurs(folder, ids) {
   try {
     return readFileSync(join(folder, OWNER), 'latin1').match(/[\w-]+(?:\.[\w-]+)+/g)?.some((id) => ids.has(id)) === true;
@@ -82,16 +89,7 @@ export async function renewInstalled(root, { id, simulator, dataPath, emulator }
   if (emulator) return assets.length === 0 && Boolean(name) && putCode(root, id, name, code);
   const [newest] = simulator ? appsIn(dataPath, bundleIds(root)) : [];
   const app = newest && readdirSync(newest).find((one) => one.endsWith('.app'));
-  const inside = app && join(newest, app, BUNDLED);
-  if (!inside || !existsSync(join(inside, CODE)) || assets.some((file) => !AS_IT_IS.test(file) || OF_A_PACKAGE.test(file))) return false;
-  if (assets.length > 0 && TRANSFORMS.test(readText(root, 'pubspec.yaml'))) return false;
-  for (const [from, to] of [...assets.map((file) => [join(root, file), file]), [code, CODE]]) {
-    const place = join(inside, to);
-    mkdirSync(dirname(place), { recursive: true });
-    copyFileSync(from, `${place}.new`, constants.COPYFILE_FICLONE);
-    renameSync(`${place}.new`, place);
-  }
-  return true;
+  return Boolean(app) && putInto(join(newest, app), root, code, assets);
 }
 
 const installKey = (id, ids) => [id, ...ids].join(' ');
@@ -188,7 +186,8 @@ function claimed({ id, simulator, emulator }) {
 
 const spoken = (name) => name.toLowerCase().replaceAll('_', ' ');
 
-const isNamed = ({ id, name, alias = '' }, wanted) => id === wanted || [name, alias].some((one) => spoken(one) === spoken(wanted));
+const isMade = ({ asked = '' }, wanted) => NEW.test(wanted) && spoken(asked) === spoken(wanted);
+const isNamed = (device, wanted) => device.id === wanted || isMade(device, wanted) || [device.name, device.alias ?? ''].some((one) => spoken(one) === spoken(wanted));
 const isCalled = ({ name, alias = '' }, wanted) => [name, alias].some((one) => spoken(one).includes(spoken(wanted)));
 
 async function isAnother(root, wanted) {
@@ -201,7 +200,7 @@ export async function isMeant(root, device, wanted) {
 
 export async function onDevice(root, apps, wanted, placeOf) {
   const named = apps.filter((app) => isNamed(placeOf(app), wanted));
-  if (named.length > 0 || apps.length === 0) return named;
+  if (named.length > 0 || apps.length === 0 || NEW.test(wanted)) return named;
   const near = apps.filter((app) => isCalled(placeOf(app), wanted));
   if (near.length > 0 && (await isMeant(root, placeOf(near[0]), wanted))) return near;
   const called = await deviceOf(root, wanted, await simulators(root, bundleIds(root))).catch(() => undefined);
@@ -211,8 +210,41 @@ export async function onDevice(root, apps, wanted, placeOf) {
   });
 }
 
+const madeFor = (root, wanted) => `${process.pid} ${root} ${spoken(wanted)}`;
+const isUnused = ({ name, open }) => name.endsWith(OF_OURS) && !open;
+
+async function removeUnused(known) {
+  for (const { id } of known.filter(isUnused)) {
+    if (readRecord(id, 'device').pid === process.pid || !claim(id, 'device')) continue;
+    await output('xcrun', ['simctl', 'delete', id]);
+    release(id, 'device');
+  }
+}
+
+async function newSimulator(root, wanted, known) {
+  const kind = NEW.exec(wanted)[1] ?? 'iPhone';
+  const { bavail, bsize } = statfsSync(tmpdir());
+  if (bavail * bsize < ROOM) throw new Refusal(`there are only ${(bavail * bsize / GIGABYTE).toFixed(1)} GB free on this computer, and a new simulator takes two or more. Name one that is there, or make room first.`);
+  await removeUnused(known);
+  const { runtimes = [] } = JSON.parse((await output('xcrun', ['simctl', 'list', 'runtimes', '--json'])) || '{}');
+  const [runtime] = runtimes.filter(({ isAvailable, identifier }) => isAvailable && identifier.includes('.iOS-')).sort((one, other) => other.version.localeCompare(one.version, 'en', { numeric: true }));
+  const types = runtime?.supportedDeviceTypes ?? [];
+  const type = types.find(({ name }) => spoken(name) === spoken(kind)) ?? types.filter(({ name }) => spoken(name).includes(spoken(kind)))[0];
+  if (!type) throw new Refusal(`no new simulator can be a "${kind}". There are ${types.map(({ name }) => name).slice(-12).join(', ') || 'none for iOS on this computer'}.`);
+  const id = (await output('xcrun', ['simctl', 'create', `${type.name}${OF_OURS}`, type.identifier, runtime.identifier])).trim();
+  if (!id) throw new Refusal(`a new "${type.name}" could not be made. \`xcrun simctl create\` tells why.`);
+  writeRecord(madeFor(root, wanted), { id }, 'made');
+  return id;
+}
+
 async function deviceOf(root, wanted, known) {
   if (wanted === TEST_DEVICE.id) return TEST_DEVICE;
+  if (NEW.test(wanted)) {
+    const made = readRecord(madeFor(root, wanted), 'made').id;
+    const id = known.some((device) => device.id === made) ? made : await newSimulator(root, wanted, known);
+    const all = known.some((device) => device.id === id) ? known : await simulators(root, bundleIds(root));
+    return { ...all.find((device) => device.id === id), ours: true, asked: wanted };
+  }
   const match = (devices) => devices.find((device) => isNamed(device, wanted)) ?? devices.find((device) => isCalled(device, wanted));
   const others = [];
   for (const more of [() => known, () => androidsOf(root), () => flutterDevices(root)]) {
@@ -306,10 +338,15 @@ export function leaveDevice(id) {
 }
 
 async function closeUnused(id) {
-  const rest = () => (readRecord(id, 'opened').left ?? 0) + STAYS_OPEN - Date.now();
-  while (rest() > 0) await sleep(rest());
-  if ((await isOpenedHere(id)) && (await appsOn(id)).length === 0 && claim(id, 'device')) {
+  const isOfOurs = (await simulators(tmpdir(), [])).some((device) => device.id === id && device.name.endsWith(OF_OURS));
+  const rest = () => (readRecord(id, 'opened').left ?? 0) + (isOfOurs ? MADE_STAYS : STAYS_OPEN) - Date.now();
+  while (rest() > 0) {
+    await sleep(Math.min(rest(), LOOKS_EVERY));
+    if (await isShortOfMemory()) break;
+  }
+  if ((await isOpenedHere(id)) && (isOfOurs || (await appsOn(id)).length === 0) && claim(id, 'device')) {
     await output('xcrun', ['simctl', 'shutdown', id]);
+    if (isOfOurs) await output('xcrun', ['simctl', 'delete', id]);
     release(id, 'device');
   }
 }

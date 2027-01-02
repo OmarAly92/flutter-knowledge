@@ -306,6 +306,10 @@ export class AndroidPhone {
     };
   }
 
+  still() {
+    return done(this.#adb, ['-s', this.id, 'exec-out', 'screencap', '-p'], { encoding: 'buffer' });
+  }
+
   async shot(width, columns = width) {
     const data = gunzipSync(await done(this.#adb, ['-s', this.id, 'exec-out', 'screencap | gzip -1'], { encoding: 'buffer' }));
     return { picture: { type: 'image', data: pngOf(scaled(data, pictureWidth(width))).toString('base64'), mimeType: 'image/png' }, pixels: scaled(data, columns) };

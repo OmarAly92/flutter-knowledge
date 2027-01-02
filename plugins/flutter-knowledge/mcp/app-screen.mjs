@@ -24,7 +24,9 @@ export const TOUCHED = new Set(['field', ...TOGGLES, 'slider', 'wheel', 'native'
 const TAPS = new Set(['button', 'link', 'tappable']);
 const UNPLACED = new Set(['field', 'slider', 'progress bar', 'wheel', 'web page', UNDRAWN]);
 const UNSEEN = /^[\u200b-\u200f\u2060\ufeff]+|[\u200b-\u200f\u2060\ufeff]+$/g;
-const LOADERS = 'shimmer|skeleton|load(?:ing|er)|spin|lottie';
+export const LOADS = 2;
+const MAY_LOAD = 1;
+const LOADERS = { 'shimmer|skeleton': 'bones', 'load(?:ing|er)|spin': 'sign', lottie: 'film' };
 const NATIVE_ENTRIES = ['items', 'destinations', 'labels', 'tabs', 'segments'];
 const NATIVE_NAMES = ['label', 'title', 'text', 'buttonLabel'];
 const NATIVE_CALLS = ['onTap', 'onDestinationSelected', 'onSelected', 'onValueChanged', 'onChanged', 'onPressed'];
@@ -86,8 +88,12 @@ export const WALK = `
   var cards = 0;
   var ready = true;
   var turns = false;
-  var loads = false;
-  final loaders = <Type, bool>{};
+  var loads = 0;
+  final loaders = <Type, String>{};
+  String loaderIn(String name) {
+    ${Object.entries(LOADERS).map(([names, kind]) => `if (RegExp(r'${names}', caseSensitive: false).hasMatch(name)) return '${kind}';`).join(' ')}
+    return '';
+  }
   var behind = 0;
   RenderObject? barrier;
   Iterable<RenderObject> touchedAt(Offset point) {
@@ -213,6 +219,25 @@ export const WALK = `
     } catch (_) {
       return null;
     }
+  }
+  int loadsIn(Element element, String kind) {
+    final enabled = tried(() => (element.widget as dynamic).enabled);
+    final isMark = enabled is bool && RegExp(r'skeleton(?!izer)', caseSensitive: false).hasMatch(element.widget.runtimeType.toString());
+    if (kind == 'bones' && enabled == true && !isMark) return ${LOADS};
+    var isBlank = enabled != false && !isMark;
+    var moves = false;
+    void seek(Element child) {
+      final dynamic widget = child.widget;
+      final name = widget.runtimeType.toString();
+      if (name == 'RawGestureDetector' || kind == 'bones' && widget is RawImage && widget.image != null || widget is RichText && widget.text.toPlainText().runes.any((rune) => rune > 0x20 && rune < 0xE000 || rune > 0xF8FF && rune < 0xF0000 && rune != 0xFFFC)) isBlank = false;
+      if (!moves && (name.endsWith('Transition') || name.startsWith('Animated'))) {
+        final dynamic drive = name.contains('Fade') ? tried(() => widget.opacity) : tried(() => widget.listenable);
+        moves = const [AnimationStatus.forward, AnimationStatus.reverse].contains(tried(() => drive.status));
+      }
+      if (isBlank) onStage(child).forEach(seek);
+    }
+    seek(element);
+    return !isBlank ? 0 : kind == 'bones' || kind == 'sign' && moves ? ${LOADS} : ${MAY_LOAD};
   }
   String nameOf(dynamic one) {
     for (final text in [one, ${read('one', NATIVE_NAMES)}]) {
@@ -436,7 +461,8 @@ export const WALK = `
       return;
     }
     final name = widget.runtimeType.toString();
-    if (!loads && (loaders[widget.runtimeType] ??= RegExp(r'${LOADERS}', caseSensitive: false).hasMatch(name))) loads = tried(() => (widget as dynamic).enabled) != false;
+    final loader = loads == ${LOADS} ? '' : loaders[widget.runtimeType] ??= loaderIn(name);
+    if (loader != '') loads = math.max(loads, loadsIn(element, loader));
     if (name == '_ModalScopeStatus' && const [AnimationStatus.forward, AnimationStatus.reverse].contains(tried(() => (widget as dynamic).route.animation.status))) turns = true;
     if (name == 'ModalBarrier') {
       final box = element.findRenderObject();
@@ -634,7 +660,7 @@ export const EXACT_LOOK = looking(
   final typing = aroundFocus<EditableTextState>();
   if (typing != null) moving.remove(tickOf(tickerOf(typing._backingCursorBlinkOpacityController)));
   final loading = PaintingBinding.instance.imageCache.pendingImageCount;`,
-    `, '\${view.flutterView.viewInsets.bottom / view.flutterView.devicePixelRatio}', moving.join(' '), timers(undoing(aroundFocus<UndoHistoryState<TextEditingValue>>())).join(' '), asked().join(' '), '\$loading', '\${WidgetsBinding.instance.lifecycleState?.name ?? ''}', '\${view.flutterView.viewPadding.top / view.flutterView.devicePixelRatio}', natives.join(' '), called().join(' '), '\${turns ? 1 : 0}', '\${loads ? 1 : 0}', unread.entries.map((one) => '\${one.key}: \${one.value}').join('\\u{1d}')`,
+    `, '\${view.flutterView.viewInsets.bottom / view.flutterView.devicePixelRatio}', moving.join(' '), timers(undoing(aroundFocus<UndoHistoryState<TextEditingValue>>())).join(' '), asked().join(' '), '\$loading', '\${WidgetsBinding.instance.lifecycleState?.name ?? ''}', '\${view.flutterView.viewPadding.top / view.flutterView.devicePixelRatio}', natives.join(' '), called().join(' '), '\${turns ? 1 : 0}', '\$loads', unread.entries.map((one) => '\${one.key}: \${one.value}').join('\\u{1d}')`,
   ),
 );
 
@@ -698,7 +724,7 @@ export function readScreen(report, iconName = () => '') {
     natives: natives ? natives.split(' ').map((area) => area.split(',').map(Number)) : [],
     called: called ? called.split(' ') : [],
     turns: turns === '1',
-    loads: loads === '1',
+    loads: Number(loads ?? 0),
     unread: unread ? unread.split('\u001d') : [],
     items: noted(numbered(withoutTwins(items.map(([kind, text, marks, x, y, place, value, id, look], index) => {
       const isGlyph = kind === 'icon' && !text;
@@ -948,9 +974,12 @@ export function briefLines({ brief = [] }) {
   return brief.length > 0 ? [`Shown for a moment: ${brief.slice(0, MAX_BRIEF).map(quoted).join(', ')}${brief.length > MAX_BRIEF ? ` and ${brief.length - MAX_BRIEF} more` : ''}`] : [];
 }
 
-export function faultLines(items, told = []) {
+export function faultsIn(items) {
   const faulty = items.filter(({ kind, place, marks }) => kind !== 'read aloud' && place !== 'covered' && marks.some((mark) => FAULT.test(mark)));
-  const lines = faulty.map((item) => `${line(item, true)}${item.place === 'off' ? ', out of view' : ''}`);
-  const fresh = [...new Set(lines)].filter((text) => !told.includes(text));
+  return faulty.map((item) => ({ text: `${line(item, true)}${item.place === 'off' ? ', out of view' : ''}`, x: Number(item.x), y: Number(item.y), isOff: item.place === 'off' }));
+}
+
+export function faultLines(items, told = []) {
+  const fresh = [...new Set(faultsIn(items).map(({ text }) => text))].filter((text) => !told.includes(text));
   return [...fresh.slice(0, MAX_FAULTS), ...(fresh.length > MAX_FAULTS ? [`…and ${fresh.length - MAX_FAULTS} more like these`] : [])];
 }

@@ -12,6 +12,7 @@ const MAX_TEXT = 200;
 const MAX_FAILURE = 300;
 const LATER = Number.MAX_SAFE_INTEGER;
 const SWITCHED = 101;
+const READS = ['GET', 'HEAD', 'OPTIONS'];
 const NO_BODY = [204, 304];
 const UNREAD = 500000;
 const EVENTS = /^text\/event-stream/i;
@@ -196,9 +197,14 @@ export class AppRequests {
     return (await this.#recent()).sent;
   }
 
-  async pending() {
+  async pending(since = Infinity) {
     const { sent, now } = await this.#recent();
-    return sent.filter((one) => !failureOf(one) && !isAnswered(one, now)).map(({ id }) => id);
+    const endOf = ({ response }) => response?.endTime ?? response?.startTime ?? Infinity;
+    const isOpen = (one) => !failureOf(one) && !isAnswered(one, now);
+    const changed = Math.max(0, ...sent.filter(({ method }) => !READS.includes(method)).map((one) => (isOpen(one) ? Infinity : failureOf(one) ? 0 : endOf(one))));
+    const isNews = (one) => !isOpen(one) && !failureOf(one) && one.response?.statusCode < 400 && endOf(one) > Math.max(since, changed);
+    const isRepeat = ({ id, method, uri, startTime }) => method === 'GET' && sent.some((other) => other.id !== id && other.method === method && other.uri === uri && isNews(other) && endOf(other) <= startTime);
+    return { now, open: sent.filter(isOpen).map((one) => ({ id: one.id, name: `${one.method} ${one.uri}`, age: (now - one.startTime) / 1000, isRepeat: isRepeat(one) })) };
   }
 
   line(sent) {

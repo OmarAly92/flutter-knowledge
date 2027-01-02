@@ -7,7 +7,9 @@ import 'package:flutter/material.dart';
 
 const _server = String.fromEnvironment('SERVER');
 final _client = Dio(BaseOptions(baseUrl: _server));
-final _kept = File('${Directory.systemTemp.path}/running_app_notes.json');
+final _kept = File(
+  '${Directory.systemTemp.path}/running_app_notes_${Uri.parse(_server).port}.json',
+);
 
 Future<void> share() async {
   try {

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shutil
@@ -5,6 +6,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -50,18 +52,22 @@ EVERY = sorted([PAGE, STORE, PROFILE, WHOLE, TEXTS, TOLD])
 
 
 FLUTTER = """#!/usr/bin/env python3
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 from pathlib import Path
 state = json.loads(Path(STATE).read_text())
 args = sys.argv[1:]
 with open(LOG, 'a') as log:
     log.write(json.dumps(['flutter', *args]) + chr(10))
 if 'build/flutter_knowledge_assets_test.dart' in args[-1]:
+    time.sleep(state.get('bundles for', 0))
     Path('build/unit_test_assets').mkdir(parents=True, exist_ok=True)
     Path('build/unit_test_assets/AssetManifest.bin').write_text('')
     sys.exit(0)
 if '--reporter' in args and state.get('old'):
     sys.exit(64)
+if state.get('says first'):
+    print(state['says first'], flush=True)
+    time.sleep(state['runs for'])
 if state.get('waits'):
     child = subprocess.Popen(['sleep', '60'])
     with open(LOG, 'a') as log:
@@ -71,7 +77,7 @@ print(state.get('said', ''))
 sys.exit(state.get('code', 0))
 """
 COMPILER = """#!/usr/bin/env python3
-import json, sys
+import json, sys, time
 from pathlib import Path
 args = sys.argv[1:]
 output = args[args.index('--output-dill') + 1]
@@ -81,6 +87,7 @@ def note(*what):
         log.write(json.dumps(['compiler', *what]) + chr(10))
 note('starts', '--initialize-from-dill' in args)
 def answer():
+    time.sleep(json.loads(Path(STATE).read_text()).get('compiles for', 0))
     entry = Path(roots[1], 'entry.dart').read_text()
     seen, waiting = set(), [line.split("'")[1].split('///')[1] for line in entry.splitlines() if line.startswith("import 'org-dartlang-root")]
     while waiting:
@@ -152,6 +159,9 @@ for line in sys.stdin:
             sys.exit(9)
         if one == 'waits':
             time.sleep(60)
+        if isinstance(one, dict) and 'sleeps' in one:
+            time.sleep(one['sleeps'])
+            continue
         tell(one)
     tell({'over': True, 'memory': 1})
 """
@@ -161,6 +171,19 @@ TEN_IDLE_CORES = """
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 Object.assign(os, { availableParallelism: () => 10, loadavg: () => [1, 1, 1] });
+syncBuiltinESMExports();
+"""
+
+
+A_HUNDRED_TIMES_FASTER = """
+import { syncBuiltinESMExports } from 'node:module';
+import children from 'node:child_process';
+const [timeout, interval, now, start, run] = [globalThis.setTimeout, globalThis.setInterval, Date.now, Date.now(), children.execFile];
+const sooner = (wait) => (wait >= 20000 ? wait / 100 : wait);
+globalThis.setTimeout = (work, wait, ...more) => timeout(work, sooner(wait), ...more);
+globalThis.setInterval = (work, wait, ...more) => interval(work, wait >= 5000 ? wait / 100 : wait, ...more);
+Date.now = () => start + (now() - start) * 100;
+children.execFile = (command, args, options, done) => run(command, args, { ...options, timeout: options.timeout >= 600000 ? options.timeout / 600 : options.timeout }, done);
 syncBuiltinESMExports();
 """
 
@@ -883,7 +906,7 @@ class RunTests(ProjectCase):
         told = self.run_tests('--name', 'works', code=1)
         self.assertRegex(told, r'^Some tests failed in [\d.]+ s\. .*This was `flutter test`, since the faster way does not work here\.\n\+0 -1: test/trips_page_test\.dart: works \[E\]\n  Expected: <2>$')
         quiet = ['--reporter', 'failures-only']
-        self.assertEqual(self.calls('flutter', 'compiler', 'test'), [['flutter', 'test', '--no-pub', *quiet, '--plain-name', 'works', WHOLE, PAGE]])
+        self.assertEqual(self.calls('flutter', 'compiler', 'test'), [['flutter', 'test', '--no-pub', *quiet, '--plain-name', 'works', PAGE, WHOLE]])
         self.tell(old=True)
         self.assertRegex(self.run_tests('--all'), r'^All tests passed in [\d.]+ s\. This was `flutter test`')
         self.assertEqual(self.calls('flutter'), [['test', '--no-pub', *quiet], ['test', '--no-pub']])
@@ -894,12 +917,743 @@ class RunTests(ProjectCase):
         self.assertIn('This was `flutter test`', self.run_tests('--all'))
 
 
+class LongRunTests(ProjectCase):
+    STAYS = 0.3
+    REST = r'The other \d+ go on by themselves, for about [\d]+ (?:seconds|minutes)\. Go on with other work meanwhile and send the same call again for the rest\. You are not done before it has told you that all of them passed\.(?:\nAnalysis of .*)?'
+
+    def setUp(self):
+        super().setUp()
+        faster = self.base / 'faster.mjs'
+        faster.write_text(A_HUNDRED_TIMES_FASTER)
+        self.env['NODE_OPTIONS'] += f' --import={faster.as_uri()}'
+        self.card = 'lib/feature/trips/trip_card.dart'
+
+    def many(self, count, stays=STAYS, **tests):
+        self.far = [f'test/far/page_{index:02}_test.dart' for index in range(count)]
+        self.write({'lib/feature/trips/tiles.dart': "import 'trip_card.dart';\n\nclass Tiles extends StatelessWidget {}\n", **dict.fromkeys(self.far, "import 'package:shop/feature/trips/tiles.dart';\n\nvoid main() {}\n"),
+                    'test/trip_card_test.dart': "import 'package:shop/feature/trips/trip_card.dart';\n\nvoid main() {}\n"})
+        self.commit()
+        shows = lambda *names: {'built': [*names, 'TripCard']}
+        self.works = {**{file: [{'sleeps': stays}, {'test': f'{Path(file).stem} opens', 'ms': 3}, shows('Tiles')] for file in self.far}, 'test/trip_card_test.dart': [{'test': 'works', 'ms': 3}, shows()], PAGE: [{'test': 'works', 'ms': 3}, shows('TripsPage')], WHOLE: [{'test': 'works', 'ms': 3}, shows('TripsPage')]}
+        self.install({'tests': {**self.works, **tests}})
+        self.session = Session(self)
+        self.addCleanup(self.session.close)
+
+    def known(self):
+        self.change(self.card, 'icon', 'sign')
+        while 'so far' in (told := self.session.ask()) or 'No test has run' in told:
+            pass
+        self.calls('test')
+        return told
+
+    def ran(self):
+        return [call[0] for call in self.calls('test')]
+
+    def hook(self, **given):
+        done = subprocess.run([NODE, str(PLUGIN / 'hooks/dart-stop-check.mjs')], cwd=self.project, env={**self.env, 'FLUTTER_KNOWLEDGE_HOT_RELOAD': '0'}, input=json.dumps({'cwd': str(self.project), 'session_id': 's1', **given}), capture_output=True, text=True, timeout=60)
+        self.assertEqual((done.returncode, done.stderr), (0, ''))
+        return json.loads(done.stdout).get('reason', '') if done.stdout else ''
+
+    def test_a_short_run_is_told_at_once_and_whole(self):
+        self.many(4, stays=0.02)
+        self.change(self.card, 'icon', 'sign')
+        told = self.whole()
+        self.assertRegex(told, r'^All 7 tests of 7 files passed in \d+(?:\.\d)? s\. These are what your changes can touch, of 11 files; `all` runs every one, once before you are done\.\nAnalysis of the changed Dart file: nothing to fix\.$')
+        self.assertEqual(len(self.ran()), 7)
+
+    def test_a_long_run_answers_in_time_and_goes_on_by_itself(self):
+        self.many(36)
+        self.known()
+        self.change(self.card, 'sign', 'mark')
+        begun = time.monotonic()
+        told = self.session.ask()
+        self.assertLess(time.monotonic() - begun, 2.5)
+        self.assertRegex(told, rf'^All \d+ tests passed so far, in \d+ of 39 files, after 1[2-9]\d s\.\n{self.REST}$')
+        begun = time.monotonic()
+        whole = self.session.ask()
+        self.assertRegex(whole, r'^All 39 tests of 39 files passed in \d+ s\. These are what your changes can touch, of 43 files')
+        self.assertEqual(sorted(self.ran()), sorted([*self.far, 'test/trip_card_test.dart', PAGE, WHOLE]), 'nothing ran twice')
+        self.assertRegex(self.session.ask(), r'nothing has changed since, so nothing ran again\.')
+
+    def test_a_long_run_waits_its_turn_on_a_crowded_computer(self):
+        in_line = (r'^No test has run yet\. This computer is busy with the tests of `\w+` \(for -?\d+ (?:s|min)\) and the tests of `\w+` \(for -?\d+ (?:s|min)\), so this waits its turn\. It begins at \d\d:\d\d at the latest, whatever still runs then\. '
+                   r'Tell the user so in one line and go on with other work: the run begins by itself, and the same call again waits for it\. When the user says to start now, add `"now": true`, never by yourself\.')
+
+        def crowd(times=100):
+            other = subprocess.Popen(['sleep', '60'])
+            self.addCleanup(other.wait)
+            self.addCleanup(other.kill)
+            turns = self.base / 'tmp/fk-turns'
+            turns.mkdir(exist_ok=True)
+            for name in ('club', 'bank'):
+                (turns / f'{name}.json').write_text(json.dumps({'key': name, 'kind': 'tests', 'what': f'the tests of `{name}`', 'pid': other.pid, 'at': 1, 'begun': time.time() * 1000 + 600000}))
+            return other
+
+        self.many(36)
+        self.known()
+        other = crowd()
+        self.change(self.card, 'sign', 'mark')
+        begun = time.monotonic()
+        self.assertRegex(self.session.ask(), in_line)
+        self.assertLess(time.monotonic() - begun, 2, 'it is told at once')
+        self.assertIn('`run_tests` still runs: ', self.hook(), 'the turn of the agent does not end before')
+        self.assertEqual(self.ran(), [])
+        other.kill()
+        other.wait()
+        while 'so far' in (told := self.session.ask()) or 'No test has run' in told:
+            pass
+        self.assertRegex(told, r'^All 39 tests of 39 files passed')
+        crowd()
+        self.change(self.card, 'mark', 'sign')
+        self.assertRegex(self.session.ask(), in_line)
+        begun = time.monotonic()
+        while 'so far' in (told := self.session.ask(now=True)) or 'No test has run' in told:
+            self.assertNotIn('waits its turn', told, 'the user wants it now')
+        self.assertRegex(told, r'^All 39 tests of 39 files passed')
+        self.change('test/trip_card_test.dart', '{}', '{ }')
+        self.assertRegex(self.session.ask(), r'^The 1 test of 1 file passed', 'a small run goes beside them')
+        self.change(self.card, 'sign', 'mark')
+        self.assertRegex(self.session.ask(), in_line)
+        begun = time.monotonic()
+        while 'so far' in (told := self.session.ask()) or 'No test has run' in told:
+            pass
+        self.assertRegex(told, r'^All 39 tests of 39 files passed', 'five minutes are the longest wait')
+        self.assertEqual(sorted(path.stem for path in (self.base / 'tmp/fk-turns').glob('*.json')), ['bank', 'club'], 'it leaves nothing behind')
+
+    def test_what_fails_next_to_the_change_is_told_before_the_rest_has_run(self):
+        fails = [{'test': 'shows the sign', 'ms': 3, 'errors': [{'error': 'Expected: a sign', 'stack': 'package:shop/feature/trips/trip_card.dart:4:3'}]}, {'built': ['TripCard']}]
+        self.many(36)
+        self.known()
+        self.change(self.card, 'sign', 'mark')
+        self.tell(tests={**self.works, 'test/trip_card_test.dart': fails})
+        told = self.session.ask()
+        self.assertRegex(told, rf'^1 of \d tests? failed so far, in \d of 39 files, after [\d.]+ s\. These are the nearest to your change\.\n- `test/trip_card_test\.dart` "shows the sign" at lib/feature/trips/trip_card\.dart:4:\n  Expected: a sign\n{self.REST}$')
+        self.assertIn('test/trip_card_test.dart', self.ran()[:6])
+        self.assertRegex(self.session.ask(), r'^1 of 39 tests of 39 files failed', 'the same call has the rest')
+        self.ran()
+        self.tell(tests=self.works)
+        self.change('test/trip_card_test.dart', '{}', '{ }')
+        self.assertRegex(self.whole(), r'^The 1 test of 1 file passed in [\d.]+ s\. These are what .* 38 more files passed before, the first of them (?:\d+ min|a moment) ago, and nothing that they use has changed since\.')
+        self.assertEqual(self.ran(), ['test/trip_card_test.dart'])
+
+    def test_a_change_while_it_runs_stops_it_and_keeps_what_it_has_learned(self):
+        self.many(36)
+        self.known()
+        self.change(self.card, 'sign', 'mark')
+        self.session.ask()
+        before = set(self.ran())
+        self.change('test/far/page_00_test.dart', '{}', '{ }')
+        while 'so far' in (told := self.session.ask()):
+            pass
+        again = self.ran()
+        self.assertRegex(told, r'^All \d+ tests of \d+ files passed in \d+ s\. .* \d+ more files passed before')
+        self.assertIn('test/far/page_00_test.dart', again)
+        self.assertLess(len(before.intersection(again)), 10, 'only what was still under way ran once more')
+        self.assertEqual(before.union(again), {*self.far, 'test/trip_card_test.dart', PAGE, WHOLE})
+        self.change(self.card, 'mark', 'sign')
+        self.session.ask()
+        self.assertGreater(len(self.ran()), 10, 'what every one of them uses has changed')
+
+    def test_another_call_comes_first_and_the_long_one_goes_on_after_it(self):
+        self.many(36)
+        self.known()
+        self.change(self.card, 'sign', 'mark')
+        self.session.ask()
+        before = self.ran()
+        self.assertRegex(self.whole(tests=[PROFILE]), r'^The 1 test of 1 file passed')
+        meanwhile = self.ran()
+        self.assertEqual((meanwhile[-1], meanwhile.count(PROFILE)), (PROFILE, 1), 'the long one stops for it')
+        before += meanwhile
+        while 'so far' in (told := self.session.ask()):
+            pass
+        self.assertIn('more files passed before', told)
+        self.assertLess(len(set(before).intersection(self.ran())), 10)
+
+    def test_only_what_a_later_change_can_touch_runs_again(self):
+        texts, keys = 'assets/translations/en.json', 'lib/core/l10n/locale_keys.g.dart'
+        self.many(4, stays=0.01, **{PROFILE: [{'test': 'works', 'ms': 3}, {'built': ['ProfilePage']}], STORE: [{'test': 'works', 'ms': 3}, {'built': []}], TEXTS: [{'test': 'works', 'ms': 3}, {'built': []}], TOLD: [{'test': 'works', 'ms': 3}, {'built': []}]})
+        every = [*self.far, 'test/trip_card_test.dart', PAGE, WHOLE]
+        cards = sorted(every)
+        for title, change, expected in (
+            ('the first time', lambda: self.change(self.card, 'icon', 'sign'), cards),
+            ('the same again, saved once more', lambda: (self.project / self.card).write_text((self.project / self.card).read_text()), []),
+            ('a commit, which changes no file', self.commit, []),
+            ('a text that another page shows', lambda: self.change(texts, '"Me"', '"You"'), [PROFILE, TEXTS]),
+            ('another text of the same file', lambda: self.change(texts, 'One trip', 'A trip'), [TEXTS]),
+            ('a new key', lambda: (self.change(texts, '"title": "You"', '"title": "You", "name": "Name"'), self.change(keys, "  static const profile_title", "  static const profile_name = 'profile.name';\n  static const profile_title")), [TEXTS]),
+            ('that key again', lambda: self.change(keys, "'profile.name'", "'profile.names'"), []),
+            ('the card, and back', lambda: self.change(self.card, 'sign', 'mark'), cards),
+            ('back to what had passed before', lambda: self.change(self.card, 'mark', 'sign'), None),
+            ('a test', lambda: self.change(self.far[0], '{}', '{ }'), [self.far[0]]),
+            ('the config of a folder', lambda: self.write({'test/far/flutter_test_config.dart': 'void testExecutable() {}'}), self.far),
+            ('what no test sees', lambda: self.write({'README.md': 'shop', 'ios/Podfile': 'pod'}), []),
+            ('a package', lambda: self.change('pubspec.lock', '5.0.0', '5.1.0'), [WHOLE, PAGE, STORE]),
+        ):
+            with self.subTest(title):
+                change()
+                told = self.whole()
+                ran = sorted(self.ran())
+                if expected is None:
+                    self.assertLessEqual(set(ran), set(cards))
+                    continue
+                self.assertEqual(ran, sorted(expected), told)
+                self.assertRegex(told, r'^(?:All|The) \d+ tests? of \d+ files? passed' if expected else r'nothing (?:ran again|that (?:they|it) uses? has changed since|has changed since)|^No test reaches')
+        self.assertRegex(self.whole(all=True), r'^All 8 tests of 8 files passed in [\d.]+ s\. 3 more files passed before,', 'nothing has changed since those')
+        self.assertEqual(len(self.ran()), 8)
+
+    def test_two_that_ask_the_same_get_one_run(self):
+        self.many(36)
+        self.known()
+        self.change(self.card, 'sign', 'mark')
+        self.session.start()
+        self.session.start()
+        told = [json.loads(self.session.process.stdout.readline())['result']['content'][0]['text'] for _ in range(2)]
+        self.assertIn('so far, in', told[0])
+        self.assertRegex(told[1], r'^All 39 tests of 39 files passed')
+        self.assertEqual(len(self.ran()), 39)
+        for old, new, later in (('mark', 'badge', 1), ('badge', 'label', 0)):
+            with self.subTest('the first one leaves', after=later):
+                self.change(self.card, old, new)
+                self.session.start()
+                self.session.start()
+                time.sleep(later)
+                self.session.send('notifications/cancelled', params={'requestId': self.session.count - 1})
+                answers = {told['id']: told['result']['content'][0]['text'] for told in (json.loads(self.session.process.stdout.readline()) for _ in range(2))}
+                self.assertIn('This run was stopped.', answers[self.session.count - 1])
+                other = answers[self.session.count]
+                self.assertIn('All 39 tests of 39 files passed', self.session.ask() if 'so far' in other else other)
+                self.assertEqual(len(self.ran()), 39, 'it goes on for the other one')
+
+    def test_the_end_of_a_turn_waits_for_the_rest(self):
+        self.env['CLAUDE_CODE_SESSION_ID'] = 's1'
+        fails = [{'sleeps': 0.3}, {'test': 'opens', 'ms': 3, 'errors': [{'error': 'Expected: a door', 'stack': ''}]}]
+        self.many(36)
+        self.known()
+        self.assertEqual(self.hook(), '')
+        self.change(self.card, 'sign', 'mark')
+        self.tell(tests={**self.works, self.far[-1]: fails})
+        self.session.ask()
+        self.assertRegex(self.hook(), r'^`run_tests` still runs: \d+ of 39 test files are left\. Send the same call again for the rest before you report\.$')
+        self.assertEqual(self.hook(session_id='s2'), '', 'it is not the run of this session')
+        for _ in range(60):
+            time.sleep(0.1)
+            if 'has ended' in (said := self.hook()):
+                break
+        self.assertRegex(said, r'^The `run_tests` that went on by itself has ended:\n1 of 39 tests of 39 files failed, in \d+ s\..*\n- `test/far/page_35_test\.dart` "opens":\n  Expected: a door')
+        self.assertEqual(self.hook(), '', 'it is told once')
+        self.change(self.card, 'mark', 'sign')
+        self.session.ask()
+        self.session.process.kill()
+        self.session.process.wait()
+        self.assertEqual(self.hook(), '', 'nobody waits for a server that is gone')
+
+    def test_the_end_of_a_turn_is_held_only_while_something_moves(self):
+        self.install()
+        run = {'pid': os.getpid(), 'session': 's1', 'at': 1, 'count': 90}
+
+        def tell(**facts):
+            for path in (self.base / 'tmp').glob('flutter-knowledge-test run-*'):
+                path.unlink()
+            known = {**run, **facts}
+            key = f"{self.project}\n{known['session'] or ''}"
+            (self.base / 'tmp' / f'flutter-knowledge-test run-{hashlib.sha256(key.encode()).hexdigest()}.json').write_text(json.dumps(known))
+
+        holds = lambda **given: 'still runs' in self.hook(**given)
+        tell(done=3)
+        self.assertTrue(holds())
+        self.assertFalse(holds(stop_hook_active=True), 'nothing has moved since')
+        for done in (10, 20, 30, 40, 50):
+            tell(done=done)
+            self.assertTrue(holds(stop_hook_active=True))
+        tell(done=60)
+        self.assertFalse(holds(stop_hook_active=True), 'six times are enough')
+        self.assertTrue(holds(), 'another turn')
+        tell(done=5, at=2)
+        self.assertTrue(holds(stop_hook_active=True), 'another run')
+        for _ in range(5):
+            tell(done=0, at=3, isPlain=True)
+            self.assertTrue(holds(stop_hook_active=True), 'flutter test itself does not say how far it is')
+        tell(done=3)
+        self.assertEqual(self.hook(background_tasks=[{'type': 'subagent', 'status': 'running'}]), '', 'it may be the run of an agent that still works')
+        for facts in ({'pid': 999999}, {'session': 's9'}):
+            with self.subTest(facts):
+                tell(done=3, **facts)
+                self.assertEqual(self.hook(), '')
+        tell(done=3, session=None)
+        self.assertTrue(holds(), 'a harness that gives its server no session')
+        tell(done=90, isOver=True, isGood=True, said='All 90 tests of 90 files passed in 300 s.')
+        self.assertEqual(self.hook(stop_hook_active=True), 'The `run_tests` that went on by itself has ended:\nAll 90 tests of 90 files passed in 300 s.')
+        self.assertEqual(list((self.base / 'tmp').glob('flutter-knowledge-test run-*')), [])
+        tell(done=3)
+        next((self.base / 'tmp').glob('flutter-knowledge-test run-*')).write_text('{broken')
+        self.assertEqual(self.hook(), '')
+
+    def test_flutter_test_does_not_hold_the_agent_either(self):
+        self.many(3)
+        self.write({'dart_test.yaml': 'retry: 2\n'})
+        self.tell(**{'says first': 'test/app_test.dart: opens [E]', 'runs for': 3, 'code': 1, 'said': 'Some tests failed.'})
+        self.change(self.card, 'icon', 'sign')
+        told = self.session.ask()
+        self.assertRegex(told, r'^`flutter test` still runs every test, for 1[2-9]\d s so far, since the faster way does not work here\. So far it says:\ntest/app_test\.dart: opens \[E\]\nIt goes on by itself\. Go on with other work')
+        self.assertRegex(self.session.ask(), r'^Some tests failed in \d+ s\. This was `flutter test`')
+        self.assertEqual(len(self.calls('flutter')), 1)
+
+    def test_what_comes_before_the_first_test_does_not_hold_it_either(self):
+        self.many(3)
+        self.change(self.card, 'icon', 'sign')
+        self.tell(tests=self.works, **{'bundles for': 1.5})
+        self.assertRegex(self.session.ask(), r'^No test has run yet, after 1[2-9]\d s: it still bundles the assets\.\nAll 6 go on by themselves')
+        self.assertRegex(self.whole(), r'^All 6 tests of 6 files passed')
+        self.assertEqual([call[-1].split('/')[-1] for call in self.calls('flutter')], ['flutter_knowledge_assets_test.dart'], 'flutter test never ran them')
+
+    def crowd(self, seconds=100):
+        other = subprocess.Popen(['sleep', str(seconds)])
+        threading.Thread(target=other.wait, daemon=True).start()
+        self.addCleanup(other.kill)
+        (self.base / 'tmp/fk-turns').mkdir(exist_ok=True)
+        for name in ('club', 'bank'):
+            (self.base / f'tmp/fk-turns/{name}.json').write_text(json.dumps({'key': name, 'kind': 'tests', 'what': f'the tests of `{name}`', 'pid': other.pid, 'at': 1, 'begun': time.time() * 1000 + 3600000}))
+
+    def whole(self, **asked):
+        while 'so far' in (told := self.session.ask(**asked)) or 'No test has run' in told:
+            pass
+        return told
+
+    def test_two_agents_in_one_checkout_both_get_their_answer(self):
+        slow = [{'sleeps': 1}, {'test': 'works', 'ms': 3}]
+        self.env['CLAUDE_CODE_SESSION_ID'] = 's1'
+        self.many(36, **{PAGE: slow, STORE: slow})
+        self.whole(tests=[PROFILE])
+        for test in (PAGE, STORE):
+            self.session.start(tests=[test])
+        answers = [json.loads(self.session.process.stdout.readline())['result']['content'][0]['text'] for _ in range(2)]
+        for answer in answers:
+            self.assertRegex(answer, r'^The 1 test of 1 file passed')
+        self.env['CLAUDE_CODE_SESSION_ID'] = 's2'
+        other = Session(self)
+        self.addCleanup(other.close)
+        for one in (self.session, other):
+            one.start(all=True)
+        for one in (self.session, other):
+            self.assertIn('so far', json.loads(one.process.stdout.readline())['result']['content'][0]['text'])
+        said = {'s1': '', 's2': ''}
+        for _ in range(80):
+            for session in said:
+                said[session] += self.hook(session_id=session)
+            if all('has ended' in told for told in said.values()):
+                break
+            time.sleep(0.1)
+        self.assertEqual([told.count('has ended') for told in said.values()], [1, 1], 'each session hears of its own run')
+
+    def test_an_end_that_nobody_waited_for_is_told_for_what_it_is(self):
+        self.env['CLAUDE_CODE_SESSION_ID'] = 's1'
+        self.many(36)
+        self.known()
+
+        def ended():
+            for _ in range(100):
+                if 'has ended' in (said := self.hook()):
+                    return said
+                time.sleep(0.1)
+            self.fail('it never ended')
+
+        self.change(self.card, 'sign', 'mark')
+        self.session.ask()
+        self.change(self.card, 'mark', 'WRONG')
+        self.assertRegex(ended(), r'The `run_tests` that went on by itself has ended, but the code has changed since it began, so this is about the older one\. Send the same call again:\nAll 39 tests')
+        self.change(self.card, 'WRONG', 'badge')
+        self.session.ask()
+        store, = (self.base / 'tmp/flutter-knowledge-tests').iterdir()
+        (store / 'built.json').unlink()
+        (store / 'built.json').mkdir()
+        (store / 'built.json/x').write_text('')
+        self.assertRegex(ended(), r'has ended:\nIt ended with an error of its own: \S')
+
+    def test_what_passed_counts_no_more_when_something_outside_of_the_code_is_new(self):
+        config, lock = self.project / '.dart_tool/package_config.json', 'android/app/src/main/AndroidManifest.xml'
+        known = json.loads(config.read_text())
+        reads = 'test/manifest_test.dart'
+        self.many(3, **{reads: [{'test': 'works', 'ms': 3}]})
+        self.write({reads: f"import 'dart:io';\n\nvoid main() => File('{lock}').readAsStringSync();\n", lock: '<manifest/>'})
+        self.commit()
+        self.git('branch', 'other')
+        self.git('checkout', '-q', 'other')
+        self.write({lock: '<manifest><broken/></manifest>'})
+        self.commit()
+        self.git('checkout', '-q', '-')
+        stamp = self.sdk / 'bin/cache/engine.stamp'
+        stamp.write_text('one')
+
+        def upgrade():
+            stamp.write_text('two')
+            config.write_text(json.dumps({**known, 'flutterVersion': '3.44.0'}))
+
+        for number, (title, change) in enumerate((('another Flutter', upgrade), ('another package', lambda: config.write_text(json.dumps({**known, 'generated': 'later'}))))):
+            with self.subTest(title):
+                self.change(self.card, ('icon', 'sign')[number], ('sign', 'mark')[number])
+                self.assertRegex(self.whole(), r'^All 6 tests of 6 files passed')
+                self.ran()
+                change()
+                self.assertRegex(self.whole(), r'^All 6 tests of 6 files passed in \S+ s\.')
+                self.assertEqual(len(self.ran()), 6)
+        self.git('checkout', '-q', self.card)
+        self.change(reads, 'void main()', 'void  main()')
+        self.assertRegex(self.whole(), r'^The 1 test of 1 file passed')
+        self.ran()
+        self.git('stash', '-q')
+        self.git('checkout', '-q', 'other')
+        self.git('stash', 'pop', '-q')
+        self.whole()
+        self.assertEqual(self.ran(), [reads], 'another branch has another file that it reads')
+
+    def test_a_file_that_was_right_for_a_moment_proves_nothing(self):
+        self.many(36)
+        self.known()
+        tiles = self.project / 'lib/feature/trips/tiles.dart'
+        right = tiles.read_text()
+        wrong = right.replace('{}', '{\n  final broken = WRONG;\n}')
+        self.change(self.card, 'sign', 'mark')
+        self.tell(tests={**self.works, 'test/trip_card_test.dart': [{'sleeps': 0.8}, *self.works['test/trip_card_test.dart']]})
+        tiles.write_text(wrong)
+        self.calls('compiler')
+        seen = lambda kind: sum(json.loads(line)[:len(kind)] == kind for line in self.log.read_text().splitlines()) if self.log.exists() else 0
+        self.session.start()
+        for kind, times, text in ((['test'], 1, right), (['compiler', 'recompile'], 2, wrong)):
+            while seen(kind) < times:
+                time.sleep(0.02)
+            time.sleep(0.15)
+            tiles.write_text(text)
+        told = json.loads(self.session.process.stdout.readline())['result']['content'][0]['text']
+        self.assertIn('passed', told)
+        if 'so far' in told:
+            self.whole()
+        self.assertRegex(self.whole(), r'^(?:The tests do not compile|\d+ tests? of .* did not run)', 'the code of now has to be tried')
+
+    def test_edits_between_its_calls_cost_an_agent_no_place_in_the_line(self):
+        self.many(36)
+        self.known()
+        self.crowd()
+        begun = time.monotonic()
+        for number in range(12):
+            path = self.project / self.card
+            path.write_text(path.read_text() + f'// step {number}\n')
+            if 'this waits its turn' not in self.session.ask():
+                break
+            waited = (time.monotonic() - begun) * 100
+            time.sleep(0.4)
+        self.assertLess(waited, 330, 'five minutes are five minutes')
+        self.assertTrue(self.ran())
+        self.whole()
+        self.write({'dart_test.yaml': 'retry: 2\n'})
+        begun = time.monotonic()
+        self.assertNotIn('waits its turn', self.session.ask(tests=[PROFILE]))
+        self.assertLess((time.monotonic() - begun) * 100, 200, 'one file is small work, whoever runs it')
+
+    def test_nothing_that_cannot_be_read_stops_the_tests(self):
+        self.install()
+        session = Session(self)
+        self.addCleanup(session.close)
+
+        def works():
+            while 'about to end' in (told := session.ask(tests=[PAGE])) or 'No test has run' in told:
+                pass
+            self.assertRegex(told, r'^The 1 test')
+
+        turns, export = self.base / 'tmp/fk-turns', self.project / 'storage/export.json'
+        works()
+        turns.mkdir(exist_ok=True)
+        for mode in (0, 0o500):
+            with self.subTest(mode=mode):
+                turns.chmod(mode)
+                self.addCleanup(turns.chmod, 0o700)
+                self.change(self.card_of(), ('icon', 'sign')[mode > 0], ('sign', 'icon')[mode > 0])
+                works()
+        turns.chmod(0o700)
+        export.parent.mkdir()
+        export.write_text('{}')
+        export.chmod(0)
+        (self.project / 'storage/all.json').symlink_to(self.project / 'lib')
+        self.change(self.card_of(), 'icon', 'sign')
+        works()
+
+    def card_of(self):
+        return 'lib/feature/trips/trip_card.dart'
+
+    def test_a_small_call_tells_what_it_stopped_and_the_rest_goes_on_after_it(self):
+        self.many(36)
+        self.known()
+        self.change(self.card, 'sign', 'mark')
+        self.assertIn('so far', self.session.ask(all=True))
+        before = self.ran()
+        self.assertRegex(self.whole(tests=[PROFILE]), r'\nThe run that was going on by itself was stopped for this one, after \d+ of 43 test files\. Send its call again for the rest\.')
+        self.ran()
+        self.assertRegex(self.whole(all=True), r'^All \d+ tests of \d+ files passed in \S+ s\. \d+ more files passed before,')
+        self.assertLess(len(set(before) & set(self.ran())), 10, 'what had run does not run again')
+        self.change(self.card, 'mark', 'badge')
+        self.assertIn('so far', self.session.ask(all=True))
+        self.assertRegex(self.session.ask(stop=True), r'^The run was stopped after \d+ of 43 test files\.')
+        self.assertEqual(self.session.ask(stop=True), 'No `run_tests` goes on here.')
+
+    def has_ended(self):
+        for _ in range(200):
+            if any(json.loads(path.read_text()).get('isOver') for path in (self.base / 'tmp').glob('flutter-knowledge-test run-*.json')):
+                return
+            time.sleep(0.05)
+        self.fail('it never ended')
+
+    def turns(self):
+        return [json.loads(path.read_text())['what'] for path in (self.base / 'tmp/fk-turns').glob('*.json')]
+
+    def test_what_a_run_has_found_by_itself_is_never_lost(self):
+        self.env['CLAUDE_CODE_SESSION_ID'] = 's1'
+        fails = [{'test': 'opens', 'ms': 3, 'errors': [{'error': 'Expected: a door', 'stack': ''}]}]
+        ended = r'The run that went on by itself had already ended{}: \d+ of 43 tests of 43 files failed, in \d+ s\.\n- `test/far/page_35_test\.dart` "opens":\n  Expected: a door'
+        self.many(36)
+        self.known()
+        last = {**self.works, self.far[35]: [{'sleeps': 0.6}, *fails]}
+
+        def goes_on():
+            path = self.project / self.card
+            path.write_text(path.read_text() + '// more\n')
+            self.tell(tests=last)
+            told = self.session.ask(all=True)
+            self.assertIn('so far', told)
+            return told
+
+        def after_a_change():
+            self.change(PROFILE, '{}', '{ }')
+            return self.whole(tests=[PROFILE])
+
+        for title, then, answer in (
+            ('a call that has to run', after_a_change, r'^The 1 test of 1 file passed in .*\n' + ended.format(', with the code as it was then')),
+            ('a call that needs no tester', lambda: self.whole(tests=[PROFILE]), r'^Nothing ran again: .*\n' + ended.format('')),
+            ('it was to be stopped', lambda: self.session.ask(stop=True), '^' + ended.format('')),
+        ):
+            with self.subTest(title):
+                goes_on()
+                self.has_ended()
+                self.assertRegex(then(), answer)
+                self.assertEqual(self.hook(), '', 'it is told once')
+                self.assertNotIn('already ended', self.whole(tests=[PROFILE]))
+        goes_on()
+        self.has_ended()
+        self.session.start(tests=[PROFILE])
+        self.session.send('notifications/cancelled', params={'requestId': self.session.count})
+        self.assertIn('This run was stopped.', self.session.process.stdout.readline())
+        self.assertRegex(self.whole(tests=[STORE]), ended.format(''), 'nor does a call that nobody waited for take it along')
+        self.assertIn('failed so far', goes_on())
+        cut = r'was stopped for this one, after \d+ of 43 test files, of which failed: `test/far/page_35_test\.dart`\. Send its call again for the rest\.'
+        self.change(PROFILE, '{ }', '{  }')
+        self.tell(tests={**last, PROFILE: [{'sleeps': 1}, {'test': 'works', 'ms': 3}]})
+        self.ran()
+        self.session.start(tests=[PROFILE])
+        while PROFILE not in self.ran():
+            time.sleep(0.02)
+        self.session.send('notifications/cancelled', params={'requestId': self.session.count})
+        self.assertIn('This run was stopped.', self.session.process.stdout.readline())
+        self.assertRegex(self.whole(tests=[STORE]), cut, 'nobody has read that one')
+
+    def test_a_call_that_needs_no_tester_leaves_the_running_one_alone(self):
+        self.env['CLAUDE_CODE_SESSION_ID'] = 's1'
+        self.many(36)
+        self.known()
+        self.whole(all=True)
+        self.commit()
+        for title, asked, answer in (
+            ('a name that is not there', {'tests': ['test/trips_tset.dart']}, r'^run_tests failed: .*trips_tset'),
+            ('what no test reaches', {}, r'^No test reaches your changes\.'),
+            ('passed in this very state', {'tests': [PROFILE]}, r'^The 1 test of 1 file passed in \S+ s\. That was .*, and nothing has changed since, so nothing ran again\.'),
+        ):
+            with self.subTest(title):
+                with (self.project / 'README.md').open('a') as read_me:
+                    read_me.write('more\n')
+                self.whole(tests=[PROFILE])
+                self.ran()
+                self.assertIn('so far', self.session.ask(all=True))
+                told = self.session.ask(**asked)
+                self.assertRegex(told, answer)
+                self.assertNotIn('was stopped', told)
+                self.assertIn('still runs', self.hook())
+                self.assertRegex(self.whole(all=True), r'^All 42 tests of 42 files passed')
+                ran = self.ran()
+                self.assertEqual((len(ran), len(set(ran))), (42, 42), 'nothing ran twice')
+                self.assertEqual(self.turns(), [], 'and its turn is given back')
+        with (self.project / 'README.md').open('a') as read_me:
+            read_me.write('more\n')
+        self.assertIn('so far', self.session.ask(all=True))
+        over = self.ran()[0]
+        self.assertRegex(self.session.ask(tests=[over]), r'^Nothing ran again: .*\nThe run that was going on by itself was stopped for this one', 'it had just passed there')
+        for _ in range(40):
+            if not self.turns():
+                break
+            time.sleep(0.05)
+        self.assertEqual(self.turns(), [], 'nobody waits for a run that is over')
+
+    def test_the_end_of_a_turn_leaves_the_run_alone_that_it_waits_for(self):
+        self.env['CLAUDE_CODE_SESSION_ID'] = 's1'
+        self.many(36)
+        self.known()
+        dart = self.sdk / 'bin/cache/dart-sdk/bin/dart'
+        dart.write_text(f'#!/bin/sh\necho "$1" >> {self.base}/dart\n')
+        self.change(self.card, 'sign', 'mark')
+        self.session.ask()
+        self.assertEqual(self.hook(background_tasks=[{'type': 'subagent', 'status': 'running'}]), '')
+        self.assertIn('still runs', self.hook())
+        self.assertNotIn('format', (self.base / 'dart').read_text() if (self.base / 'dart').exists() else '')
+        fails = [{'test': 'shows the sign', 'ms': 3, 'errors': [{'error': 'Expected: a sign', 'stack': ''}]}]
+        self.whole()
+        self.calls('compiler')
+        self.tell(tests={**self.works, 'test/trip_card_test.dart': fails})
+        for step in range(2):
+            path = self.project / self.card
+            path.write_text(path.read_text() + f'// step {step}\n')
+            self.assertIn('so far', self.session.ask())
+        self.assertNotIn('starts', [call[0] for call in self.calls('compiler')], 'a run that is stopped while it tests keeps its compiler')
+
+    def test_a_small_call_that_is_cancelled_leaves_the_long_run_alone(self):
+        slow, asked, hold = (self.base / name for name in ('slow', 'asked', 'hold'))
+        slow.mkdir()
+        (slow / 'git').write_text(f'#!/bin/sh\necho . >> {asked}\nwhile [ -e {hold} ] && [ $(wc -l < {asked}) -ge $(cat {hold}) ]; do sleep 0.05; done\nexec {shutil.which("git")} "$@"\n')
+        (slow / 'git').chmod(0o755)
+        self.env['PATH'] = f"{slow}:{self.env['PATH']}"
+        fails = [{'sleeps': 0.8}, {'test': 'opens', 'ms': 3, 'errors': [{'error': 'Expected: a door', 'stack': ''}]}]
+        self.many(36)
+        self.known()
+        with (self.project / 'README.md').open('a') as read_me:
+            read_me.write('more\n')
+        for test in (PROFILE, STORE):
+            self.whole(tests=[test])
+        asked.unlink()
+        self.assertIn('Nothing ran again', self.session.ask(tests=[PROFILE]))
+        count = len(asked.read_text().split())
+        self.whole(tests=[STORE])
+        self.tell(tests={**self.works, self.far[-1]: fails})
+        self.assertIn('so far', self.session.ask(all=True))
+        asked.write_text('')
+        hold.write_text(f'{count - 1}')
+        self.session.start(tests=[PROFILE])
+        while len(asked.read_text().split()) < count - 1:
+            time.sleep(0.02)
+        self.session.send('notifications/cancelled', params={'requestId': self.session.count})
+        self.assertIn('This run was stopped.', self.session.process.stdout.readline())
+        hold.unlink()
+        self.assertRegex(self.whole(all=True), r'^1 of \d+ tests of \d+ files failed')
+
+    def test_what_did_not_run_is_never_good(self):
+        code = f'''
+            const {{ partReport, testReport }} = await import('{(PLUGIN / 'mcp/test-report.mjs').as_uri()}');
+            const ran = ['a_test.dart', 'b_test.dart'].map((file) => ({{ file, all: [{{ test: 'works', ms: 3 }}] }}));
+            const part = (count) => partReport({{ root: '/app', results: ran, count, seconds: 1 }}).split('\\n')[1].split('. ')[0];
+            const told = (results, more) => testReport({{ root: '/app', count: 3, results, seconds: 1, known: {{ count: 2, at: Date.now() }}, ...more }});
+            console.log(JSON.stringify([told(ran), told([]), told(ran, {{ theirs: {{ files: ['c_test.dart'], isGood: true }} }}), told([...ran, {{ ...ran[0], file: 'c_test.dart' }}])].map(({{ isGood, text }}) => [isGood, text.split('. ')[0]]).concat([[part(4), part(3), part(2)]])));
+        '''
+        told = json.loads(subprocess.run([NODE, '--input-type=module', '-e', code], capture_output=True, text=True, timeout=30).stdout)
+        self.assertEqual(told[:2], [[False, 'This run was cut: 1 of 3 files did not run'], [False, 'This run was cut: 3 of 3 files did not run']])
+        self.assertEqual([isGood for isGood, _ in told[2:4]], [True, True])
+        self.assertEqual(told[4], ['The other 2 go on by themselves', 'The other one goes on by itself', 'That was the last one, and the run is about to end'])
+
+    def test_a_stopped_run_leaves_no_compiler_open(self):
+        self.many(36)
+        self.known()
+        engines = lambda: [path.name for path in (self.base / 'tmp/fk-engines').glob('tests-*')]
+        for title, leave in (
+            ('it was to be stopped', lambda: self.assertIn('was stopped', self.session.ask(stop=True))),
+            ('it was cancelled', lambda: (self.session.start(all=True), time.sleep(0.5), self.session.send('notifications/cancelled', params={'requestId': self.session.count}), self.session.process.stdout.readline())),
+        ):
+            with self.subTest(title):
+                path = self.project / self.card
+                path.write_text(path.read_text() + '// more\n')
+                self.assertIn('so far', self.session.ask(all=True))
+                leave()
+                for _ in range(100):
+                    if engines() == []:
+                        break
+                    time.sleep(0.05)
+                self.assertEqual(engines(), [], 'a minute is as long as it stays')
+
+    def test_a_script_says_that_it_waits(self):
+        self.install()
+        self.crowd(6)
+        self.env['NODE_OPTIONS'] = self.env['NODE_OPTIONS'].split(' --import=')[0] if ' --import=' in self.env['NODE_OPTIONS'] else self.env['NODE_OPTIONS']
+        run = subprocess.run([NODE, str(RUNNER), 'test'], cwd=self.project, env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertRegex(run.stderr, r'^(?:This computer is busy with the tests of `\w+` .* whatever still runs then\.\n)?$')
+        self.assertIn('6 files passed', run.stdout)
+
+    def test_a_run_in_which_nothing_moves_any_more_is_ended(self):
+        (self.base / 'faster.mjs').write_text(A_HUNDRED_TIMES_FASTER.replace('wait >= 5000 ? wait / 100 : wait', 'wait / 1000'))
+        self.many(3)
+        self.change(self.card, 'icon', 'sign')
+        self.tell(tests=self.works, **{'compiles for': 60})
+        begun = time.monotonic()
+        while 'go on by themselves' in (told := self.session.ask()):
+            self.assertIn('No test has run yet, after ', told)
+        self.assertRegex(told, r'^This run was ended, since nothing in it had moved for 20 minutes\..* Send the call again\.')
+        self.assertLess(time.monotonic() - begun, 30)
+        self.tell(tests=self.works)
+        self.assertRegex(self.whole(), r'^All 6 tests of 6 files passed')
+
+    def test_what_passed_longer_ago_than_an_hour_runs_again(self):
+        code = f"""
+            import {{ mock }} from 'node:test';
+            mock.timers.enable({{ apis: ['Date'], now: Date.now() }});
+            const {{ TestPasses }} = await import('{(PLUGIN / 'mcp/test-passes.mjs').as_uri()}');
+            const passes = new TestPasses();
+            const unchanged = {{ files: {{ reaching: async () => [] }}, changes: {{ since: () => ({{ files: [] }}) }} }};
+            const after = async (minutes) => {{
+              mock.timers.tick(minutes * 60000);
+              return [...(await passes.holding(['a_test.dart', 'b_test.dart'], {{}}, unchanged)).keys()];
+            }};
+            passes.note(['a_test.dart'], {{}});
+            const answers = [await after(0), await after(59), await after(2)];
+            passes.note(['a_test.dart', 'b_test.dart'], {{}});
+            passes.forget(['a_test.dart']);
+            console.log(JSON.stringify([...answers, await after(0)]));
+        """
+        done = subprocess.run([NODE, '--no-warnings', '--input-type=module', '-e', code], capture_output=True, text=True, timeout=30)
+        self.assertEqual((done.stdout.strip(), done.stderr), ('[["a_test.dart"],["a_test.dart"],[],["b_test.dart"]]', ''), 'and what has failed since does not count')
+
+    def test_nothing_goes_on_when_it_is_cancelled_or_the_session_ends(self):
+        for title, leave in (('cancelled', lambda: self.session.send('notifications/cancelled', params={'requestId': self.session.count})), ('ended', lambda: self.session.close())):
+            with self.subTest(title):
+                self.many(36) if title == 'cancelled' else None
+                self.change(self.card, 'icon', 'sign') if title == 'cancelled' else self.change(self.card, 'sign', 'mark')
+                if title == 'cancelled':
+                    self.session.start()
+                    time.sleep(1)
+                    leave()
+                    self.assertIn('This run was stopped.', self.session.process.stdout.readline())
+                else:
+                    self.session.ask()
+                    leave()
+                time.sleep(0.6)
+                self.ran()
+                time.sleep(0.6)
+                self.assertEqual(self.ran(), [])
+                left = subprocess.run(['ps', '-Ao', 'command='], capture_output=True, text=True).stdout
+                self.assertEqual([line for line in left.splitlines() if str(self.sdk) in line and 'flutter_tester' in line], [])
+
+
 class GuardTests(ProjectCase):
     def guard(self, command, session='s1', cwd=None, env=None):
         given = {'session_id': session, 'cwd': str(cwd or self.project), 'tool_name': 'Bash', 'tool_input': {'command': command}}
-        run = subprocess.run([NODE, str(GUARD)], input=json.dumps(given), text=True, capture_output=True, env={**self.env, **(env or {})}, timeout=30)
+        run = subprocess.run([NODE, str(GUARD)], input=json.dumps(given), text=True, capture_output=True, env={**self.env, 'FLUTTER_KNOWLEDGE_QUEUE': '0', **(env or {})}, timeout=30)
         self.assertEqual((run.returncode, run.stderr), (0, ''))
         return json.loads(run.stdout)['hookSpecificOutput']['permissionDecisionReason'] if run.stdout else None
+
+    def test_tests_by_hand_take_their_turn_once_the_tool_was_named(self):
+        self.install()
+        other = subprocess.Popen(['sleep', '60'])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        turns = self.base / 'tmp/fk-turns'
+        turns.mkdir()
+        for name in ('club', 'bank'):
+            (turns / f'{name}.json').write_text(json.dumps({'key': name, 'kind': 'tests', 'what': f'the tests of `{name}`', 'pid': other.pid, 'at': 1, 'begun': time.time() * 1000}))
+        on = {'FLUTTER_KNOWLEDGE_QUEUE': ''}
+        self.assertIn('This computer is busy with the tests of `', self.guard('flutter test --coverage', env=on))
+        self.assertIsNone(self.guard('flutter test --coverage test/trip_card_test.dart', env=on), 'one file is no long work')
+        self.assertIsNone(self.guard('FK_NOW=1 flutter test --coverage', session='s2', env=on))
+        self.assertEqual(len(list(turns.glob('*.json'))), 4 + 1)
 
     def test_an_agent_that_runs_tests_by_hand_is_told_the_tool_with_the_same_call(self):
         self.install()
@@ -913,10 +1667,12 @@ class GuardTests(ProjectCase):
             (f'flutter test --plain-name "adds a trip" ./{STORE} test/texts/', f'`{{"tests":["./{STORE}","test/texts/"],"name":"adds a trip"}}`'),
             (f'fvm flutter test --update-goldens {PAGE}; git status', f'`{{"tests":["{PAGE}"],"pictures":"take"}}`'),
             (f'CI=1 time flutter test --name "adds a trip" {STORE}', f'`{{"tests":["{STORE}"],"name":"adds a trip"}}`'),
+            (f"sed -i '' 's/icon/sign/' {PAGE} && flutter test {PAGE} | grep -c ok", f'`{{"tests":["{PAGE}"]}}`'),
         )):
             with self.subTest(command):
                 told = self.guard(command, session=f'agent {number}')
                 self.assertIn(call, told or '')
+                self.assertEqual(told.startswith('Nothing of this command has run, also not what it does besides the tests. '), 'sed' in command or 'git' in command)
                 self.assertIsNone(self.guard(command, session=f'agent {number}'))
         for number, command in enumerate((
             'flutter test --coverage', 'flutter test integration_test/app_test.dart', 'flutter test -d macos', 'flutter test --dart-define=A=1',
@@ -929,6 +1685,33 @@ class GuardTests(ProjectCase):
         for number in range(3):
             told = self.guard(f'flutter test test/{number}_test.dart', session='busy')
             self.assertEqual(told is None, number == 2)
+
+    def test_a_session_from_before_an_update_is_not_sent_to_a_tool_that_it_does_not_have(self):
+        self.install()
+        record = self.base / 'tmp' / f"flutter-knowledge-servers-{hashlib.sha256(str(self.project).encode()).hexdigest()}.json"
+        me, gone = os.getpid(), 999999
+        for number, (title, facts, is_told) in enumerate((
+            ('a server from before it said what it has', {'pids': [me]}, False),
+            ('a server without the tool', {'pids': [me], 'offered': {me: {'session': 'mine', 'names': ['drive_app']}}}, False),
+            ('a server with the tool', {'pids': [me], 'offered': {me: {'session': 'mine', 'names': ['drive_app', 'run_tests']}}}, True),
+            ('only the server of another session has it', {'pids': [me], 'offered': {me: {'session': 'other', 'names': ['run_tests']}}}, False),
+            ('a harness that names no session', {'pids': [me], 'offered': {me: {'names': ['run_tests']}}}, True),
+            ('a server that is gone', {'pids': [gone], 'offered': {gone: {'session': 'mine', 'names': ['run_tests']}}}, False),
+            ('nothing', {}, False),
+        )):
+            with self.subTest(title):
+                record.write_text(json.dumps(facts))
+                told = self.guard(f'flutter test test/{number}_test.dart', session='mine')
+                self.assertEqual(told is not None, is_told)
+        record.write_text('{broken')
+        self.assertIsNone(self.guard('flutter test', session='mine'))
+        self.env['CLAUDE_CODE_SESSION_ID'] = 'new'
+        session = Session(self)
+        session.ask(tests=['test/nothing'])
+        self.assertIsNotNone(self.guard('flutter test test/a_test.dart', session='new'))
+        self.assertIsNone(self.guard('flutter test test/b_test.dart', session='older'))
+        session.close()
+        self.assertIsNone(self.guard('flutter test test/c_test.dart', session='new'))
 
 
 class HintTests(ProjectCase):
