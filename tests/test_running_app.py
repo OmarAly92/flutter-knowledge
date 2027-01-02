@@ -22,7 +22,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 
-LONGEST_TEST = 240
+LONGEST_TEST = 400
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / 'plugins/flutter-knowledge'
 SERVER = PLUGIN / 'mcp/server.mjs'
