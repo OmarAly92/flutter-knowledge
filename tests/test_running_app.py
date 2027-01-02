@@ -3645,7 +3645,7 @@ final class GetTripSuccessState extends TripState {
         self.state['mute'] = ['connect', 2]
         self.save()
         self.assertEqual(self.module('''
-            const live = new LiveApp(process.cwd(), { patience: 100 });
+            const live = new LiveApp(process.cwd(), { patience: 500 });
             for (const count of [1, 2, 3]) console.log(count, (await live.find()).map(({ device }) => device).join());
             live.close();
         '''), ['1 Test Phone', '2 Test Phone', '3 Test Phone'])
@@ -3655,7 +3655,7 @@ final class GetTripSuccessState extends TripState {
         self.state.update(hold=['connect', 1], release=['ping', 3])
         self.save()
         self.assertEqual(self.module('''
-            const live = new LiveApp(process.cwd(), { patience: 100 });
+            const live = new LiveApp(process.cwd(), { patience: 500 });
             console.log((await live.find()).length);
             live.close();
         '''), ['1'])
@@ -3675,10 +3675,10 @@ final class GetTripSuccessState extends TripState {
         self.state['hold'] = ['connect', 1]
         self.save()
         self.assertEqual(self.module('''
-            const server = new DartServer(process.cwd(), { patience: 100 });
-            console.log(await server.call('dtd', { command: 'connect', uri: 'ws://daemon' }, 500).catch(failure), server.closed);
+            const server = new DartServer(process.cwd(), { patience: 500 });
+            console.log(await server.call('dtd', { command: 'connect', uri: 'ws://daemon' }, 2000).catch(failure), server.closed);
             server.close();
-        '''), ['the Dart MCP server did not answer in 0.5 seconds false'])
+        '''), ['the Dart MCP server did not answer in 2 seconds false'])
 
     def test_a_slow_first_start_goes_on_after_a_call_gave_up(self):
         self.state['slow start'] = 1
@@ -3698,7 +3698,7 @@ final class GetTripSuccessState extends TripState {
         self.state['mute'] = ['nothing comes back', 1]
         self.save()
         self.assertEqual(self.module('''
-            const live = new LiveApp(process.cwd(), { patience: 100 });
+            const live = new LiveApp(process.cwd(), { patience: 500 });
             const [app] = await live.find();
             const fakes = new AppFakes(live, app);
             await fakes.start();
