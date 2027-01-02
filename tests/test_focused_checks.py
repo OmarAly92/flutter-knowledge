@@ -281,6 +281,9 @@ class FocusedCheckSelectionTests(unittest.TestCase):
             self.assertIn('why it failed', told.getvalue())
             self.assertIn('ok later', told.getvalue())
             self.assertTrue(told.getvalue().endswith('Failed: failure\n'))
+            with patch.object(CHECKS, 'LONGEST_JOB', 1):
+                hangs = CHECKS.run_piece('hangs', [sys.executable, '-u', '-c', 'import time; print("test_one ... ok\\ntest_two ...", end=""); time.sleep(30)'])
+            self.assertEqual(hangs[2:4], (124, 'test_one ... ok\ntest_two ...\nStopped after 1 seconds.'), 'the last line names the one that hangs')
             skipped = root / 'test_skipped.py'
             skipped.write_text("import unittest\nclass Required(unittest.TestCase):\n"
                                "    @unittest.skip('missing required runtime')\n"

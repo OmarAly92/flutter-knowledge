@@ -22,6 +22,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 
+LONGEST_TEST = 240
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / 'plugins/flutter-knowledge'
 SERVER = PLUGIN / 'mcp/server.mjs'
@@ -1050,6 +1051,9 @@ class RunningAppCase(unittest.TestCase):
     address = 'ws://app'
 
     def setUp(self):
+        signal.signal(signal.SIGALRM, self.takes_too_long)
+        signal.alarm(LONGEST_TEST)
+        self.addCleanup(signal.alarm, 0)
         self.temp = tempfile.TemporaryDirectory(prefix='running-app-')
         self.addCleanup(self.clean)
         self.base = Path(self.temp.name).resolve()
@@ -1139,6 +1143,9 @@ class RunningAppCase(unittest.TestCase):
 
     def printed(self, *lines):
         return {'timestamp': time.time() * 1000 + 1, 'bytes': base64.b64encode('\n'.join([*lines, '']).encode()).decode()}
+
+    def takes_too_long(self, *_):
+        raise AssertionError(f'what this waits for has not come within {LONGEST_TEST} seconds')
 
     def clean(self):
         for left in reversed(range(50)):

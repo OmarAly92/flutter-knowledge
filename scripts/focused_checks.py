@@ -319,7 +319,7 @@ def run_piece(name, command):
         done = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', timeout=LONGEST_JOB)
         code, output = done.returncode, done.stdout
     except subprocess.TimeoutExpired as error:
-        code, output = 124, f'{error.output or b""}\nStopped after {LONGEST_JOB} seconds.'
+        code, output = 124, f'{(error.output or b"").decode(errors="replace")}\nStopped after {LONGEST_JOB} seconds.'
     return name, command, code, output, time.monotonic() - begun
 
 

@@ -29,6 +29,7 @@ const WORTH_AN_ANSWER = 20000;
 const NEAR = 6000;
 const MOST_NEAR = 16;
 const FARTHEST = 3;
+const MOST_SLOWED = 3;
 const HOLDS = 15 * 60000;
 const TELLS_LINE_AFTER = 4000;
 const MOST_SAID = 4000;
@@ -284,7 +285,7 @@ export class TestRuns {
     const weigh = (files) => (files.length > 0 ? (this.#engine?.lasts(files) ?? 0) : 0);
     const over = weigh([...run.results.keys()]);
     const rest = weigh((run.chosen ?? []).filter((file) => !run.results.has(file)));
-    return over > 0 ? rest * Math.max(1, (Date.now() - run.runsSince) / over) : rest;
+    return over > 0 ? rest * Math.min(MOST_SLOWED, Math.max(1, (Date.now() - run.runsSince) / over)) : rest;
   }
 
   #note(run) {

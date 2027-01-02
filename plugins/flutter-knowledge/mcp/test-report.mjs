@@ -191,16 +191,16 @@ export function partReport({ root, package: name, results = [], count, stage, se
   const so = `${results.length} of ${plural(count, 'file')}, after ${seconds(took)}`;
   const head =
     results.length === 0
-      ? `No test has run yet, after ${seconds(took)}: it still ${stage ?? 'gets ready'}.`
+      ? `No test has run yet, after ${seconds(took)}: it still ${(stage ?? 'gets ready').replace('the first of them', count === 1 ? 'the file' : '$&')}.`
       : failed.length + broken.length === 0
-        ? `All ${plural(tests.length, 'test')} passed so far, in ${so}.`
+        ? `${tests.length > 1 ? 'All ' : ''}${plural(tests.length, 'test')} passed so far, in ${so}.`
         : `${failed.length > 0 ? `${failed.length} of ${plural(tests.length, 'test')} failed` : `${plural(broken.length, 'file')} did not run`} so far, in ${so}${isFirst ? '. These are the nearest to your change' : ''}.`;
   return [
     head,
     ...pictures.lines,
     ...failures(others, name),
     ...broken.map(({ file, faults }) => `- \`${file}\` did not run${faults ? `: it does not compile. ${faults}` : ' at the first try'}`),
-    rest === 0 ? 'That was the last one, and the run is about to end. Send the same call again for its answer.' : `${results.length === 0 ? `All ${count} go` : rest === 1 ? 'The other one goes' : `The other ${rest} go`} on by ${rest === 1 && results.length > 0 ? 'itself' : 'themselves'}${left > 0 ? `, for about ${lastsFor(left)}` : ''}. ${goesOn}`,
+    rest === 0 ? 'That was the last one, and the run is about to end. Send the same call again for its answer.' : `${rest === 1 ? (count === 1 ? 'It goes' : 'The other one goes') : results.length === 0 ? `All ${count} go` : `The other ${rest} go`} on by ${rest === 1 ? 'itself' : 'themselves'}${left > 0 ? `, for about ${lastsFor(left)}` : ''}. ${goesOn}`,
   ].join('\n');
 }
 
